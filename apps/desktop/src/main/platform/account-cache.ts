@@ -34,7 +34,9 @@ export class AccountCache {
     }
   }
   save(value: CachedAccount) {
-    return this.serialize(() => this.write(value));
+    const view = { ...value.view };
+    delete view.featureFlags;
+    return this.serialize(() => this.write({ ...value, view }));
   }
   private async write(value: CachedAccount) {
     if (!(await this.encryption.isEncryptionAvailable()))

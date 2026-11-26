@@ -13,6 +13,7 @@ import { parseAppLink } from './links.ts';
 
 const changedContext = () =>
   Error('The account or workspace changed. Try again.');
+const FEATURE_FLAG_TTL_MS = 5 * 60_000;
 export class AccountService {
   private auth?: Pick<
     AuthKit,
@@ -36,6 +37,10 @@ export class AccountService {
   private pending?: { id: string; token: string; found?: boolean };
   private rosterRequest = 0;
   private refreshRequest = 0;
+  private featureFlagExpiry?: {
+    at: number;
+    timer: ReturnType<typeof setTimeout>;
+  };
   private projections = new Map<string, { raw: number; revision: number }>();
   private attempts = new Map<
     string,
@@ -80,7 +85,29 @@ export class AccountService {
     const snapshot = structuredClone(this.state);
     if (snapshot.view?.account.id !== snapshot.context.accountId)
       snapshot.view = null;
+    if (
+      snapshot.view &&
+      (snapshot.status !== 'ready' ||
+        !this.featureFlagExpiry ||
+        Date.now() >= this.featureFlagExpiry.at)
+    )
+      delete snapshot.view.featureFlags;
     return snapshot;
+  }
+  featureFlagsNeedRefresh(): boolean {
+    return (
+      !!this.featureFlagExpiry &&
+      this.featureFlagExpiry.at - Date.now() <= 60_000
+    );
+  }
+  private updateFeatureFlagExpiry(hasDecisions = false) {
+    clearTimeout(this.featureFlagExpiry?.timer);
+    this.featureFlagExpiry = hasDecisions
+      ? {
+          at: Date.now() + FEATURE_FLAG_TTL_MS,
+          timer: setTimeout(() => this.publish(), FEATURE_FLAG_TTL_MS).unref(),
+        }
+      : undefined;
   }
   generation(): number {
     return this.state.context.generation;
@@ -166,7 +193,10 @@ export class AccountService {
       accountId === this.principal() &&
       !this.authenticationChanging &&
       this.state.status !== 'signing-in';
-    if (!sameSession) this.authenticationEpoch++;
+    if (!sameSession) {
+      this.authenticationEpoch++;
+      this.updateFeatureFlagExpiry();
+    }
     const kept = sameSession
       ? [...this.attempts].filter(
           ([, attempt]) => attempt.accountId === accountId,
@@ -280,6 +310,7 @@ export class AccountService {
       });
       if (!current()) return;
       this.state.view = view;
+      this.updateFeatureFlagExpiry(!!view.featureFlags);
       this.state.status = 'ready';
       this.state.error = undefined;
       this.publish();
@@ -287,6 +318,7 @@ export class AccountService {
       await this.findInvitations();
     } catch (error) {
       if (!current()) return;
+      this.updateFeatureFlagExpiry();
       if (
         (error instanceof AccountApiError && error.status === 401) ||
         (error as { code?: string })?.code === 'account-session-revoked'
@@ -930,6 +962,7 @@ export class AccountService {
     };
   }
   async close() {
+    this.updateFeatureFlagExpiry();
     this.requests.abort();
     this.authenticationEpoch++;
     this.state.context.generation++;

@@ -88,6 +88,9 @@ export type InvitationOffer = {
 /** A pending invitation addressed to the signed-in account's verified email. */
 export type PendingInvitation = InvitationOffer & { id: string; token: string };
 
+export type FeatureFlagKey = 'release.playbook-templates';
+export type FeatureFlagDecisions = Partial<Record<FeatureFlagKey, boolean>>;
+
 export type AccountView = {
   account: PublicAccount;
   organizations: OrganizationView[];
@@ -95,4 +98,5 @@ export type AccountView = {
   // null: not answered yet. Absent: an account service without onboarding.
   onboarding?: OnboardingAnswers | null;
   onboardingCompleted?: boolean;
+  featureFlags?: FeatureFlagDecisions;
 };

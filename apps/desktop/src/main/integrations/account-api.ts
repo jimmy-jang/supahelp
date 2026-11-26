@@ -279,10 +279,20 @@ export class AccountApi {
       typeof v.onboardingCompleted !== 'boolean'
     )
       throw bad();
+    const flags: unknown = v.featureFlags;
+    const playbookTemplates =
+      flags &&
+      typeof flags === 'object' &&
+      'release.playbook-templates' in flags
+        ? flags['release.playbook-templates']
+        : undefined;
     return {
       account: person(v.account),
       organizations,
       workspaces,
+      ...(typeof playbookTemplates === 'boolean'
+        ? { featureFlags: { 'release.playbook-templates': playbookTemplates } }
+        : {}),
       ...(v.onboardingCompleted === undefined
         ? {}
         : { onboardingCompleted: v.onboardingCompleted }),

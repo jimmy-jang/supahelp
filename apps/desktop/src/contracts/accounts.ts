@@ -11,6 +11,7 @@ export type {
   BillingPreview,
   BillingRequest,
   BillingView,
+  FeatureFlagKey,
   InvitationOffer,
   InvitationView,
   MemberView,

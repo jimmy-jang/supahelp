@@ -54,10 +54,12 @@ app.whenReady().then(async () => {
         }
       });
     });
-    const packaged = join(
-      root,
-      `out/Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar`,
-    );
+    const packaged =
+      process.env.SUPAHELP_ACCOUNT_E2E_PACKAGE ??
+      join(
+        root,
+        `out/Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar`,
+      );
     const boot = () =>
       require(join(tmpdir(), 'supahelp-account-e2e/app.cjs')).boot(
         profile,
@@ -138,6 +140,50 @@ app.whenReady().then(async () => {
       await settings();
     };
     await waitFor('!!window.supahelp');
+    if (process.argv.includes('--feature-flags')) {
+      await signin('owner');
+      const key = 'release.playbook-templates';
+      const accountId = (await snapshot()).view.account.id;
+      const starter = `[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Escalation handoff')`;
+      const openBlankPlaybook = async () => {
+        await evaluate(
+          `document.querySelector('button[aria-label="Back (Esc)"]').click()`,
+        );
+        await click('New Playbook');
+        await waitFor(
+          `[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Problem → fix')`,
+        );
+      };
+      await openBlankPlaybook();
+      assert.equal(await evaluate(starter), false);
+      const allowlist = { mode: 'allowlist', accountIds: [accountId] };
+      await command('feature-flag', { rule: allowlist });
+      await running.accounts.refresh();
+      await waitFor(starter);
+      await command('feature-flag', { rule: { mode: 'off' } });
+      await running.accounts.refresh();
+      await waitFor(`!(${starter})`);
+      await command('feature-flag', { rule: allowlist });
+      await running.accounts.refresh();
+      await waitFor(starter);
+      await signin('uninvited');
+      assert.equal((await snapshot()).view.featureFlags[key], false);
+      await openBlankPlaybook();
+      assert.equal(await evaluate(starter), false);
+      await signin('owner');
+      await openBlankPlaybook();
+      await click('Escalation handoff');
+      assert.match(
+        await evaluate(
+          `document.querySelector('[aria-label="Playbook Markdown"]').value`,
+        ),
+        /## Customer impact/,
+      );
+      console.log(
+        'PASS: packaged Desktop shows the starter only for the allowlisted account and removes it on refresh after disabling the flag.',
+      );
+      return;
+    }
     const personalPlaybooks = (
       await evaluate(
         'window.supahelp.getAccount().then(r=>window.supahelp.getPlaybooks({context:r.value.context}))',

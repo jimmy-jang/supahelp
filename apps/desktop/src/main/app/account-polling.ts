@@ -54,11 +54,11 @@ export function startAccountPolling({
           checkingNotifications = false;
         });
     }
-    if (
-      getWindow()?.isFocused() &&
-      accounts.snapshot().context.context.kind === 'team'
-    )
-      void accounts.refresh().then(() => sync.sync());
+    if (getWindow()?.isFocused()) {
+      if (accounts.snapshot().context.context.kind === 'team')
+        void accounts.refresh().then(() => sync.sync());
+      else if (accounts.featureFlagsNeedRefresh()) void accounts.refresh();
+    }
     sync.checkExpiry();
     void sync.sweep();
   }, 60_000);

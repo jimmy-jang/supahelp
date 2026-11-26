@@ -20,6 +20,7 @@ test('offline restart restores only the OS-protected account projection matching
       account: { id: randomUUID(), email: 'owner@example.test', name: 'Owner' },
       organizations: [],
       workspaces: [],
+      featureFlags: { 'release.playbook-templates': true },
     };
   const auth = {
     cachedSubject: async () => 'user_retained',
@@ -32,11 +33,13 @@ test('offline restart restores only the OS-protected account projection matching
     access: { allows: async () => false },
     changed: () => {},
     invalidate: async () => {},
-    api: { view: async () => view },
+    api: { view: async () => view, mine: async () => [] },
   };
   let accounts = new AccountService(opts);
   await accounts.refresh();
   assert.equal(accounts.principal(), view.account.id);
+  assert.deepEqual(accounts.snapshot().view.featureFlags, view.featureFlags);
+  assert.equal((await cache.load()).view.featureFlags, undefined);
   await accounts.close();
   accounts = new AccountService({
     ...opts,
@@ -49,6 +52,7 @@ test('offline restart restores only the OS-protected account projection matching
   await accounts.refresh();
   assert.equal(accounts.principal(), view.account.id);
   assert.equal(accounts.snapshot().status, 'unavailable');
+  assert.equal(accounts.snapshot().view.featureFlags, undefined);
   await accounts.close();
   accounts = new AccountService({
     ...opts,
@@ -74,6 +78,48 @@ test('offline restart restores only the OS-protected account projection matching
   assert.equal(accounts.principal(), null);
   assert.equal(await cache.load(), undefined);
   await accounts.close();
+});
+
+test('feature flag decisions expire and clear when switching accounts or going offline', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const key = 'release.playbook-templates';
+  let id = randomUUID();
+  let featureFlags = { [key]: true };
+  let offline = false;
+  const snapshots = [];
+  const accounts = new AccountService({
+    auth: { close: async () => {} },
+    access: {},
+    changed: (snapshot) => snapshots.push(snapshot),
+    invalidate: async () => {},
+    api: {
+      mine: async () => [],
+      view: async () => {
+        if (offline) throw new AccountApiError(503);
+        return {
+          account: { id },
+          organizations: [],
+          workspaces: [],
+          featureFlags,
+        };
+      },
+    },
+  });
+  t.after(() => accounts.close());
+  await accounts.refresh();
+  assert.equal(accounts.snapshot().view.featureFlags[key], true);
+  t.mock.timers.tick(5 * 60_000);
+  assert.equal(accounts.snapshot().view.featureFlags, undefined);
+  assert.equal(snapshots.at(-1).view.featureFlags, undefined);
+  await accounts.refresh();
+  offline = true;
+  await accounts.refresh();
+  assert.equal(accounts.snapshot().view.featureFlags, undefined);
+  offline = false;
+  id = randomUUID();
+  featureFlags = { [key]: false };
+  await accounts.refresh();
+  assert.equal(accounts.snapshot().view.featureFlags[key], false);
 });
 
 test('clearing while a projection is encrypting cannot resurrect the old account cache', async (t) => {

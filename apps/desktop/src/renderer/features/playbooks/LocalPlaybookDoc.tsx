@@ -8,6 +8,7 @@ import { DocPanel, DocSection } from '../../components/DocPanel';
 import { Icon, type IconName } from '../../components/Icon';
 import { InlineTitle } from '../../components/InlineTitle';
 import { Popover, menuRow } from '../../components/Popover';
+import { useFeatureFlag } from '../accounts/AccountProvider';
 import { MarkdownPreview } from './MarkdownPreview';
 import { ScreenshotReview } from './ScreenshotReview';
 import { usePlaybookEditor } from './usePlaybookEditor';
@@ -55,6 +56,10 @@ const STARTERS = [
   ['Checklist', '## Before you start\n- [ ] \n\n## Steps\n- [ ] \n'],
   ['Decision table', '| If the customer… | Then |\n|---|---|\n|  |  |\n'],
 ] as const;
+const ESCALATION_HANDOFF_STARTER = [
+  'Escalation handoff',
+  '## Customer impact\n\n## What we verified\n- \n\n## Next owner and action\n- \n',
+] as const;
 
 export function LocalPlaybookDoc({
   playbook: p,
@@ -74,6 +79,10 @@ export function LocalPlaybookDoc({
   removed: boolean;
 }) {
   const confirm = useConfirmation();
+  const showEscalationHandoff = useFeatureFlag('release.playbook-templates');
+  const starters = showEscalationHandoff
+    ? [...STARTERS, ESCALATION_HANDOFF_STARTER]
+    : STARTERS;
   const {
     saved,
     content,
@@ -556,7 +565,7 @@ export function LocalPlaybookDoc({
       {editing && mode === 'edit' && !content.markdown && (
         <div className="flex flex-wrap items-center gap-2 pt-3">
           <span className="text-meta text-ink-3">Start from</span>
-          {STARTERS.map(([label, text]) => (
+          {starters.map(([label, text]) => (
             <button
               key={label}
               type="button"

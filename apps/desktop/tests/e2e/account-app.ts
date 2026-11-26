@@ -230,7 +230,12 @@ export async function boot(
       },
       caseOp,
     );
-  const books = new PlaybookService(cases, cases.store.books, () => {});
+  const books = new PlaybookService(cases, cases.store.books, (snapshot) => {
+    void accounts
+      .scopeSnapshot('playbooks:changed', snapshot)
+      .then((value) => window.webContents.send('playbooks:changed', value))
+      .catch(() => {});
+  });
   if (!books.list(caseOp).length)
     await books.save(
       undefined,
@@ -271,11 +276,15 @@ export async function boot(
     async () => ({ provider: 'claude', model: 'fixture-model' }),
   );
 
-  // Keep the account fixture's disabled-team projection, but exercise production deletion IPC.
+  // Keep the account fixture's disabled-team projection, with production editor actions.
   registerPlaybooksIpc(
     {
       handle: (channel, listener) => {
-        if (channel === 'playbooks:remove')
+        if (
+          channel === 'playbooks:remove' ||
+          channel === 'playbooks:saveDraft' ||
+          channel === 'playbooks:resumeChat'
+        )
           featureIpc.handle(channel, listener);
       },
     },

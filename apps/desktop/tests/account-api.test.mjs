@@ -7,6 +7,25 @@ const account = {
   name: 'Person',
   email: 'person@example.test',
 };
+test('account client accepts only known boolean feature flag decisions', async () => {
+  const key = 'release.playbook-templates';
+  let featureFlags = { [key]: true, 'release.unknown': true };
+  const api = new AccountApi(
+    'https://api.example.test',
+    async () => 'token',
+    async () =>
+      Response.json({
+        ok: true,
+        value: { account, organizations: [], workspaces: [], featureFlags },
+      }),
+  );
+  const signal = new AbortController().signal;
+  assert.deepEqual((await api.view(signal)).featureFlags, { [key]: true });
+  featureFlags = { [key]: 'true' };
+  assert.equal((await api.view(signal)).featureFlags, undefined);
+  featureFlags = undefined;
+  assert.equal((await api.view(signal)).featureFlags, undefined);
+});
 test('profile edits use authenticated endpoints and organization icons are validated', async () => {
   const organizationId = randomUUID();
   const calls = [];

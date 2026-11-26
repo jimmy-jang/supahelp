@@ -11,6 +11,7 @@ import {
 import type {
   AccountSnapshot,
   ContextStamp,
+  FeatureFlagKey,
 } from '../../../contracts/accounts';
 import type { Reply } from '../../../contracts/chat';
 import { isContextChanged, newerAccount, sameContext } from './snapshots';
@@ -149,4 +150,9 @@ export function useAccount() {
   const value = useContext(AccountContext);
   if (!value) throw Error('AccountProvider is missing.');
   return value;
+}
+
+export function useFeatureFlag(key: FeatureFlagKey): boolean {
+  const { snapshot } = useAccount();
+  return snapshot.view?.featureFlags?.[key] === true;
 }
