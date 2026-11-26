@@ -143,6 +143,12 @@ app.whenReady().then(async () => {
       },
     });
     await invoke('syncNow', stamp);
+    const statusMenu = `document.querySelector('button[title="Look up status"]')`;
+    await waitFor(`!!${statusMenu}`);
+    await evaluate(`${statusMenu}.click()`);
+    await click('Verifying fix');
+    await waitFor(`${statusMenu}?.textContent.includes('Verifying fix')`);
+    await invoke('syncNow', stamp);
     const resolveButton = (label) =>
       `[...document.querySelectorAll('section[aria-label="Resolve and Playbooks"] button')].find(b => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled)`;
     await waitFor(`!!${resolveButton('Draft Resolution')}`);
@@ -152,7 +158,10 @@ app.whenReady().then(async () => {
       `!!(${resolveButton('Confirm Resolve')} || ${resolutionAlert})`,
     );
     assert.equal(await evaluate(`${resolutionAlert}?.textContent`), undefined);
-    assert.equal((await invoke('getCases', stamp)).cases[0].status, 'inv');
+    assert.equal((await invoke('getCases', stamp)).cases[0].status, 'verify');
+    console.log(
+      'PASS: shared case dropdown saves Verifying fix and keeps it while drafting resolution.',
+    );
     await evaluate(`${resolveButton('Confirm Resolve')}.click()`);
     await waitFor(`!!${resolveButton('Reopen case')}`);
     const book = await invoke('savePlaybookDraft', {

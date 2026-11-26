@@ -4,6 +4,7 @@ import type {
   NotificationPreferences,
 } from '@supahelp/contracts/sync';
 import type { EntryValue } from './cases.ts';
+import type { ManualCaseStatus } from '@supahelp/contracts/cases';
 import type { PlaybookContent } from './playbooks.ts';
 export type {
   AnswerCandidate,
@@ -34,6 +35,7 @@ export type SyncStatus = {
     id: string;
     documentId: string;
     title?: string;
+    status?: ManualCaseStatus;
     value?: EntryValue;
     content?: PlaybookContent;
   }[];

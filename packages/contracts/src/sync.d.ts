@@ -1,4 +1,9 @@
-import type { CaseRecord, EntryValue } from './cases.js';
+import type {
+  CaseRecord,
+  CaseStatus,
+  EntryValue,
+  ManualCaseStatus,
+} from './cases.js';
 import type { PlaybookContent, PlaybookRecord } from './playbooks.js';
 import type { WorkspaceRole } from './accounts.js';
 export type SyncDocument = {
@@ -36,6 +41,7 @@ export type SyncOperation = {
     | 'create-case'
     | 'entry'
     | 'title'
+    | 'case-status'
     | 'delete'
     | 'publish'
     | 'undo'
@@ -51,6 +57,8 @@ export type SyncOperation = {
   title?: string;
   content?: PlaybookContent;
   resolved?: boolean;
+  status?: ManualCaseStatus;
+  expectedStatus?: CaseStatus;
   onBehalfOf?: boolean;
 };
 

@@ -1,3 +1,4 @@
+import { CASE_STATUS_LABELS } from '@supahelp/contracts/cases';
 import { useEffect, useState } from 'react';
 import type { SyncStatus } from '../../../contracts/sync';
 import { Button } from '../../components/Button';
@@ -43,9 +44,14 @@ export function PrivacyReview({ revision }: { revision: number }) {
       {status.review?.map((candidate) => (
         <details key={candidate.id} className="text-left">
           <summary>Saved change needs review</summary>
-          <p>Reopen the document and apply the reviewed text.</p>
+          <p>
+            {candidate.status
+              ? 'Open the case and check its current status before trying again.'
+              : 'Reopen the document and apply the reviewed text.'}
+          </p>
           <pre className="whitespace-pre-wrap">
-            {candidate.title ??
+            {(candidate.status && CASE_STATUS_LABELS[candidate.status]) ??
+              candidate.title ??
               candidate.value?.text ??
               candidate.content?.markdown ??
               'The document changed before this operation could be accepted.'}

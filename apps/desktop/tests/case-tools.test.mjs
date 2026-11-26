@@ -59,6 +59,7 @@ test('case tools target only the main-owned attachment and return committed IDs 
       'list_case_people',
       'assign_person',
       'read_case',
+      'set_case_status',
       'add_entry',
       'update_entry',
       'remove_entry',

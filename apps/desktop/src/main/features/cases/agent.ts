@@ -4,6 +4,10 @@ import type { AgentTools } from '../../integrations/connector-agent';
 import { publicCaseError } from './errors.ts';
 import type { ResolveService } from './resolve';
 import type { CaseOperation, CaseService } from './service';
+import {
+  CASE_STATUS_LABELS,
+  MANUAL_CASE_STATUSES,
+} from '@supahelp/contracts/cases';
 
 const properties = {
   section: {
@@ -128,6 +132,23 @@ export function caseAgent(
         additionalProperties: false,
       },
       annotations: { readOnlyHint: true },
+    },
+    {
+      name: 'set_case_status',
+      description:
+        'Change the attached Supahelp case status only at the current user’s request. In Team, the user must own the case. Choices: ' +
+        MANUAL_CASE_STATUSES.map(
+          (status) => `${status} = ${CASE_STATUS_LABELS[status]}`,
+        ).join(', ') +
+        '. Ready to resolve means verification is complete and confirmation is still needed. Resolved uses the separate confirmation flow. If pendingSync is true, say the change is queued and waiting to sync.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', enum: [...MANUAL_CASE_STATUSES] },
+        },
+        required: ['status'],
+        additionalProperties: false,
+      },
     },
     {
       name: 'add_entry',
@@ -282,6 +303,7 @@ export function caseAgent(
                 : op.context.accountId,
             title: c.title,
             status: c.status,
+            statusLabel: CASE_STATUS_LABELS[c.status],
             ticket: c.ticket,
             issue: c.issue,
             customer: c.customer,
@@ -336,6 +358,15 @@ export function caseAgent(
           resolution.offer({ id: draft.id, version: draft.version });
           writes++;
           result = { id: draft.id, version: draft.version, text: draft.text };
+        } else if (name === 'set_case_status') {
+          if (Object.keys(args).join(',') !== 'status')
+            throw Error('invalid-entry');
+          const changed = cases.setStatus(target, args.status, current);
+          writes++;
+          result = {
+            ...changed,
+            statusLabel: CASE_STATUS_LABELS[changed.status],
+          };
         } else if (name === 'add_entry') {
           result = await cases.edit(target, undefined, args, current);
         } else if (name === 'update_entry' || name === 'remove_entry') {

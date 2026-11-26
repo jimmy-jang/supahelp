@@ -270,7 +270,7 @@ test('case chat saves and offers one masked Resolution draft without resolving t
   assert.equal(second.id, first.id);
   assert.equal(second.version, 2);
   assert.equal(s.books.snapshot(op).resolutions.length, 1);
-  assert.equal(s.cases.read(id, op).status, 'inv');
+  assert.equal(s.cases.read(id, op).status, 'new');
   assert.equal((await agent.call('confirm_resolve', {})).isError, true);
   assert.equal(
     (await agent.call('save_resolution_draft', { text: 'Stale', version: 1 }))
@@ -294,7 +294,7 @@ test('Resolve requires explicit confirmation, detects changed source, and retrie
     undefined,
     s.op(),
   );
-  assert.equal(s.cases.read(id, s.op()).status, 'inv');
+  assert.equal(s.cases.read(id, s.op()).status, 'new');
   assert.ok(!draft.text.includes('alex@example.test'));
   s.resolve.confirm(draft.id, draft.version, s.op());
   s.resolve.confirm(draft.id, draft.version, s.op());

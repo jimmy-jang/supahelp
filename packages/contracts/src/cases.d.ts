@@ -1,5 +1,9 @@
 // Case documents stored by main (docs/product/supahelp-build-foundations.md, D3).
 export type CaseStatus =
+  | 'new'
+  | 'fix'
+  | 'verify'
+  | 'ready'
   | 'inv'
   | 'run'
   | 'appr'
@@ -8,6 +12,18 @@ export type CaseStatus =
   | 'weng'
   | 'done'
   | 'fail';
+
+export type ManualCaseStatus =
+  | 'new'
+  | 'inv'
+  | 'wcust'
+  | 'weng'
+  | 'fix'
+  | 'verify'
+  | 'ready';
+export const CASE_STATUS_LABELS: Readonly<Record<CaseStatus, string>>;
+export const MANUAL_CASE_STATUSES: readonly ManualCaseStatus[];
+export function isManualCaseStatus(status: unknown): status is ManualCaseStatus;
 
 // The 9 numbered sections of a case document, in order.
 export type SectionKey =

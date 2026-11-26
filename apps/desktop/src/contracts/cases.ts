@@ -14,7 +14,7 @@ export type {
 
 export type CaseSnapshot = {
   revision: number;
-  cases: CaseRecord[];
+  cases: (CaseRecord & { workflowStatus?: CaseRecord['status'] })[];
   maskingRequired?: boolean;
 };
 

@@ -148,7 +148,7 @@ export function teamApi(
     page: async (w, a, n, s) =>
       (await call(
         root(w) +
-          `/sync/changes?after=${a}${n === undefined ? '' : `&sequence=${n}`}`,
+          `/sync/changes?caseWorkflow=1&after=${a}${n === undefined ? '' : `&sequence=${n}`}`,
         'GET',
         undefined,
         s,

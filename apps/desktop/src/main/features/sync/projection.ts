@@ -38,7 +38,7 @@ export function projectDocuments(
           title: op.title!,
           ownerId: lease.accountId,
           ticket: '',
-          status: 'inv',
+          status: 'new',
           customer: { name: '', confirmed: false },
           chatIds: [],
           createdAt: at,
@@ -59,6 +59,16 @@ export function projectDocuments(
       if (op.type === 'title' || op.type === 'entry')
         c.updatedAt = queuedAt(op);
       if (op.type === 'title') c.title = op.title!;
+      if (
+        op.type === 'case-status' &&
+        c.ownerId === lease.accountId &&
+        (c.ownerRevision ?? 0) === op.ownerRevision &&
+        c.status === op.expectedStatus &&
+        c.status !== 'done'
+      ) {
+        c.status = op.status!;
+        c.updatedAt = queuedAt(op);
+      }
       if (op.type === 'entry') {
         c.entries = c.entries.filter((e) => e.id !== op.entryId);
         if (op.value)

@@ -430,7 +430,7 @@ app.whenReady().then(async () => {
       await send('Can you resolve this case?', resolutionChat);
       await wait(() => evaluate(`!!${review}`));
       const original = (await snapshot()).resolutions[0];
-      assert.equal((await cases())[0].status, 'inv');
+      assert.equal((await cases())[0].status, 'new');
       await resolutionButton('Cancel');
       await wait(() => evaluate(`!${review}`));
       assert.equal((await snapshot()).resolutions[0].id, original.id);
@@ -480,6 +480,11 @@ app.whenReady().then(async () => {
           `!!document.querySelector('[aria-label="Resolve and Playbooks"]')`,
         ),
       );
+      await evaluate(
+        `document.querySelector('button[title="Look up status"]').click()`,
+      );
+      await click('Ready to resolve');
+      await wait(async () => (await cases())[0].status === 'ready');
       await click('Draft Resolution');
       await wait(async () => (await snapshot()).resolutions.length === 1);
       await wait(async () =>
@@ -492,7 +497,7 @@ app.whenReady().then(async () => {
       let draft = (await snapshot()).resolutions[0];
       // Masking is pattern-only: names stay; emails and secrets are masked.
       assert.ok(draft.text.includes('Alex Example'));
-      assert.equal((await cases())[0].status, 'inv');
+      assert.equal((await cases())[0].status, 'ready');
       await wait(() =>
         evaluate(`!!document.querySelector('[aria-label="Resolution draft"]')`),
       );

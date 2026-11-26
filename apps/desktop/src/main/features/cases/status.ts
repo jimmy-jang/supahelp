@@ -6,9 +6,6 @@ export type LiveInputs = {
   chats: { id: string; status: string; error?: string }[];
 };
 
-/** Statuses a person may pick. Resolved goes through Resolve; the rest are live. */
-export const MANUAL_STATUSES: readonly CaseStatus[] = ['inv', 'wcust', 'weng'];
-
 // Running, Needs approval, Outcome unknown and Failed follow from what is
 // happening now, never from a model or a person. Display only: the stored
 // status stays in the record, so read() and Resolve's change checks ignore it.

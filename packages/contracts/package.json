@@ -11,7 +11,8 @@
       "types": "./src/accounts.d.ts"
     },
     "./cases": {
-      "types": "./src/cases.d.ts"
+      "types": "./src/cases.d.ts",
+      "default": "./src/cases.js"
     },
     "./playbooks": {
       "types": "./src/playbooks.d.ts"

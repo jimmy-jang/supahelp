@@ -140,6 +140,7 @@ export class SyncService {
         id: op.id,
         documentId: op.documentId,
         title: op.title,
+        status: op.status,
         value: op.value,
         content: op.content,
       }));
@@ -677,9 +678,10 @@ export class SyncService {
           after: number;
           epoch: string;
           enrollment: string;
+          caseWorkflow?: boolean;
         }>('cursor');
         const full =
-          !cursor ||
+          !cursor?.caseWorkflow ||
           cursor.epoch !== lease.epoch ||
           cursor.enrollment !== lease.enrollment;
         let after = full ? 0 : cursor.after,
@@ -814,6 +816,7 @@ export class SyncService {
           );
           store.put('cursor', {
             after: sequence ?? 0,
+            caseWorkflow: true,
             epoch: lease.epoch,
             enrollment: lease.enrollment,
           });
@@ -883,6 +886,7 @@ export class SyncService {
                 'sync-deleted',
                 'sync-remediated',
                 'case-changed',
+                'case-status-owner',
                 'operation-conflict',
                 'bootstrap-required',
                 'invalid-input',
@@ -896,6 +900,7 @@ export class SyncService {
                 if (
                   [
                     'case-changed',
+                    'case-status-owner',
                     'operation-conflict',
                     'invalid-input',
                     'invalid-screenshot',

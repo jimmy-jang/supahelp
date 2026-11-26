@@ -1,3 +1,4 @@
+import { MANUAL_CASE_STATUSES } from '@supahelp/contracts/cases';
 import { useEffect, useState, type ReactNode } from 'react';
 import { sharedCaseLink } from '../../../contracts/case-links';
 import type { CaseEntry, CaseRecord } from '../../../contracts/cases';
@@ -56,7 +57,7 @@ export function CasePanel({
   caseLookup: Case[];
   playbookLookup: { id: string; title: string; detail?: string }[];
   onCopyMarkdown?: () => Promise<string | undefined>;
-  record?: CaseRecord;
+  record?: CaseRecord & { workflowStatus?: CaseRecord['status'] };
   actions?: ReturnType<typeof useCases>;
   seenBefore?: ReactNode;
   // Saved but unconfirmed Resolve draft; shown until Confirm Resolve writes it.
@@ -71,6 +72,13 @@ export function CasePanel({
     ? (collaboration?.value?.members ?? [])
     : (actions?.people ?? (kase.example ? members : []));
   const myId = shared ? collaboration?.accountId : 'local';
+  const workflowStatus = record?.workflowStatus ?? kase.status;
+  const canSetStatus =
+    !!actions &&
+    !!record &&
+    canEdit &&
+    record.ownerId === myId &&
+    workflowStatus !== 'done';
   const canAssign =
     shared && canEdit && collaboration?.value && !collaboration.busy;
   const canAssignTo = (id: string) =>
@@ -296,33 +304,38 @@ export function CasePanel({
         <Field label="Status">
           <CaseLookup
             property="Status"
-            value={<StatusPill status={kase.status} />}
-            items={[
-              {
-                id: kase.status,
-                search: STATUS[kase.status].label,
+            value={<StatusPill status={workflowStatus} />}
+            actions={
+              shared && workflowStatus !== 'done' && record.ownerId !== myId ? (
+                <p className="m-0 px-2 py-1 text-meta text-ink-3">
+                  The case owner can change its status.
+                </p>
+              ) : undefined
+            }
+            items={(canSetStatus ? MANUAL_CASE_STATUSES : [workflowStatus]).map(
+              (status) => ({
+                id: status,
+                search: STATUS[status].label,
                 content: (
                   <>
-                    <StatusPill status={kase.status} />
-                    <span className="text-meta text-ink-3">Current status</span>
+                    <StatusPill status={status} />
+                    {status === workflowStatus && (
+                      <span className="text-meta text-ink-3">
+                        Current status
+                      </span>
+                    )}
                   </>
                 ),
-              },
-              // Running, Needs approval, Outcome unknown and Failed follow the
-              // chat and its actions; Resolved goes through Resolve. Personal
-              // only until team status syncs.
-              ...(actions && !shared && kase.status !== 'done'
-                ? (['inv', 'wcust', 'weng'] as const)
-                    .filter((s) => s !== kase.status)
-                    .map((s) => ({
-                      id: s,
-                      search: STATUS[s].label,
-                      content: <StatusPill status={s} />,
-                      select: () => void actions.setStatus(kase.id, s),
-                    }))
-                : []),
-            ]}
+                select:
+                  canSetStatus && status !== workflowStatus
+                    ? () => void actions.setStatus(kase.id, status)
+                    : undefined,
+              }),
+            )}
           />
+          {workflowStatus !== kase.status && (
+            <StatusPill status={kase.status} />
+          )}
         </Field>
         <Field label="Owner">
           <CaseLookup
@@ -338,13 +351,7 @@ export function CasePanel({
                         p.role !== 'viewer' &&
                         canAssignTo(p.id),
                     )
-                    .map((p) =>
-                      personItem(
-                        named(p),
-                        p.id === myId ? 'Make me owner' : 'Make owner',
-                        () => handOff(p.id),
-                      ),
-                    )
+                    .map((p) => personItem(named(p), '', () => handOff(p.id)))
                 : []),
             ]}
           />
@@ -374,13 +381,7 @@ export function CasePanel({
                         canAssignTo(p.id) &&
                         (p.id !== owner.id || p.id === myId),
                     )
-                    .map((p) =>
-                      personItem(
-                        named(p),
-                        p.id === myId ? 'Add me' : 'Add',
-                        () => bringIn(p.id),
-                      ),
-                    )
+                    .map((p) => personItem(named(p), '', () => bringIn(p.id)))
                 : []),
             ]}
             empty="No contributors available."
@@ -791,7 +792,9 @@ function personItem(person: Person, label: string, select?: () => void) {
             </span>
           )}
         </div>
-        <span className="ml-auto shrink-0 text-meta text-ink-3">{label}</span>
+        {label && (
+          <span className="ml-auto shrink-0 text-meta text-ink-3">{label}</span>
+        )}
       </>
     ),
     select,

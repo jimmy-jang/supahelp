@@ -280,8 +280,8 @@ app.whenReady().then(async () => {
       ':popover-open input[aria-label="Search contributors"]',
       'person@example.test',
     );
-    await wait(() => evaluate(`!!(${action('Add me')})`));
-    await evaluate(`(${action('Add me')}).click()`);
+    await wait(() => evaluate(`!!(${action('person@example.test')})`));
+    await evaluate(`(${action('person@example.test')}).click()`);
     await wait(() =>
       evaluate(
         `${lookupButton('contributors')}?.textContent.includes('person')`,
@@ -289,8 +289,8 @@ app.whenReady().then(async () => {
     );
     await evaluate(`document.querySelector(':popover-open')?.hidePopover()`);
     await lookup('owner');
-    await wait(() => evaluate(`!!(${action('Make me owner')})`));
-    await evaluate(`(${action('Make me owner')}).click()`);
+    await wait(() => evaluate(`!!(${action('person@example.test')})`));
+    await evaluate(`(${action('person@example.test')}).click()`);
     await wait(() =>
       evaluate(`${lookupButton('owner')}?.textContent.includes('person')`),
     );

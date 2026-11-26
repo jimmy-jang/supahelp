@@ -1,3 +1,4 @@
+import { CASE_STATUS_LABELS } from '@supahelp/contracts/cases';
 import type { CaseRecord } from '../../../contracts/cases';
 
 const sections = [
@@ -11,16 +12,6 @@ const sections = [
   ['next', 'Next step'],
   ['resolution', 'Resolution'],
 ] as const;
-const statuses = {
-  inv: 'Investigating',
-  run: 'Running',
-  appr: 'Needs approval',
-  unk: 'Outcome unknown',
-  wcust: 'Waiting on customer',
-  weng: 'Waiting on engineering',
-  done: 'Resolved',
-  fail: 'Failed',
-};
 const line = (text: string) =>
   text
     .replace(/\s*\n\s*/g, ' ')
@@ -42,7 +33,7 @@ export function storedCaseMarkdown(
   const out = [`# Case #${c.number} · ${line(c.title)}`, ''];
   const field = (key: string, text: string) =>
     out.push(`- **${key}:** ${line(text)}`);
-  field('Status', statuses[c.status]);
+  field('Status', CASE_STATUS_LABELS[c.status]);
   field('Owner', name(c.ownerId) ?? c.ownerName ?? person(c.ownerId));
   if (c.contributorIds?.length)
     field('Contributors', c.contributorIds.map(person).join(', '));

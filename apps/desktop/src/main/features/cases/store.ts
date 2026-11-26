@@ -721,7 +721,7 @@ export class CaseStore {
         .prepare(
           `INSERT INTO cases (id, workspace_id, number, title, status, owner_id,
             ticket, issue, customer_name, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 'inv', ?, ?, ?, '', ?, ?)`,
+           VALUES (?, ?, ?, ?, 'new', ?, ?, ?, '', ?, ?)`,
         )
         .run(
           c.id,

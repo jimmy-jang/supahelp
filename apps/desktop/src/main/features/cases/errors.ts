@@ -13,8 +13,8 @@ const messages: Record<string, string> = {
   'resolve-owner':
     'Only the case owner can resolve or reopen this shared case.',
   'resolve-sync': 'Sync this case before continuing with its resolution.',
-  'team-status':
-    'Changing status is not available in team workspaces yet. Note who you are waiting on in the case instead.',
+  'case-status-owner': 'Only the case owner can change a shared case status.',
+  'invalid-case-status': 'Choose a valid case workflow status.',
   'case-resolved': 'Reopen the case before changing its status.',
   'remove-actions':
     'Settle pending, running or uncertain actions before removing this case.',

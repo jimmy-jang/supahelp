@@ -4,7 +4,6 @@ import type { ContextStamp } from '../../../contracts/accounts';
 import type {
   CaseRecord,
   CaseSnapshot,
-  CaseStatus,
   CaseUpdate,
   Customer,
   CustomerDirectory,
@@ -15,7 +14,8 @@ import type { ModelSelection } from '../../../contracts/chat';
 import { checkedTitle } from '../../../contracts/titles.ts';
 import type { Encryption } from '../../platform/auth-store';
 import { maskCasePatterns, type CaseMaskingField } from './masking.ts';
-import { liveStatus, MANUAL_STATUSES, type LiveInputs } from './status.ts';
+import { isManualCaseStatus } from '@supahelp/contracts/cases';
+import { liveStatus, type LiveInputs } from './status.ts';
 import { PERSONAL, type CaseRows, type CaseStore } from './store.ts';
 
 // Personal records belong to this computer; signing in never relabels their owner.
@@ -247,8 +247,12 @@ export class CaseService {
   }
   snapshot(): CaseSnapshot {
     const live = this.liveInputs?.();
-    const shown = <T extends CaseRecord>(c: T): T =>
-      live ? { ...c, status: liveStatus(c, live) } : c;
+    const shown = (c: CaseRecord) => {
+      const status = live ? liveStatus(c, live) : c.status;
+      return status === c.status
+        ? c
+        : { ...c, status, workflowStatus: c.status };
+    };
     if (this.context().context.kind === 'team')
       return {
         revision: this.revision,
@@ -291,15 +295,29 @@ export class CaseService {
     this.emit();
   }
   setStatus(caseId: string, status: unknown, op: CaseOperation) {
-    // Team status changes need a shared sync operation; not built yet.
-    if (op.context.context.kind === 'team') throw Error('team-status');
-    if (!MANUAL_STATUSES.includes(status as CaseStatus))
-      throw Error('invalid-entry');
+    if (!isManualCaseStatus(status)) throw Error('invalid-case-status');
     const before = this.read(caseId, op);
     if (before.status === 'done') throw Error('case-resolved');
-    if (before.status === status) return;
-    this.store.setStatus(caseId, status as CaseStatus, this.now());
-    this.emit();
+    if (op.context.context.kind === 'team') {
+      const lease = this.team!.guard(op, true);
+      if (before.ownerId !== lease.accountId) throw Error('case-status-owner');
+      if (before.status !== status)
+        this.team!.sync.queue('case-status', caseId, {
+          status,
+          expectedStatus: before.status,
+          ownerRevision: before.ownerRevision ?? 0,
+        });
+      return {
+        status,
+        pendingSync:
+          this.team!.read(caseId, op).syncState === 'Waiting to sync',
+      };
+    }
+    if (before.status !== status) {
+      this.store.setStatus(caseId, status, this.now());
+      this.emit();
+    }
+    return { status, pendingSync: false };
   }
 
   async prepare(op: CaseOperation) {

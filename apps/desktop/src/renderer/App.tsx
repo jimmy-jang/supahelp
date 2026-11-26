@@ -862,7 +862,14 @@ export function App() {
               <Home
                 key={account.context.generation}
                 needsYou={count(['appr', 'unk'])}
-                inProgress={count(['run', 'inv'])}
+                inProgress={count([
+                  'run',
+                  'new',
+                  'inv',
+                  'fix',
+                  'verify',
+                  'ready',
+                ])}
                 waiting={count(['wcust', 'weng'])}
                 sending={live.sending || documents.busy}
                 error={live.error ?? stored.error ?? documents.error}

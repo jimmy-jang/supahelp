@@ -31,7 +31,7 @@ export function CaseLookup({
       label={value}
       title={`Look up ${property.toLowerCase()}`}
       buttonClass="-ml-1 inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-item px-1 py-0.5 text-left hover:bg-hover"
-      className="w-[280px] max-w-[calc(100vw-16px)]"
+      className="w-[320px] max-w-[calc(100vw-16px)]"
       onToggle={(open) => {
         if (open) input.current?.focus();
         else setQuery('');
@@ -51,11 +51,19 @@ export function CaseLookup({
       <div className="max-h-56 overflow-y-auto">
         {found.map(({ id, content, select }) =>
           select ? (
-            <button key={id} type="button" className={menuRow} onClick={select}>
+            <button
+              key={id}
+              type="button"
+              className={`${menuRow} h-auto min-h-10 py-1.5`}
+              onClick={select}
+            >
               {content}
             </button>
           ) : (
-            <div key={id} className="flex min-h-8 items-center gap-2 px-2 py-1">
+            <div
+              key={id}
+              className="flex min-h-10 items-center gap-2 px-2 py-1.5"
+            >
               {content}
             </div>
           ),
