@@ -1,7 +1,7 @@
 import { CASE_STATUS_LABELS } from '@supahelp/contracts/cases';
 import type { StatusKey } from './types';
 
-// Statuses from DESIGN.md. Amber ("attn") only for the two that need you.
+// Statuses from DESIGN.md. Amber ("attn") only for the ones that need a person.
 export const STATUS: Record<
   StatusKey,
   { label: string; dot: string; text: string; pill: string; needsYou?: boolean }
@@ -79,5 +79,35 @@ export const STATUS: Record<
     dot: 'bg-bad',
     text: 'text-bad',
     pill: 'bg-bad-soft text-bad',
+  },
+  queued: {
+    label: CASE_STATUS_LABELS.queued,
+    dot: 'bg-ink-3',
+    text: 'text-ink-3',
+    pill: 'bg-sunk text-ink-2',
+  },
+  running: {
+    label: CASE_STATUS_LABELS.running,
+    dot: 'bg-busy animate-pulse',
+    text: 'text-busy',
+    pill: 'bg-busy-soft text-busy',
+  },
+  resume: {
+    label: CASE_STATUS_LABELS.resume,
+    dot: 'bg-attn',
+    text: 'text-attn',
+    pill: 'bg-attn-soft text-attn',
+  },
+  handoff: {
+    label: CASE_STATUS_LABELS.handoff,
+    dot: 'bg-attn',
+    text: 'text-attn',
+    pill: 'bg-attn-soft text-attn',
+  },
+  dismissed: {
+    label: CASE_STATUS_LABELS.dismissed,
+    dot: 'bg-ink-3',
+    text: 'text-ink-3',
+    pill: 'bg-sunk text-ink-2',
   },
 };

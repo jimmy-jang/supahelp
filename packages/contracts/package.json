@@ -10,6 +10,10 @@
     "./accounts": {
       "types": "./src/accounts.d.ts"
     },
+    "./auto-run": {
+      "types": "./src/auto-run.d.ts",
+      "default": "./src/auto-run.js"
+    },
     "./cases": {
       "types": "./src/cases.d.ts",
       "default": "./src/cases.js"

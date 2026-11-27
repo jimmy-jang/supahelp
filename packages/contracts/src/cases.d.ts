@@ -11,7 +11,13 @@ export type CaseStatus =
   | 'wcust'
   | 'weng'
   | 'done'
-  | 'fail';
+  | 'fail'
+  // Auto run. Set by main only, never picked by a person.
+  | 'queued'
+  | 'running'
+  | 'resume'
+  | 'handoff'
+  | 'dismissed';
 
 export type ManualCaseStatus =
   | 'new'
@@ -84,6 +90,8 @@ export type CaseRecord = {
   number: number;
   title: string;
   status: CaseStatus;
+  // Set on cases created from a watched source, never on manual ones.
+  fromSource?: true;
   ownerId: string;
   ownerRevision?: number;
   contributorIds?: string[];

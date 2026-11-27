@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  checkedAutoRunSettings,
+  checkedHandoff,
+  formatRequestKey,
+  parseRequestKey,
+} from '@supahelp/contracts/auto-run';
+import {
+  CASE_STATUS_LABELS,
+  isManualCaseStatus,
+} from '@supahelp/contracts/cases';
+
+test('request keys round-trip', () => {
+  const z = { kind: 'zendesk', subdomain: 'acme', ticketId: 48213 };
+  assert.equal(formatRequestKey(z), 'zd:acme:48213');
+  assert.deepEqual(parseRequestKey('zd:acme:48213'), z);
+  const s = {
+    kind: 'slack',
+    team: 'T01ABCDE',
+    channel: 'C01ABCDE',
+    ts: '1732700000.123456',
+  };
+  assert.equal(formatRequestKey(s), 'sl:T01ABCDE:C01ABCDE:1732700000.123456');
+  assert.deepEqual(
+    parseRequestKey('sl:T01ABCDE:C01ABCDE:1732700000.123456'),
+    s,
+  );
+});
+
+test('bad keys are rejected', () => {
+  for (const k of [
+    'zd:Acme:1',
+    'zd:acme:x',
+    'zd:acme:01',
+    'zd:acme:1:2',
+    'zd:acme:99999999999999999999',
+    'sl:t:c:1',
+    'sl:T01ABCDE:C01ABCDE:1732700000.1',
+    'gh:a:1',
+    1,
+  ])
+    assert.equal(parseRequestKey(k), undefined, String(k));
+  assert.throws(
+    () => formatRequestKey({ kind: 'zendesk', subdomain: 'a:b', ticketId: 1 }),
+    /invalid-input/,
+  );
+});
+
+test('run statuses are labelled and not manual', () => {
+  assert.equal(CASE_STATUS_LABELS.running, 'Investigating');
+  assert.equal(CASE_STATUS_LABELS.inv, 'In progress');
+  assert.deepEqual(
+    ['queued', 'running', 'resume', 'handoff', 'dismissed'].map(
+      (s) => CASE_STATUS_LABELS[s],
+    ),
+    ['Queued', 'Investigating', 'Resume required', 'Handed off', 'Dismissed'],
+  );
+  for (const s of ['queued', 'running', 'resume', 'handoff', 'dismissed'])
+    assert.equal(isManualCaseStatus(s), false);
+});
+
+test('checkedHandoff enforces limits', () => {
+  const base = { found: [], notDone: [], next: 'n' };
+  for (const bad of [
+    { next: 'x'.repeat(1001) },
+    { found: Array(11).fill('a') },
+    { notDone: ['x'.repeat(501)] },
+    { found: [1] },
+    { found: 'a' },
+    { next: undefined },
+    { draftReply: 'x'.repeat(4001) },
+    { stoppedReason: 'tired' },
+    { stoppedDetail: 'x'.repeat(501) },
+    { extra: true },
+  ])
+    assert.throws(() => checkedHandoff({ ...base, ...bad }), /invalid-input/);
+  assert.throws(() => checkedHandoff(null), /invalid-input/);
+  assert.equal(
+    checkedHandoff({
+      found: ['a'],
+      notDone: [],
+      next: 'n',
+      stoppedReason: 'closed',
+    }).stoppedReason,
+    'closed',
+  );
+  const full = {
+    found: Array(10).fill('x'.repeat(500)),
+    notDone: [],
+    next: 'x'.repeat(1000),
+    draftReply: 'x'.repeat(4000),
+  };
+  assert.deepEqual(checkedHandoff(full), full);
+});
+
+test('checkedAutoRunSettings enforces shape and the 20 source limit', () => {
+  const zendesk = {
+    kind: 'zendesk-view',
+    site: 'https://acme.zendesk.com',
+    id: 7,
+    name: 'Unsolved',
+  };
+  const slack = {
+    kind: 'slack-channel',
+    team: 'T01ABCDE',
+    id: 'C01ABCDE',
+    name: 'support',
+  };
+  const settings = {
+    model: { provider: 'claude', model: 'claude-sonnet-5-5' },
+    sources: [zendesk, slack],
+    version: 0,
+  };
+  assert.deepEqual(checkedAutoRunSettings(settings), settings);
+  assert.equal(
+    checkedAutoRunSettings({ ...settings, sources: Array(20).fill(slack) })
+      .sources.length,
+    20,
+  );
+  for (const bad of [
+    { sources: Array(21).fill(slack) },
+    { sources: [{ ...zendesk, id: '7' }] },
+    { sources: [{ ...slack, id: 'c1' }] },
+    { sources: [{ ...slack, token: 'x' }] },
+    { sources: [{ kind: 'github', id: 'a', name: 'a' }] },
+    { model: { provider: 'other', model: 'm' } },
+    { version: -1 },
+    { enabled: true },
+  ])
+    assert.throws(
+      () => checkedAutoRunSettings({ ...settings, ...bad }),
+      /invalid-input/,
+    );
+});
