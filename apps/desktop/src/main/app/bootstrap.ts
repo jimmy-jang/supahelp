@@ -18,6 +18,8 @@ import {
 } from '../features/accounts/ipc';
 import { parseAppLink } from '../features/accounts/links';
 import { AccountService } from '../features/accounts/service';
+import { registerAutoRunIpc } from '../features/auto-run/ipc';
+import { AutoRunSettingsStore } from '../features/auto-run/settings';
 import { registerCasesIpc } from '../features/cases/ipc';
 import { ResolveService } from '../features/cases/resolve';
 import { CaseService } from '../features/cases/service';
@@ -49,7 +51,7 @@ import type { CatalogRecord } from '../integrations/connection-oauth';
 import { oauthApp } from '../integrations/oauth-apps';
 import { OAuthBroker } from '../integrations/oauth-broker';
 import { teamApi } from '../integrations/team-api';
-import type { ZendeskRecord } from '../integrations/zendesk';
+import { zendeskSubdomain, type ZendeskRecord } from '../integrations/zendesk';
 import { AccountCache } from '../platform/account-cache';
 import { AuthStore } from '../platform/auth-store';
 import { ChatResources } from '../platform/chat-resources';
@@ -297,7 +299,7 @@ export async function startApplication() {
       zendeskSubdomain: () => {
         const { state, site } = zendesk.snapshot();
         return state === 'connected' && site
-          ? new URL(site).hostname.split('.')[0]
+          ? zendeskSubdomain(site)
           : undefined;
       },
     },
@@ -648,6 +650,17 @@ export async function startApplication() {
     connections,
     chats,
   );
+  // Registered beside featureIpc, not through it: auto-run:get must answer
+  // `available: false` in a team workspace instead of failing.
+  registerAutoRunIpc(ipcMain, () => window, rendererLocation(), {
+    accounts,
+    settings: new AutoRunSettingsStore(() => personal.chatStore),
+    chatDefault: async () => (await models.settings()).selected,
+    // Task 6 intake supplies the real counts.
+    skipped: () => ({}),
+    zendesk,
+    connections,
+  });
   registerChatIpc({
     ipcMain: featureIpc,
     removalBlocked: (chatId) => hasUnsettledActions([chatId]),

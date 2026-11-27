@@ -92,6 +92,10 @@ const api: SupahelpApi = {
   },
   respondToClose: (id, accepted) =>
     ipcRenderer.send('window:close-response', { id, accepted }),
+  getAutoRun: () => invoke('auto-run:get'),
+  saveAutoRun: (settings) => invoke('auto-run:save', settings),
+  getAutoRunSourceOptions: (kind) =>
+    invoke('auto-run:source-options', { kind }),
   getPilotMetrics: (input) => call('pilot-metrics:get', input),
   startPilotMetrics: (input) => call('pilot-metrics:start', input),
   finishPilotMetrics: (input) => call('pilot-metrics:finish', input),

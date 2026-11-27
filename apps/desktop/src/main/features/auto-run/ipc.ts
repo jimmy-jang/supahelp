@@ -1,0 +1,198 @@
+import type { BrowserWindow, IpcMain } from 'electron';
+import type {
+  AccountSnapshot,
+  ContextStamp,
+} from '../../../contracts/accounts';
+import type {
+  AutoRunSnapshot,
+  SourceOption,
+} from '../../../contracts/auto-run';
+import type { ModelSelection } from '../../../contracts/chat';
+import { isTrustedSender } from '../../ipc/trusted-sender.ts';
+import { zendeskSubdomain } from '../../integrations/zendesk.ts';
+import type { Connections } from '../connections/service.ts';
+import type { ZendeskConnector } from '../zendesk/service.ts';
+import {
+  autoRunBuild,
+  sourceKey,
+  type AutoRunSettingsStore,
+} from './settings.ts';
+
+type Deps = {
+  accounts: {
+    snapshot(): Pick<AccountSnapshot, 'context' | 'view'>;
+    assertCurrentContext(stamp: unknown): void;
+  };
+  settings: AutoRunSettingsStore;
+  // The chat's default model, shown until the settings are first saved.
+  chatDefault: () => Promise<ModelSelection>;
+  // Source key to items older than the catch-up window (Task 6 intake).
+  skipped: () => Record<string, number>;
+  zendesk: Pick<ZendeskConnector, 'snapshot' | 'listViews'>;
+  connections: Pick<Connections, 'slackSource' | 'readForIntake'>;
+};
+
+// Codes the renderer maps itself; everything else gets one generic line.
+const CODES = new Set([
+  'settings-changed',
+  'invalid-input',
+  'duplicate-source',
+  'zendesk-reconnect',
+]);
+const messages: Record<string, string> = {
+  context: 'The account or workspace changed. Try again.',
+  unavailable: 'Auto run is not available in this workspace.',
+  'zendesk-disconnected': 'Connect Zendesk to list views.',
+  'slack-disconnected': 'Connect Slack to list channels.',
+};
+const failure = (error: unknown) => {
+  const code = error instanceof Error ? error.message : '';
+  return {
+    ok: false as const,
+    error: CODES.has(code)
+      ? code
+      : (messages[code] ?? 'Auto run could not complete this request.'),
+  };
+};
+const plain = (value: unknown, keys: string[]) => {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    !Object.keys(value).every((key) => keys.includes(key))
+  )
+    throw Error('invalid-input');
+  return value as Record<string, unknown>;
+};
+
+export function registerAutoRunIpc(
+  ipc: Pick<IpcMain, 'handle'>,
+  getWindow: () => BrowserWindow | undefined,
+  location: string,
+  deps: Deps,
+) {
+  const { accounts, settings } = deps;
+  // Personal only: a team workspace never sees Auto run (R2).
+  const available = () => {
+    const snapshot = accounts.snapshot();
+    return (
+      snapshot.context.context.kind === 'personal' &&
+      (snapshot.view?.featureFlags?.['release.auto-run'] === true ||
+        autoRunBuild())
+    );
+  };
+  const snapshot = async (): Promise<AutoRunSnapshot> => {
+    const value = settings.get();
+    return {
+      available: available(),
+      settings: value.version
+        ? value
+        : { ...value, model: await deps.chatDefault() },
+      skipped: deps.skipped(),
+    };
+  };
+  const zendeskOptions = async (signal: AbortSignal) => {
+    const { state, site } = deps.zendesk.snapshot();
+    if (state !== 'connected' || !site) throw Error('zendesk-disconnected');
+    const subdomain = zendeskSubdomain(site);
+    return (await deps.zendesk.listViews(signal)).map(
+      (view): Omit<SourceOption, 'added'> => ({
+        source: {
+          kind: 'zendesk-view',
+          site: subdomain,
+          id: view.id,
+          name: view.title.slice(0, 200),
+        },
+        detail: 'Zendesk view',
+      }),
+    );
+  };
+  const slackOptions = async (signal: AbortSignal) => {
+    const slack = deps.connections.slackSource();
+    if (!slack) throw Error('slack-disconnected');
+    const options: Omit<SourceOption, 'added'>[] = [];
+    for (const channel of slack.channels) {
+      let info: { name?: unknown; is_private?: unknown } = {};
+      try {
+        const result = await deps.connections.readForIntake(
+          'slack',
+          'channel_info',
+          { channel },
+          signal,
+        );
+        const part = result.content.find((part) => part.type === 'text');
+        if (!result.isError && part?.type === 'text')
+          info = JSON.parse(part.text)?.channel ?? {};
+      } catch {
+        /* No channels:read/groups:read grant: show the ID. */
+      }
+      signal.throwIfAborted();
+      const name =
+        typeof info.name === 'string' && info.name ? info.name : channel;
+      options.push({
+        source: {
+          kind: 'slack-channel',
+          team: slack.team,
+          id: channel,
+          name: name.slice(0, 200),
+        },
+        detail:
+          info.is_private === true
+            ? 'Private channel'
+            : info.is_private === false
+              ? 'Public channel'
+              : 'Slack channel',
+      });
+    }
+    return options;
+  };
+  const handlers: Record<
+    string,
+    (input: unknown, guard: () => void) => Promise<unknown>
+  > = {
+    get: () => snapshot(),
+    save: async (input) => {
+      const next = plain(input, ['model', 'sources', 'version']);
+      settings.save(next, next.version as number);
+      return snapshot();
+    },
+    'source-options': async (input, guard) => {
+      const { kind } = plain(input, ['kind']);
+      if (kind !== 'zendesk-view' && kind !== 'slack-channel')
+        throw Error('invalid-input');
+      const signal = AbortSignal.timeout(30000);
+      const options =
+        kind === 'zendesk-view'
+          ? await zendeskOptions(signal)
+          : await slackOptions(signal);
+      guard();
+      const added = new Set(settings.get().sources.map(sourceKey));
+      return options.map((option) => ({
+        ...option,
+        added: added.has(sourceKey(option.source)),
+      }));
+    },
+  };
+  for (const [name, run] of Object.entries(handlers))
+    ipc.handle(`auto-run:${name}`, async (event, request: unknown) => {
+      if (!isTrustedSender(event, getWindow()?.webContents, location))
+        return { ok: false, error: 'This window cannot access Auto run.' };
+      try {
+        const envelope = plain(request, ['context', 'input']);
+        const guard = () => {
+          try {
+            accounts.assertCurrentContext(envelope.context as ContextStamp);
+          } catch {
+            throw Error('context');
+          }
+        };
+        guard();
+        if (name !== 'get' && !available()) throw Error('unavailable');
+        const value = await run(envelope.input, guard);
+        guard();
+        return { ok: true, value };
+      } catch (error) {
+        return failure(error);
+      }
+    });
+}

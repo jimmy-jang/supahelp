@@ -22,6 +22,7 @@ type Ticket = {
   subject: string;
   status: string;
   description?: string;
+  created_at?: string;
   updated_at: string;
   requester_id?: number;
   result_type?: string;
@@ -37,6 +38,29 @@ export class ZendeskAuthorizationError extends Error {
     super('Reconnect Zendesk to authorize access again.');
   }
 }
+// The public message stays the same; `status` lets intake tell 403/404/429 apart.
+export class ZendeskHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+export type ZendeskViewTicket = {
+  id: number;
+  subject: string;
+  description: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  requester_id: number;
+};
+const positiveId = (id: unknown) => {
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1)
+    throw Error('Enter a valid Zendesk ID.');
+  return id;
+};
+const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 
 export function zendeskSite(value: string): string {
   const raw = value.trim().toLowerCase();
@@ -65,6 +89,9 @@ export function zendeskSite(value: string): string {
     throw Error('Enter a valid Zendesk subdomain or HTTPS address.');
   return url.origin;
 }
+// `https://acme.zendesk.com` -> `acme`, the form request keys and sources use.
+export const zendeskSubdomain = (origin: string) =>
+  new URL(origin).hostname.split('.')[0];
 const canRead = (scopes: string[]) =>
   scopes.includes('read') || scopes.includes('tickets:read');
 const canWrite = (scopes: string[]) =>
@@ -377,7 +404,8 @@ export class ZendeskRemote {
     });
     if (response.status === 401) throw new ZendeskAuthorizationError();
     if (!response.ok)
-      throw Error(
+      throw new ZendeskHttpError(
+        response.status,
         response.status === 409
           ? 'The Zendesk ticket changed. Read it again before proposing a new action.'
           : response.status === 429
@@ -385,6 +413,76 @@ export class ZendeskRemote {
             : 'Zendesk could not complete this request. Check your access and connection.',
       );
     return response.json() as Promise<T>;
+  }
+  // Intake reads (not model tools). Views need more than `tickets:read` on
+  // some accounts; a 403 asks the person to reconnect.
+  async listViews(signal?: AbortSignal) {
+    let data: { views?: { id?: unknown; title?: unknown }[] };
+    try {
+      data = await this.request('/api/v2/views/active.json', {}, signal);
+    } catch (error) {
+      if (error instanceof ZendeskHttpError && error.status === 403)
+        throw Error('zendesk-reconnect');
+      throw error;
+    }
+    return (data.views ?? []).flatMap((view) =>
+      typeof view?.id === 'number' &&
+      Number.isSafeInteger(view.id) &&
+      view.id > 0
+        ? [{ id: view.id, title: textOf(view.title) || `View ${view.id}` }]
+        : [],
+    );
+  }
+  // ponytail: first page only (100 newest by update); page if views outgrow it.
+  async viewTickets(
+    id: number,
+    signal?: AbortSignal,
+  ): Promise<ZendeskViewTicket[]> {
+    const data = await this.request<{ tickets?: Partial<Ticket>[] }>(
+      `/api/v2/views/${positiveId(id)}/tickets.json?sort_by=updated_at&sort_order=desc`,
+      {},
+      signal,
+    );
+    return (data.tickets ?? [])
+      .filter(
+        (ticket) =>
+          Number.isSafeInteger(ticket?.id) &&
+          ticket.id! > 0 &&
+          typeof ticket.updated_at === 'string',
+      )
+      .slice(0, 100)
+      .map((ticket) => ({
+        id: ticket.id!,
+        subject: textOf(ticket.subject),
+        description: textOf(ticket.description),
+        status: textOf(ticket.status),
+        created_at: textOf(ticket.created_at),
+        updated_at: ticket.updated_at!,
+        requester_id: Number.isSafeInteger(ticket.requester_id)
+          ? ticket.requester_id!
+          : 0,
+      }));
+  }
+  async ticketState(
+    id: number,
+    signal?: AbortSignal,
+  ): Promise<'open' | 'closed' | 'deleted'> {
+    try {
+      const { ticket } = await this.request<{ ticket?: Ticket }>(
+        `/api/v2/tickets/${positiveId(id)}.json`,
+        {},
+        signal,
+      );
+      return ticket?.status === 'deleted'
+        ? 'deleted'
+        : ['solved', 'closed'].includes(ticket?.status ?? '')
+          ? 'closed'
+          : 'open';
+    } catch (error) {
+      if (error instanceof ZendeskHttpError && error.status === 404)
+        return 'deleted';
+      throw error;
+    }
   }
   async listTools() {
     return zendeskTools(this.scopes()).filter(

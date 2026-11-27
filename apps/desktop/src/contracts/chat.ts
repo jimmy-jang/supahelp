@@ -118,6 +118,7 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
   import('./sync.ts').CollaborationApi &
   import('./playbooks.ts').DocumentApi &
   import('./pilot-metrics.ts').PilotMetricsApi &
+  import('./auto-run.ts').AutoRunApi &
   import('./updates.ts').UpdatesApi & {
     onCloseRequested(listener: (id: string) => void): () => void;
     respondToClose(id: string, accepted: boolean): void;

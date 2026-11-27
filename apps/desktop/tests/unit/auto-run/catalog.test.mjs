@@ -1,0 +1,532 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ZendeskRemote } from '../../../src/main/integrations/zendesk.ts';
+import { configureSlack } from '../../../src/main/integrations/connection-api/slack.ts';
+import { Connections } from '../../../src/main/features/connections/service.ts';
+import { registerAutoRunIpc } from '../../../src/main/features/auto-run/ipc.ts';
+import { AutoRunSettingsStore } from '../../../src/main/features/auto-run/settings.ts';
+
+const zendesk = (t, respond) => {
+  const seen = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    seen.push({ url: String(url), method: init?.method ?? 'GET' });
+    return respond(new URL(url));
+  });
+  const remote = new ZendeskRemote(
+    {
+      access: 'read',
+      actions: [],
+      site: 'https://acme.zendesk.com',
+      tokens: {
+        access_token: 'fixture-token',
+        token_type: 'Bearer',
+        scope: 'tickets:read users:read',
+      },
+    },
+    async () => {},
+    async () => {},
+  );
+  t.after(() => remote.close());
+  return { remote, seen };
+};
+
+test('zendesk listViews maps active views', async (t) => {
+  const { remote, seen } = zendesk(t, () =>
+    Response.json({
+      views: [
+        { id: 360001, title: 'Billing view', active: true, conditions: {} },
+        { id: 360002, title: '' },
+        { id: 'bad', title: 'Broken' },
+      ],
+    }),
+  );
+  assert.deepEqual(await remote.listViews(), [
+    { id: 360001, title: 'Billing view' },
+    { id: 360002, title: 'View 360002' },
+  ]);
+  assert.deepEqual(seen, [
+    {
+      url: 'https://acme.zendesk.com/api/v2/views/active.json',
+      method: 'GET',
+    },
+  ]);
+});
+
+test('zendesk 403 on views asks for reconnect', async (t) => {
+  const { remote } = zendesk(t, () => new Response('{}', { status: 403 }));
+  await assert.rejects(remote.listViews(), /^Error: zendesk-reconnect$/);
+});
+
+test('zendesk keeps its public error text and the status', async (t) => {
+  const { remote } = zendesk(t, () => new Response('{}', { status: 429 }));
+  await assert.rejects(remote.viewTickets(5), (error) => {
+    assert.equal(
+      error.message,
+      'Zendesk rate limit reached. No automatic retry was made.',
+    );
+    assert.equal(error.status, 429);
+    return true;
+  });
+});
+
+test('zendesk viewTickets reads the first page newest first', async (t) => {
+  const tickets = Array.from({ length: 105 }, (_, i) => ({
+    id: i + 1,
+    subject: `Ticket ${i + 1}`,
+    description: 'It broke',
+    status: 'open',
+    created_at: '2026-11-27T00:00:00Z',
+    updated_at: '2026-11-27T01:00:00Z',
+    requester_id: 77,
+    via: { channel: 'email' },
+  }));
+  tickets[1] = { id: 2, updated_at: '2026-11-27T01:00:00Z' };
+  const { remote, seen } = zendesk(t, () => Response.json({ tickets }));
+  const result = await remote.viewTickets(42);
+  assert.equal(
+    seen[0].url,
+    'https://acme.zendesk.com/api/v2/views/42/tickets.json?sort_by=updated_at&sort_order=desc',
+  );
+  assert.equal(result.length, 100);
+  assert.deepEqual(result[0], {
+    id: 1,
+    subject: 'Ticket 1',
+    description: 'It broke',
+    status: 'open',
+    created_at: '2026-11-27T00:00:00Z',
+    updated_at: '2026-11-27T01:00:00Z',
+    requester_id: 77,
+  });
+  assert.deepEqual(result[1], {
+    id: 2,
+    subject: '',
+    description: '',
+    status: '',
+    created_at: '',
+    updated_at: '2026-11-27T01:00:00Z',
+    requester_id: 0,
+  });
+  await assert.rejects(remote.viewTickets(0));
+  await assert.rejects(remote.viewTickets('1/../x'));
+});
+
+test('zendesk ticketState maps solved, closed and 404', async (t) => {
+  const states = { 1: 'open', 2: 'solved', 3: 'closed', 4: 'pending' };
+  const { remote } = zendesk(t, (url) => {
+    const id = Number(url.pathname.match(/tickets\/(\d+)/)[1]);
+    return states[id]
+      ? Response.json({ ticket: { id, status: states[id] } })
+      : new Response('{}', { status: 404 });
+  });
+  assert.equal(await remote.ticketState(1), 'open');
+  assert.equal(await remote.ticketState(2), 'closed');
+  assert.equal(await remote.ticketState(3), 'closed');
+  assert.equal(await remote.ticketState(4), 'open');
+  assert.equal(await remote.ticketState(9), 'deleted');
+});
+
+test('slack channel_info and read_channel only take allowed channels; oldest is optional', () => {
+  const { operations, endpoints } = configureSlack({
+    access: 'read',
+    actions: [],
+    values: { channels: 'C1234567,G7654321' },
+  });
+  const op = (name) => operations.find((item) => item.name === name);
+  for (const name of ['channel_info', 'read_channel', 'read_thread'])
+    assert.deepEqual(op(name).inputSchema.properties.channel.enum, [
+      'C1234567',
+      'G7654321',
+    ]);
+  assert.deepEqual(op('read_channel').inputSchema.required, ['channel']);
+  assert.ok(op('read_channel').inputSchema.properties.oldest);
+  assert.equal(op('channel_info').path, '/conversations.info');
+  assert.equal(op('user_info').path, '/users.info');
+  assert.deepEqual(op('user_info').inputSchema.required, ['user']);
+  for (const name of ['channel_info', 'user_info'])
+    assert.equal(op(name).annotations.readOnlyHint, true);
+  assert.equal(
+    endpoints.extra.user_scope,
+    'channels:history,groups:history,channels:read,groups:read,users:read',
+  );
+});
+
+const read = (name) => ({
+  name,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      channel: { type: 'string', enum: ['C1234567', 'G7654321'] },
+    },
+    required: ['channel'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+});
+function slackConnections(t, { canUse = true, slack = {} } = {}) {
+  const calls = [];
+  const service = new Connections(
+    (id) => ({
+      load: async () =>
+        id === 'slack'
+          ? {
+              access: 'write',
+              actions: [],
+              values: { channels: 'C1234567,G7654321' },
+              tokens: { access_token: 'slack-token', token_type: 'Bearer' },
+            }
+          : undefined,
+      save: async () => {},
+    }),
+    async () => {},
+    () => {},
+    (_provider, record) => ({
+      async connect() {
+        record.values.slackTeam = 'T01ABCDE';
+        record.values.slackUser = 'U01ABCDE';
+      },
+      async listTools() {
+        return [
+          read('read_channel'),
+          read('channel_info'),
+          read('refund_payment'),
+          { ...read('post_message'), annotations: { readOnlyHint: false } },
+        ];
+      },
+      async callTool(name, args) {
+        calls.push({ name, args });
+        if (slack[args.channel] instanceof Error) throw slack[args.channel];
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(slack[args.channel] ?? { ok: true }),
+            },
+          ],
+        };
+      },
+      finish() {},
+      async close() {},
+    }),
+    {
+      principal: () => null,
+      generation: () => 1,
+      canUse: async () => canUse,
+    },
+  );
+  t.after(() => service.close());
+  return { service, calls };
+}
+
+test('readForIntake refuses a write tool', async (t) => {
+  const { service, calls } = slackConnections(t);
+  await service.status();
+  for (const name of ['post_message', 'refund_payment', 'missing_tool'])
+    await assert.rejects(
+      service.readForIntake('slack', name, { channel: 'C1234567' }),
+      /Invalid intake read/,
+      name,
+    );
+  await assert.rejects(
+    service.readForIntake('slack', 'read_channel', { channel: 'C9999999' }),
+    /Invalid intake read/,
+  );
+  assert.deepEqual(calls, []);
+  const result = await service.readForIntake('slack', 'read_channel', {
+    channel: 'C1234567',
+  });
+  assert.equal(result.content[0].text, '{"ok":true}');
+  assert.deepEqual(calls, [
+    { name: 'read_channel', args: { channel: 'C1234567' } },
+  ]);
+});
+
+test('readForIntake refuses a connection the account cannot use', async (t) => {
+  const { service, calls } = slackConnections(t, { canUse: false });
+  await service.status();
+  await assert.rejects(
+    service.readForIntake('slack', 'read_channel', { channel: 'C1234567' }),
+    /Invalid intake read/,
+  );
+  assert.deepEqual(calls, []);
+});
+
+test('slackSource exposes team, user and allowed channels', async (t) => {
+  const { service } = slackConnections(t);
+  await service.status();
+  assert.deepEqual(service.slackSource(), {
+    team: 'T01ABCDE',
+    user: 'U01ABCDE',
+    channels: ['C1234567', 'G7654321'],
+  });
+  await service.disconnect('slack');
+  assert.equal(service.slackSource(), undefined);
+});
+
+// IPC harness: one trusted window, a fake account and in-memory settings.
+const frame = {};
+const webContents = {
+  mainFrame: frame,
+  getURL: () => 'file:///app/index.html',
+};
+const trusted = { sender: webContents, senderFrame: frame };
+function ipc(
+  t,
+  {
+    kind = 'personal',
+    flag = true,
+    connections,
+    views = [{ id: 11, title: 'Billing view' }],
+  } = {},
+) {
+  const context = {
+    accountId: 'acct-1',
+    generation: 3,
+    context:
+      kind === 'personal'
+        ? { kind }
+        : { kind, organizationId: 'org', workspaceId: 'ws' },
+  };
+  const rows = new Map();
+  const settings = new AutoRunSettingsStore(() => ({
+    get: (id) => structuredClone(rows.get(id)),
+    put: (id, value) => rows.set(id, structuredClone(value)),
+  }));
+  const handlers = new Map();
+  const listed = [];
+  registerAutoRunIpc(
+    { handle: (name, run) => handlers.set(name, run) },
+    () => ({ webContents }),
+    'file:///app/index.html',
+    {
+      accounts: {
+        snapshot: () => ({
+          context,
+          view: { featureFlags: { 'release.auto-run': flag } },
+        }),
+        assertCurrentContext(stamp) {
+          if (JSON.stringify(stamp) !== JSON.stringify(context))
+            throw Error('case-context');
+        },
+      },
+      settings,
+      chatDefault: async () => ({ provider: 'chatgpt', model: 'gpt-5.5' }),
+      skipped: () => ({ 'zd:acme:view:11': 4 }),
+      zendesk: {
+        snapshot: () => ({
+          state: 'connected',
+          site: 'https://acme.zendesk.com',
+        }),
+        async listViews(signal) {
+          listed.push(signal);
+          if (views instanceof Error) throw views;
+          return views;
+        },
+      },
+      connections: connections ?? {
+        slackSource: () => undefined,
+        readForIntake: async () => {
+          throw Error('unused');
+        },
+      },
+    },
+  );
+  const call = (name, input, event = trusted) =>
+    handlers.get(`auto-run:${name}`)(event, { context, input });
+  return { call, handlers, rows, listed, context };
+}
+
+test('auto run IPC rejects other windows and frames', async (t) => {
+  const { handlers, context } = ipc(t);
+  assert.deepEqual([...handlers.keys()].sort(), [
+    'auto-run:get',
+    'auto-run:save',
+    'auto-run:source-options',
+  ]);
+  for (const run of handlers.values())
+    for (const event of [
+      { sender: {}, senderFrame: frame },
+      { sender: webContents, senderFrame: {} },
+    ])
+      assert.equal(
+        (await run(event, { context, input: { kind: 'zendesk-view' } })).ok,
+        false,
+      );
+});
+
+test('auto run get shows the chat default until settings are saved', async (t) => {
+  const { call } = ipc(t);
+  assert.deepEqual(await call('get'), {
+    ok: true,
+    value: {
+      available: true,
+      settings: {
+        model: { provider: 'chatgpt', model: 'gpt-5.5' },
+        sources: [],
+        version: 0,
+      },
+      skipped: { 'zd:acme:view:11': 4 },
+    },
+  });
+  const model = { provider: 'claude', model: 'opus' };
+  const saved = await call('save', { model, sources: [], version: 0 });
+  assert.equal(saved.ok, true);
+  assert.deepEqual(saved.value.settings, { model, sources: [], version: 1 });
+  assert.deepEqual((await call('get')).value.settings.model, model);
+  const stale = await call('save', { model, sources: [], version: 0 });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.error, 'settings-changed');
+  for (const bad of [null, 'x', { model, sources: [] }])
+    assert.equal((await call('save', bad)).error, 'invalid-input');
+});
+
+test('auto run is Personal only: a team context sees available false and cannot save', async (t) => {
+  const { call, rows } = ipc(t, { kind: 'team' });
+  const got = await call('get');
+  assert.equal(got.ok, true);
+  assert.equal(got.value.available, false);
+  assert.equal(
+    (
+      await call('save', {
+        model: { provider: 'claude', model: 'opus' },
+        sources: [],
+        version: 0,
+      })
+    ).ok,
+    false,
+  );
+  assert.equal(
+    (await call('source-options', { kind: 'zendesk-view' })).ok,
+    false,
+  );
+  assert.equal(rows.size, 0);
+});
+
+test('auto run handlers refuse when the flag is off', async (t) => {
+  const { call, rows, listed } = ipc(t, { flag: false });
+  assert.equal((await call('get')).value.available, false);
+  assert.equal(
+    (
+      await call('save', {
+        model: { provider: 'claude', model: 'opus' },
+        sources: [],
+        version: 0,
+      })
+    ).ok,
+    false,
+  );
+  assert.equal(
+    (await call('source-options', { kind: 'zendesk-view' })).ok,
+    false,
+  );
+  assert.equal(rows.size, 0);
+  assert.equal(listed.length, 0);
+});
+
+test('auto run rejects a stale context', async (t) => {
+  const { handlers, context } = ipc(t);
+  const reply = await handlers.get('auto-run:get')(trusted, {
+    context: { ...context, generation: 2 },
+  });
+  assert.equal(reply.ok, false);
+  assert.match(reply.error, /account or workspace changed/);
+});
+
+test('zendesk catalog lists views with the bare subdomain and marks added ones', async (t) => {
+  const { call } = ipc(t, {
+    views: [
+      { id: 11, title: 'Billing view' },
+      { id: 12, title: 'x'.repeat(300) },
+    ],
+  });
+  const model = { provider: 'claude', model: 'opus' };
+  const billing = {
+    kind: 'zendesk-view',
+    site: 'acme',
+    id: 11,
+    name: 'Billing view',
+  };
+  await call('save', { model, sources: [billing], version: 0 });
+  const reply = await call('source-options', { kind: 'zendesk-view' });
+  assert.equal(reply.ok, true);
+  assert.deepEqual(reply.value[0], {
+    source: billing,
+    detail: 'Zendesk view',
+    added: true,
+  });
+  assert.equal(reply.value[1].added, false);
+  assert.equal(reply.value[1].source.name.length, 200);
+  // Every option round-trips through save.
+  assert.equal(
+    (
+      await call('save', {
+        model,
+        sources: reply.value.map((o) => o.source),
+        version: 1,
+      })
+    ).ok,
+    true,
+  );
+  for (const bad of [
+    null,
+    { kind: 'intercom' },
+    { kind: 'zendesk-view', x: 1 },
+  ])
+    assert.equal((await call('source-options', bad)).ok, false);
+});
+
+test('zendesk 403 reaches the renderer as zendesk-reconnect', async (t) => {
+  const { call } = ipc(t, { views: Error('zendesk-reconnect') });
+  assert.deepEqual(await call('source-options', { kind: 'zendesk-view' }), {
+    ok: false,
+    error: 'zendesk-reconnect',
+  });
+});
+
+test('slack catalog lists only channels allowed on the connection', async (t) => {
+  const { service, calls } = slackConnections(t, {
+    slack: {
+      C1234567: {
+        ok: true,
+        channel: { id: 'C1234567', name: 'support', is_private: false },
+      },
+      G7654321: Error('The provider rejected the operation.'),
+    },
+  });
+  await service.status();
+  const { call } = ipc(t, { connections: service });
+  const reply = await call('source-options', { kind: 'slack-channel' });
+  assert.equal(reply.ok, true);
+  assert.deepEqual(reply.value, [
+    {
+      source: {
+        kind: 'slack-channel',
+        team: 'T01ABCDE',
+        id: 'C1234567',
+        name: 'support',
+      },
+      detail: 'Public channel',
+      added: false,
+    },
+    {
+      // No channels:read/groups:read grant: fall back to the ID.
+      source: {
+        kind: 'slack-channel',
+        team: 'T01ABCDE',
+        id: 'G7654321',
+        name: 'G7654321',
+      },
+      detail: 'Slack channel',
+      added: false,
+    },
+  ]);
+  assert.deepEqual(
+    calls.map((c) => [c.name, c.args.channel]),
+    [
+      ['channel_info', 'C1234567'],
+      ['channel_info', 'G7654321'],
+    ],
+  );
+  const reply2 = await ipc(t).call('source-options', { kind: 'slack-channel' });
+  assert.equal(reply2.ok, false);
+  assert.doesNotMatch(JSON.stringify(reply), /slack-token/);
+});

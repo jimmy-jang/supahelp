@@ -43,20 +43,50 @@ export function configureSlack(record: CatalogRecord) {
     token: 'https://slack.com/api/oauth.v2.access',
     scopes: '',
     extra: {
+      // channels:read, groups:read and users:read only add names to the
+      // Auto run catalog; without them it shows IDs.
       user_scope: scope(
         record,
-        'channels:history,groups:history',
+        'channels:history,groups:history,channels:read,groups:read,users:read',
         'chat:write',
       ).replace(' ', ','),
     },
   };
+  const history = {
+    channel,
+    oldest: { type: 'string', pattern: '^\\d{10}(\\.\\d{1,6})?$' },
+  };
   const operations: Operation[] = [
     operation(
       'read_channel',
-      'Read recent messages in a selected channel',
+      'Read recent messages in a selected channel, optionally only those after `oldest` (a Slack ts)',
       'GET',
       '/conversations.history',
+      history,
+      {
+        query: asQuery,
+        inputSchema: {
+          type: 'object',
+          properties: history,
+          required: ['channel'],
+          additionalProperties: false,
+        },
+      },
+    ),
+    operation(
+      'channel_info',
+      'Read the name and type of a selected channel',
+      'GET',
+      '/conversations.info',
       { channel },
+      { query: asQuery },
+    ),
+    operation(
+      'user_info',
+      'Read a Slack user by ID, such as the author of a message',
+      'GET',
+      '/users.info',
+      { user: { type: 'string', pattern: '^[UW][A-Z0-9]{4,29}$' } },
       { query: asQuery },
     ),
     operation(

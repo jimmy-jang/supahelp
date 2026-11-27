@@ -134,6 +134,15 @@ export class ApiConnection {
               this.provider.name);
         this.account = `${target}${actor ? ` · ${actor}` : ''}`.slice(0, 500);
       }
+      // Auto run keys Slack requests by team and skips the connected user's posts.
+      if (this.provider.id === 'slack')
+        for (const [key, value] of [
+          ['slackTeam', v.team_id],
+          ['slackUser', v.user_id],
+        ] as const)
+          if (typeof value === 'string' && /^[A-Z0-9]{5,30}$/.test(value))
+            this.record.values[key] = value;
+          else delete this.record.values[key];
       if (this.provider.id === 'stripe') {
         if (typeof v.id !== 'string' || !v.id.startsWith('acct_'))
           throw Error('Stripe account identity was not returned.');

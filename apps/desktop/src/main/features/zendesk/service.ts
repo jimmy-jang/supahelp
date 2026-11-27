@@ -10,7 +10,15 @@ import { ConnectionActions } from '../connections/actions.ts';
 
 type Remote = Pick<
   ZendeskRemote,
-  'connect' | 'listTools' | 'callTool' | 'verify' | 'close' | 'user'
+  | 'connect'
+  | 'listTools'
+  | 'callTool'
+  | 'verify'
+  | 'close'
+  | 'user'
+  | 'listViews'
+  | 'viewTickets'
+  | 'ticketState'
 >;
 type Store = {
   load(): Promise<ZendeskRecord | undefined>;
@@ -345,6 +353,33 @@ export class ZendeskConnector {
         );
       },
     };
+  }
+  // Auto run intake reads: not model tools, so no chat, approval or receipt.
+  listViews(signal?: AbortSignal) {
+    return this.intake((remote) => remote.listViews(signal));
+  }
+  viewTickets(id: number, signal?: AbortSignal) {
+    return this.intake((remote) => remote.viewTickets(id, signal));
+  }
+  ticketState(id: number, signal?: AbortSignal) {
+    return this.intake((remote) => remote.ticketState(id, signal));
+  }
+  private async intake<T>(read: (remote: Remote) => Promise<T>) {
+    const accountGeneration = this.accountContext?.generation();
+    if (this.accountContext && !(await this.accountContext.canUse()))
+      throw Error('Zendesk is not connected.');
+    await this.loaded;
+    const remote = this.remote;
+    if (this.state !== 'connected' || !remote)
+      throw Error('Zendesk is not connected.');
+    const epoch = this.epoch;
+    const value = await this.authorized(remote, epoch, () => read(remote));
+    if (
+      accountGeneration !== this.accountContext?.generation() ||
+      epoch !== this.epoch
+    )
+      throw Error('Zendesk disconnected or the request was cancelled.');
+    return value;
   }
   async close() {
     await this.loaded;

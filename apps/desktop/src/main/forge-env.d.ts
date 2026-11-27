@@ -12,6 +12,8 @@ declare const __SUPAHELP_ACCOUNT_CONFIG__: {
 
 declare const __SUPAHELP_UPDATE_FEED__: string;
 
+declare const __SUPAHELP_AUTO_RUN__: boolean;
+
 declare const __SUPAHELP_OAUTH_CONFIG__: {
   googleClientId: string;
   googleClientSecret: string;

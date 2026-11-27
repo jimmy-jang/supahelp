@@ -2,6 +2,7 @@ import type {
   AutoRunSettings,
   AutoRunSource,
 } from '@supahelp/contracts/auto-run';
+import type { Reply } from './chat.ts';
 export type {
   AutoRunSettings,
   AutoRunSource,
@@ -35,4 +36,15 @@ export type InsightsResult = {
   medianToResolveManual?: number;
   reopened: number;
   perWeek: { week: string; resolved: number }[];
+};
+
+// Preload bridge. Errors are text, except the codes the settings page maps:
+// 'settings-changed', 'invalid-input', 'duplicate-source', 'zendesk-reconnect'.
+export type AutoRunApi = {
+  getAutoRun(): Promise<Reply<AutoRunSnapshot>>;
+  // `settings.version` is the version the change was made from.
+  saveAutoRun(settings: AutoRunSettings): Promise<Reply<AutoRunSnapshot>>;
+  getAutoRunSourceOptions(
+    kind: AutoRunSource['kind'],
+  ): Promise<Reply<SourceOption[]>>;
 };
