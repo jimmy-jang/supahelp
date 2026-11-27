@@ -19,7 +19,9 @@ const matches = (value, pattern) =>
 const text = (value, max) =>
   typeof value === 'string' && value.length <= max ? value : fail();
 const list = (value, max, item) =>
-  Array.isArray(value) && value.length <= max ? value.map(item) : fail();
+  Array.isArray(value) && value.length <= max
+    ? Array.from(value, item)
+    : fail();
 // A plain object with no keys beyond the ones listed.
 const only = (value, keys) =>
   value &&
@@ -50,6 +52,7 @@ export function parseRequestKey(key) {
 }
 
 export function formatRequestKey(request) {
+  if (!['zendesk', 'slack'].includes(request?.kind)) fail();
   const key =
     request.kind === 'zendesk'
       ? `zd:${request.subdomain}:${request.ticketId}`
@@ -95,7 +98,8 @@ function checkedSource(input) {
       'name',
     ]);
     if (!Number.isSafeInteger(id) || id <= 0) fail();
-    return { kind, site: text(site, 200) || fail(), id, name: text(name, 200) };
+    if (!matches(site, SUBDOMAIN)) fail();
+    return { kind, site, id, name: text(name, 200) };
   }
   if (input?.kind === 'slack-channel') {
     const { kind, team, id, name } = only(input, [

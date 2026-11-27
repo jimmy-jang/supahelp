@@ -11,6 +11,10 @@ import {
   isManualCaseStatus,
 } from '@supahelp/contracts/cases';
 
+// One hole and no element.
+const sparse = [];
+sparse.length = 1;
+
 test('request keys round-trip', () => {
   const z = { kind: 'zendesk', subdomain: 'acme', ticketId: 48213 };
   assert.equal(formatRequestKey(z), 'zd:acme:48213');
@@ -45,6 +49,13 @@ test('bad keys are rejected', () => {
     () => formatRequestKey({ kind: 'zendesk', subdomain: 'a:b', ticketId: 1 }),
     /invalid-input/,
   );
+  const slackParts = {
+    team: 'T01ABCDE',
+    channel: 'C01ABCDE',
+    ts: '1732700000.123456',
+  };
+  for (const bad of [null, { kind: 'email', ...slackParts }])
+    assert.throws(() => formatRequestKey(bad), /invalid-input/);
 });
 
 test('run statuses are labelled and not manual', () => {
@@ -73,6 +84,8 @@ test('checkedHandoff enforces limits', () => {
     { stoppedReason: 'tired' },
     { stoppedDetail: 'x'.repeat(501) },
     { extra: true },
+    // A hole in a sparse array is not a string.
+    { found: sparse },
   ])
     assert.throws(() => checkedHandoff({ ...base, ...bad }), /invalid-input/);
   assert.throws(() => checkedHandoff(null), /invalid-input/);
@@ -97,7 +110,7 @@ test('checkedHandoff enforces limits', () => {
 test('checkedAutoRunSettings enforces shape and the 20 source limit', () => {
   const zendesk = {
     kind: 'zendesk-view',
-    site: 'https://acme.zendesk.com',
+    site: 'acme',
     id: 7,
     name: 'Unsolved',
   };
@@ -121,6 +134,9 @@ test('checkedAutoRunSettings enforces shape and the 20 source limit', () => {
   for (const bad of [
     { sources: Array(21).fill(slack) },
     { sources: [{ ...zendesk, id: '7' }] },
+    { sources: [{ ...zendesk, site: 'https://acme.zendesk.com' }] },
+    { sources: [{ ...zendesk, site: 'Acme' }] },
+    { sources: sparse },
     { sources: [{ ...slack, id: 'c1' }] },
     { sources: [{ ...slack, token: 'x' }] },
     { sources: [{ kind: 'github', id: 'a', name: 'a' }] },
