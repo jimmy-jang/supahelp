@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, rm, access } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -171,4 +171,27 @@ test('recovery cannot replace a destination that already has personal chats', as
   );
   assert.equal(retained.list('chat/')[0].id, 'keep-me');
   retained.close();
+});
+
+test('recovery treats a destination with only intake cursors as empty', async (t) => {
+  const { PersonalRecovery } =
+    await import('../../../src/main/platform/personal-workspace-recovery.ts');
+  const root = await mkdtemp(join(tmpdir(), 'personal-recovery-cursor-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const legacy = new CaseStore(join(root, 'cases.db'));
+  legacy.close();
+  const id = randomUUID(),
+    target = join(root, 'personal', 'accounts', id);
+  await mkdir(target, { recursive: true });
+  const polled = new CaseStore(join(target, 'cases.db'));
+  await polled.recover(encryption, () => {});
+  polled.setCursor('zd:acme:view:7', new Date().toISOString());
+  polled.close();
+  const recovery = new PersonalRecovery(root, encryption);
+  await recovery.restore(
+    id,
+    () => {},
+    async () => {},
+  );
+  assert.equal((await recovery.assignment.load()).done, true);
 });

@@ -373,7 +373,7 @@ export class CaseService {
         title.text.replace(/\s+/g, ' ').trim().slice(0, 120) || 'Untitled case',
       ticket: ticket.text,
       requestKey,
-      text: text.text,
+      text: text.text.slice(0, 4000),
       at,
     });
     if (!created)
@@ -383,6 +383,25 @@ export class CaseService {
       };
     this.emit();
     return { caseId: id, created: true };
+  }
+
+  // Intake's bookkeeping. Each checks the context in the same tick as its
+  // database access, which an account switch replaces.
+  async cursor(source: string, op: CaseOperation) {
+    this.personalOnly(op);
+    await this.prepare(op);
+    this.guard(op);
+    return this.store.cursor(source);
+  }
+  setCursor(source: string, at: string, op: CaseOperation) {
+    this.personalOnly(op);
+    this.guard(op);
+    this.store.setCursor(source, at);
+  }
+  hasRequest(requestKey: RequestKey, op: CaseOperation) {
+    this.personalOnly(op);
+    this.guard(op);
+    return this.store.caseIdForRequest(requestKey) !== undefined;
   }
 
   // Takes a source request nobody has claimed yet.

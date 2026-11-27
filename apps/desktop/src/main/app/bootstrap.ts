@@ -18,8 +18,12 @@ import {
 } from '../features/accounts/ipc';
 import { parseAppLink } from '../features/accounts/links';
 import { AccountService } from '../features/accounts/service';
+import { Intake } from '../features/auto-run/intake';
 import { registerAutoRunIpc } from '../features/auto-run/ipc';
-import { AutoRunSettingsStore } from '../features/auto-run/settings';
+import {
+  autoRunAvailable,
+  AutoRunSettingsStore,
+} from '../features/auto-run/settings';
 import { registerCasesIpc } from '../features/cases/ipc';
 import { ResolveService } from '../features/cases/resolve';
 import { CaseService } from '../features/cases/service';
@@ -650,14 +654,31 @@ export async function startApplication() {
     connections,
     chats,
   );
+  const autoRunSettings = new AutoRunSettingsStore(() => personal.chatStore);
+  // Task 7 starts it after the first activate and stops it on quit.
+  const intake = new Intake({
+    cases,
+    settings: autoRunSettings,
+    zendesk,
+    connections,
+    available: () => autoRunAvailable(accounts.snapshot()),
+    now: Date.now,
+    setTimer: (run, ms) => {
+      const timer = setTimeout(run, ms);
+      return () => clearTimeout(timer);
+    },
+    op: () => ({
+      context: accounts.snapshot().context,
+      signal: cases.operationSignal(),
+    }),
+  });
   // Registered beside featureIpc, not through it: auto-run:get must answer
   // `available: false` in a team workspace instead of failing.
   registerAutoRunIpc(ipcMain, () => window, rendererLocation(), {
     accounts,
-    settings: new AutoRunSettingsStore(() => personal.chatStore),
+    settings: autoRunSettings,
     chatDefault: async () => (await models.settings()).selected,
-    // Task 6 intake supplies the real counts.
-    skipped: () => ({}),
+    skipped: () => intake.skipped(),
     zendesk,
     connections,
   });

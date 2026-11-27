@@ -13,7 +13,7 @@ import { zendeskSubdomain } from '../../integrations/zendesk.ts';
 import type { Connections } from '../connections/service.ts';
 import type { ZendeskConnector } from '../zendesk/service.ts';
 import {
-  autoRunBuild,
+  autoRunAvailable,
   sourceKey,
   type AutoRunSettingsStore,
 } from './settings.ts';
@@ -26,7 +26,7 @@ type Deps = {
   settings: AutoRunSettingsStore;
   // The chat's default model, shown until the settings are first saved.
   chatDefault: () => Promise<ModelSelection>;
-  // Source key to items older than the catch-up window (Task 6 intake).
+  // Source key to items older than the catch-up window (from intake).
   skipped: () => Record<string, number>;
   zendesk: Pick<ZendeskConnector, 'snapshot' | 'listViews'>;
   connections: Pick<Connections, 'slackSource' | 'readForIntake'>;
@@ -72,15 +72,7 @@ export function registerAutoRunIpc(
   deps: Deps,
 ) {
   const { accounts, settings } = deps;
-  // Personal only: a team workspace never sees Auto run (R2).
-  const available = () => {
-    const snapshot = accounts.snapshot();
-    return (
-      snapshot.context.context.kind === 'personal' &&
-      (snapshot.view?.featureFlags?.['release.auto-run'] === true ||
-        autoRunBuild())
-    );
-  };
+  const available = () => autoRunAvailable(accounts.snapshot());
   const snapshot = async (): Promise<AutoRunSnapshot> => {
     const value = settings.get();
     return {
