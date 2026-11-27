@@ -208,12 +208,14 @@ export class ChatService {
       throw Error('chat-storage');
     }
     this.refreshTools(id);
+    readOnlyChats.delete(id);
     this.dirty.delete(chat);
     this.chats.delete(id);
     this.publish();
   }
   createLocalChat(title = 'Continue case', playbookId?: string) {
-    if (this.chats.size >= 50) throw Error('chat-limit');
+    if ([...this.chats.values()].filter((chat) => !chat.autoRun).length >= 50)
+      throw Error('chat-limit');
     const id = randomUUID();
     this.chats.set(id, {
       id,
@@ -265,8 +267,9 @@ export class ChatService {
       throw Error('unknown-chat');
     if (
       !input.chatId &&
-      [...this.sessions.keys()].filter((id) => !this.chats.get(id)?.autoRun)
-        .length >= 5
+      // Run chats never count, running or finished; a chat a person took over does.
+      [...this.sessions.keys()].filter((id) => !readOnlyChats.has(id)).length >=
+        5
     )
       throw Error('session-limit');
     const id = input.chatId ?? randomUUID();

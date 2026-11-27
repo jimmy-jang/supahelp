@@ -258,6 +258,39 @@ test('a run session gets no file approval callback and no project', async (t) =>
   assert.deepEqual(opened[1].options, {});
 });
 
+test('run chats do not count toward the 50 chat cap', async (t) => {
+  const { chats, release } = setup();
+  t.after(() => chats.close());
+  const runs = Array.from({ length: 3 }, () => background(chats));
+  release();
+  await Promise.all(runs.map((run) => run.done));
+  for (let i = 0; i < 50; i++) chats.createLocalChat();
+  assert.throws(() => chats.createLocalChat(), /chat-limit/);
+});
+
+test('a chat a person took over counts toward the 5 chat limit', async (t) => {
+  const { chats, release } = setup();
+  t.after(() => chats.close());
+  const run = background(chats);
+  release();
+  await run.done;
+  chats.send({ chatId: run.id, text: 'I will take it' });
+  for (let i = 0; i < 4; i++) chats.send({ text: `typed ${i}` });
+  assert.throws(() => chats.send({ text: 'sixth' }), /session-limit/);
+  release();
+});
+
+test('removing a run chat drops its read-only entry', async (t) => {
+  const { chats, release } = setup();
+  t.after(() => chats.close());
+  const run = background(chats);
+  release();
+  await run.done;
+  assert.ok(readOnlyChats.has(run.id));
+  chats.remove(run.id);
+  assert.equal(readOnlyChats.has(run.id), false);
+});
+
 test('linkCase links only a case the person can read', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'supahelp-run-link-'));
   const state = caseEnvironment();

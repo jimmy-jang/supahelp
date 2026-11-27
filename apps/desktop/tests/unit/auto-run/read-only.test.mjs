@@ -29,12 +29,21 @@ function setup(t) {
   return { actions, receipts };
 }
 const ok = { content: [{ type: 'text', text: 'ok' }] };
+const refused = {
+  isError: true,
+  content: [
+    {
+      type: 'text',
+      text: 'Auto run can only read. Note this for the person in the hand-off.',
+    },
+  ],
+};
 
 test('write tool in a read-only chat is refused and creates no receipt', async (t) => {
   const { actions, receipts } = setup(t);
   let executed = false;
-  await assert.rejects(
-    actions.run(
+  assert.deepEqual(
+    await actions.run(
       'run-chat',
       { name: 'update_ticket', inputSchema: schema },
       {},
@@ -44,7 +53,7 @@ test('write tool in a read-only chat is refused and creates no receipt', async (
         return ok;
       },
     ),
-    /^Error: Auto run can only read\. Note this for the person in the hand-off\.$/,
+    refused,
   );
   assert.equal(executed, false);
   assert.deepEqual(receipts, []);
@@ -70,8 +79,8 @@ test('read tool in a read-only chat runs', async (t) => {
 test('money tool with readOnlyHint is refused', async (t) => {
   const { actions, receipts } = setup(t);
   let executed = false;
-  await assert.rejects(
-    actions.run(
+  assert.deepEqual(
+    await actions.run(
       'run-chat',
       {
         name: 'create_refund',
@@ -85,7 +94,7 @@ test('money tool with readOnlyHint is refused', async (t) => {
         return ok;
       },
     ),
-    /Auto run can only read/,
+    refused,
   );
   assert.equal(executed, false);
   assert.deepEqual(receipts, []);
