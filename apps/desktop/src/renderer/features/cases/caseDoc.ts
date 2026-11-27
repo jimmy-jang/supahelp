@@ -1,6 +1,7 @@
 // Pure case-document helpers: section order, undoable edits and Markdown.
-// Type-only imports so Node's test runner can load this file directly.
+// Type-only imports (and .ts paths) so Node's test runner can load this file directly.
 import type { CaseRecord } from '../../../contracts/cases';
+import { shownStatus } from './casesModel.ts';
 import type {
   Case,
   CaseDoc,
@@ -140,10 +141,12 @@ export function toCase(
   r: CaseRecord,
   time = clock,
   people: readonly { id: string; name: string }[] = [],
+  // D16: a source case names the local person ("This Mac" when signed out), never "You".
+  localName = 'You',
 ): Case {
   const who = (id: string) =>
     id === 'local'
-      ? 'You'
+      ? localName
       : (people.find((p) => p.id === id)?.name ??
         r.changes.find((c) => c.by === id)?.byName ??
         (r.ownerId === id ? r.ownerName : undefined) ??
@@ -173,7 +176,7 @@ export function toCase(
     ticket: r.ticket,
     title: r.title,
     customer: r.customer.name,
-    status: r.status,
+    status: shownStatus(r),
     time: time(r.updatedAt),
     messages: [],
     chatId: r.chatIds.at(-1),

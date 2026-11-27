@@ -10,7 +10,7 @@ export const STATUS: Record<
     label: CASE_STATUS_LABELS.new,
     dot: 'bg-ink-3',
     text: 'text-ink-3',
-    pill: 'bg-sunk text-ink-2',
+    pill: 'bg-surface text-ink ring-1 ring-inset ring-line',
   },
   inv: {
     label: CASE_STATUS_LABELS.inv,
@@ -97,12 +97,14 @@ export const STATUS: Record<
     dot: 'bg-attn',
     text: 'text-attn',
     pill: 'bg-attn-soft text-attn',
+    needsYou: true,
   },
   handoff: {
     label: CASE_STATUS_LABELS.handoff,
     dot: 'bg-attn',
     text: 'text-attn',
     pill: 'bg-attn-soft text-attn',
+    needsYou: true,
   },
   dismissed: {
     label: CASE_STATUS_LABELS.dismissed,

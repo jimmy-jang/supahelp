@@ -76,7 +76,6 @@ function Fixture() {
       <div className="flex h-screen flex-col bg-canvas text-ink p-6">
         <WorkspaceSwitcher
           onBilling={() => setPage('billing')}
-          onSettings={() => setPage('account')}
           onNewOrganization={() => setPage('new-organization')}
           onContextChange={async () => true}
         />

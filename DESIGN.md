@@ -5,6 +5,7 @@ description: Quiet, native-feeling desktop work tool. Neutral greys and ink, alm
 colors:
   canvas: "#FAFAFB"
   sidebar: "#EFF0F2"
+  rail: "#E4E6E9"
   surface: "#FFFFFF"
   sunk: "#F2F3F5"
   line: "#E3E5E8"
@@ -23,6 +24,7 @@ colors:
   error-soft: "#F9E7E4"
   dark-canvas: "#151618"
   dark-sidebar: "#1C1D20"
+  dark-rail: "#111214"
   dark-surface: "#222327"
   dark-sunk: "#2A2C30"
   dark-line: "#33363B"
@@ -230,3 +232,6 @@ components:
 | 2026-11-08 | The "Docs for playbooks" Connections group stays, renamed "Documentations" | User request after the case-document UI was built |
 | 2026-11-13 | Connections becomes your-tools-first: the page lists connected, needs-reconnect and onboarding-picked tools; the full catalog (search, group chips, cards) opens from **Add connection** and is the page only when you have none. Detail pages fold "What it can do" (reads, changes, role notes, granted scopes) and "About this connection" (Details card, credential note). Setup instructions become a folded, numbered "How to set up" with copyable redirect addresses, shared by Settings and the onboarding connect checklist. | User picked A / folded steps / hide abilities, details and scopes, 2026-11-13 |
 | 2026-11-23 | First-run quick tour: Welcome, five spotlight steps on sample case #412, then one setup action. Skip or Esc closes it immediately; replay lives in the account menu. | Approved tour flow and UI |
+| 2026-11-27 | Slack-style 64px nav rail (workspace tiles, Home, Cases, Insights, Settings) plus a 248px sidebar per view replaces the single 272px sidebar. Cases becomes its own view: status groups, search on the right of the content toolbar, filter as an icon, Sources list in its sidebar. No Board view and no progress bars in rows. | Approved Auto run mockup (`docs/mockups/auto-run.html`) |
+| 2026-11-27 | Auto run adds statuses Queued and Handed off (amber = handed off). A hand-off card sits in the case chat; the composer is read-only while Supahelp investigates. The UI names people and never says "You". | Approved Auto run mockup |
+| 2026-11-27 | Settings → Auto run holds only Default model and Sources (owners and admins), with lock lines naming who can change each part. Insights shows only exactly measurable numbers, each with its definition. | Approved Auto run mockup |

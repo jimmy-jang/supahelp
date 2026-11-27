@@ -65,6 +65,9 @@ test('case tools target only the main-owned attachment and return committed IDs 
       'remove_entry',
     ],
   );
+  const status = s.agent.tools.find((tool) => tool.name === 'set_case_status');
+  assert.ok(!status.inputSchema.properties.status.enum.includes('new'));
+  assert.ok(!status.description.includes('new = New'));
   const added = data(
     await s.agent.call('add_entry', finding('Alex Example found two invoices')),
   );

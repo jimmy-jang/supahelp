@@ -11,6 +11,9 @@ import {
 } from '@supahelp/contracts/cases';
 
 // Mirrors checkedHandoff, which still checks every call.
+// `new` is an unclaimed source request; setStatus never moves a case back to it.
+const PICKABLE_STATUSES = MANUAL_CASE_STATUSES.filter((s) => s !== 'new');
+
 const handoffLines = {
   type: 'array',
   maxItems: 10,
@@ -177,14 +180,14 @@ export function caseAgent(
       name: 'set_case_status',
       description:
         'Change the attached Supahelp case status only at the current user’s request. In Team, the user must own the case. Choices: ' +
-        MANUAL_CASE_STATUSES.map(
+        PICKABLE_STATUSES.map(
           (status) => `${status} = ${CASE_STATUS_LABELS[status]}`,
         ).join(', ') +
         '. Ready to resolve means verification is complete and confirmation is still needed. Resolved uses the separate confirmation flow. If pendingSync is true, say the change is queued and waiting to sync.',
       inputSchema: {
         type: 'object',
         properties: {
-          status: { type: 'string', enum: [...MANUAL_CASE_STATUSES] },
+          status: { type: 'string', enum: [...PICKABLE_STATUSES] },
         },
         required: ['status'],
         additionalProperties: false,

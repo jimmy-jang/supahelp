@@ -251,7 +251,12 @@ export function useCases() {
     cancelEdit: (requestId: string) =>
       window.supahelp.cancelCaseEdit({ context, requestId }),
     cases: visible.map((c) => ({
-      ...toCase(c, undefined, collaboration.value?.members),
+      ...toCase(
+        c,
+        undefined,
+        collaboration.value?.members,
+        c.fromSource ? account.view?.account.name || 'This Mac' : undefined,
+      ),
       questionsForYou: c.entries.filter(
         (e) =>
           e.section === 'questions' &&

@@ -11,6 +11,17 @@ const PATHS = {
     </g>
   ),
   edit: <path d="M4 20h4L18.5 9.5a2.12 2.12 0 0 0-3-3L5 17v3z" />,
+  home: (
+    <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />
+  ),
+  inbox: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 13h5l1.5 2.5h5L16 13h5" />
+    </>
+  ),
+  bolt: <path d="M13 3 4 14h7l-1 7 9-11h-7z" />,
+  filter: <path d="M3 5h18l-7 8v6l-4-2v-4z" />,
   search: (
     <>
       <circle cx="11" cy="11" r="6" />

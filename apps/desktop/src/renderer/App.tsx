@@ -13,6 +13,18 @@ import { ResolutionReview } from './features/cases/ResolutionReview';
 import { ResolveControls } from './features/cases/ResolveControls';
 import { SeenBefore } from './features/cases/SeenBefore';
 import { looksLikeTicket } from './features/cases/caseDoc';
+import {
+  CasesSidebar,
+  CasesToolbar,
+  CasesView,
+  useAutoRun,
+} from './features/cases/CasesView';
+import {
+  FILTER_LABELS,
+  countCases,
+  type CaseFilter,
+} from './features/cases/casesModel';
+import type { OwnerFilter } from './features/cases/filterCases';
 import { sortCases } from './features/cases/sortCases';
 import { STATUS } from './features/cases/status';
 import type { Attached, Target } from './features/cases/types';
@@ -43,10 +55,11 @@ import {
 } from './features/tour/QuickTour';
 import { useQuickTour } from './features/tour/useQuickTour';
 import { hasCommandKey, shortcutLabel } from './components/shortcuts';
+import { Rail, type RailItem } from './layout/Rail';
 import { Sidebar, type View } from './layout/Sidebar';
 
 export function App() {
-  const { snapshot: account, isCurrent } = useAccount();
+  const { snapshot: account, isCurrent, error: accountError } = useAccount();
   const workspace = account.context.context;
   const team = workspace.kind === 'team';
   const workspaceId =
@@ -82,12 +95,17 @@ export function App() {
     what: (p.draft ?? p.published)?.markdown ?? '',
     steps: [],
   }));
-  const chats = live.chats.map((chat) => ({
-    ...chat,
-    messages: [],
-    attached: { playbookIds: [] },
-  }));
+  // Auto run chats open from their case, never from Chats.
+  const chats = live.chats
+    .filter((chat) => !chat.autoRun)
+    .map((chat) => ({
+      ...chat,
+      messages: [],
+      attached: { playbookIds: [] },
+    }));
   const cases = sortCases(stored.cases);
+  // Dismissed cases stay openable (links, panel) but no list or count shows them.
+  const openCases = cases.filter((c) => c.status !== 'dismissed');
   // Real chats where you chose "Keep as chat" (in memory, like the chats).
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   const startingChat = useRef(false);
@@ -101,6 +119,12 @@ export function App() {
         : { kind: 'home' },
   );
   const [sidebar, setSidebar] = useState(true);
+  const [casesQuery, setCasesQuery] = useState('');
+  const [casesOwner, setCasesOwner] = useState<OwnerFilter>('All cases');
+  // The case a Cases row opened: its chat stays under Cases in the rail.
+  const [fromCases, setFromCases] = useState<string>();
+  // Read again on every view change, so Settings → Auto run edits show up.
+  const autoRun = useAutoRun(view.kind);
   const [find, setFind] = useState<{
     scope: HTMLElement;
     token: number;
@@ -128,6 +152,7 @@ export function App() {
     setBeforeSettings({ kind: 'home' });
     setPanelRaw(null);
     setExpanded(false);
+    setFromCases(undefined);
     setSyncNotice('');
     setFind(null);
   }
@@ -222,9 +247,18 @@ export function App() {
 
   const home = async () => {
     if (!(await setPanel(null))) return;
+    setFromCases(undefined);
     setView({ kind: 'home' });
   };
   const newChat = home;
+  const openCasesView = async (filter: CaseFilter = 'all') => {
+    if (!(await setPanel(null))) return;
+    setView({ kind: 'cases', filter });
+  };
+  const openInsights = async () => {
+    if (!(await setPanel(null))) return;
+    setView({ kind: 'insights' });
+  };
   const finishTour = (outcome: TourOutcome) => {
     tour.close(outcome === 'skip');
     if (outcome === 'model') void openSettings('models');
@@ -241,6 +275,7 @@ export function App() {
       previewChats.find((c) => c.id === id)?.attached.caseId ??
       stored.cases.find((c) => c.chatId === id)?.id;
     if (!(await setPanel(caseId ? { kind: 'case', id: caseId } : null))) return;
+    setFromCases(undefined);
     setView({ kind: 'chat', id });
   };
   const resumeCaseChat = (caseId: string) =>
@@ -668,32 +703,60 @@ export function App() {
   ) : null;
 
   const count = (keys: (keyof typeof STATUS)[]) =>
-    cases.filter((c) => keys.includes(c.status)).length;
+    openCases.filter((c) => keys.includes(c.status)).length;
+  // A case opened from Cases (or an Auto run chat, hidden from Chats) stays
+  // under Cases; every other chat, case-linked or not, stays under Home.
+  const railItem: RailItem =
+    view.kind === 'settings'
+      ? 'settings'
+      : view.kind === 'insights'
+        ? 'insights'
+        : view.kind === 'cases' ||
+            (realCase && (realCase.id === fromCases || realChat?.autoRun))
+          ? 'cases'
+          : 'home';
+  const hasSide = railItem === 'home' || railItem === 'cases';
+  const homeSide = sidebar && railItem === 'home';
 
-  const title = kase?.title ?? chat?.title ?? realChat?.title;
+  const title =
+    view.kind === 'cases'
+      ? FILTER_LABELS[view.filter]
+      : view.kind === 'insights'
+        ? 'Insights'
+        : (kase?.title ?? chat?.title ?? realChat?.title);
 
   if (onboarding) return <Onboarding onDone={() => setOnboarding(false)} />;
 
   return (
     <div className="flex h-full">
-      {sidebar && (
+      <Rail
+        active={railItem}
+        newCases={
+          autoRun?.available ? countCases(stored.records).new : undefined
+        }
+        onSelect={(item) =>
+          void (item === 'home'
+            ? home()
+            : item === 'cases'
+              ? openCasesView()
+              : openInsights())
+        }
+        onSettings={() => void openSettings('general')}
+        onAccount={() => void openSettings('account')}
+        onBilling={() => void openSettings('billing')}
+        onNewOrganization={() => void openSettings('new-organization')}
+        onQuickTour={tour.start}
+        onContextChange={leavePlaybook}
+      />
+      {homeSide && (
         <Sidebar
           chats={chats.filter((c) => !c.playbookId)}
-          cases={cases}
-          casePeople={stored.collaboration.value?.members}
+          cases={openCases}
           playbooks={playbooks}
-          draftCaseIds={
-            new Set(
-              documents.resolutions
-                .filter((r) => !r.committed)
-                .map((r) => r.caseId),
-            )
-          }
           draftPlaybookIds={
             new Set(documents.playbooks.filter((p) => p.draft).map((p) => p.id))
           }
           openPlaybook={panel?.kind === 'playbook' ? panel.id : undefined}
-          onContextChange={leavePlaybook}
           creatingPlaybook={creatingPlaybook}
           playbookBusy={documents.busy}
           createPlaybookError={createPlaybookError}
@@ -731,7 +794,18 @@ export function App() {
           onOpenCase={openCase}
           onCollapse={() => setSidebar(false)}
           onOpenSettings={openSettings}
-          onQuickTour={tour.start}
+        />
+      )}
+
+      {sidebar && railItem === 'cases' && (
+        <CasesSidebar
+          records={stored.records}
+          filter={view.kind === 'cases' ? view.filter : undefined}
+          onFilter={(f) => void openCasesView(f)}
+          onCollapse={() => setSidebar(false)}
+          sources={
+            autoRun?.available && !team ? autoRun.settings.sources : undefined
+          }
         />
       )}
 
@@ -744,9 +818,9 @@ export function App() {
             }
           >
             <header
-              className={`drag flex h-[52px] flex-none items-center gap-1.5 ${panelNode && view.kind !== 'settings' ? 'pr-3.5' : 'pr-[calc(14px+var(--bar-right))]'} ${sidebar ? 'pl-3.5' : 'pl-[var(--bar-left)]'}`}
+              className={`drag flex h-[52px] flex-none items-center gap-1.5 ${panelNode && view.kind !== 'settings' ? 'pr-3.5' : 'pr-[calc(14px+var(--bar-right))]'} ${sidebar && hasSide ? 'pl-3.5' : 'pl-[max(14px,calc(var(--bar-left)-64px))]'}`}
             >
-              {!sidebar && (
+              {!sidebar && hasSide && (
                 <>
                   <IconButton
                     name="panel"
@@ -758,9 +832,9 @@ export function App() {
                     label={`${team ? 'New personal chat' : 'New chat'} (${shortcutLabel('N')})`}
                     onClick={newChat}
                   />
-                  {bell}
                 </>
               )}
+              {!homeSide && bell}
               {view.kind === 'settings' ? (
                 <>
                   <IconButton
@@ -794,7 +868,15 @@ export function App() {
                 </span>
               )}
               <span className="flex-1" />
-              {!sidebar && view.kind !== 'settings' && (
+              {view.kind === 'cases' && (
+                <CasesToolbar
+                  query={casesQuery}
+                  onQuery={setCasesQuery}
+                  owner={casesOwner}
+                  onOwner={setCasesOwner}
+                />
+              )}
+              {!sidebar && railItem === 'home' && (
                 <button
                   type="button"
                   className="no-drag cursor-pointer rounded-item px-3 py-1.5 text-meta text-ink-2 hover:bg-hover disabled:opacity-60"
@@ -819,6 +901,11 @@ export function App() {
               <p role="alert" className="mx-6 text-meta text-ink-2">
                 {documents.error ??
                   'Could not create Playbook. Please try again.'}
+              </p>
+            )}
+            {accountError && (
+              <p role="alert" className="mx-6 text-meta text-bad">
+                {accountError}
               </p>
             )}
             {syncNotice && (
@@ -858,22 +945,55 @@ export function App() {
                 onSettings={() => openSettings('notifications')}
               />
             )}
+            {view.kind === 'cases' && (
+              <CasesView
+                records={stored.records}
+                cases={openCases}
+                filter={view.filter}
+                query={casesQuery}
+                owner={casesOwner}
+                people={
+                  team
+                    ? stored.collaboration.value?.members
+                    : account.view
+                      ? [{ ...account.view.account, id: 'local' }]
+                      : undefined
+                }
+                chats={live.chats}
+                draftCaseIds={
+                  new Set(
+                    documents.resolutions
+                      .filter((r) => !r.committed)
+                      .map((r) => r.caseId),
+                  )
+                }
+                autoRun={!!autoRun?.available && !team}
+                onOpenCase={(id) => {
+                  setFromCases(id);
+                  void openCase(id);
+                }}
+                onRenameItem={renameItem}
+                onRemoveItem={removeItem}
+              />
+            )}
             {view.kind === 'home' && (
               <Home
                 key={account.context.generation}
-                needsYou={count(['appr', 'unk'])}
+                needsYou={count(['appr', 'unk', 'handoff', 'resume'])}
+                // A New source case is nobody's work yet, so it counts nowhere.
                 inProgress={count([
                   'run',
-                  'new',
                   'inv',
                   'fix',
                   'verify',
                   'ready',
+                  'queued',
+                  'running',
                 ])}
                 waiting={count(['wcust', 'weng'])}
                 sending={live.sending || documents.busy}
                 error={live.error ?? stored.error ?? documents.error}
-                cases={stored.cases}
+                cases={openCases}
                 playbooks={playbooks.filter(
                   (p) =>
                     documents.playbooks.find((d) => d.id === p.id)?.published,
@@ -957,7 +1077,7 @@ export function App() {
                     caseId: realCase?.id,
                     playbookIds: realChat.playbookIds ?? [],
                   },
-                  cases: realCase ? [realCase] : stored.cases,
+                  cases: realCase ? [realCase] : openCases,
                   playbooks: playbooks.filter(
                     (p) =>
                       documents.playbooks.find((d) => d.id === p.id)?.published,
