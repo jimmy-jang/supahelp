@@ -52,14 +52,12 @@ export function configureSlack(record: CatalogRecord) {
       ).replace(' ', ','),
     },
   };
-  const history = {
-    channel,
-    oldest: { type: 'string', pattern: '^\\d{10}(\\.\\d{1,6})?$' },
-  };
+  const ts = { type: 'string', pattern: '^\\d{10}(\\.\\d{1,6})?$' };
+  const history = { channel, oldest: ts, latest: ts };
   const operations: Operation[] = [
     operation(
       'read_channel',
-      'Read recent messages in a selected channel, optionally only those after `oldest` (a Slack ts)',
+      'Read recent messages in a selected channel, optionally only those after `oldest` or before `latest` (Slack ts)',
       'GET',
       '/conversations.history',
       history,

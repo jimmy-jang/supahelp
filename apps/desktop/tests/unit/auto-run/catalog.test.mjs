@@ -69,7 +69,7 @@ test('zendesk keeps its public error text and the status', async (t) => {
   });
 });
 
-test('zendesk viewTickets reads the first page newest first', async (t) => {
+test('zendesk viewTickets reads newest first and keeps usable rows', async (t) => {
   const tickets = Array.from({ length: 105 }, (_, i) => ({
     id: i + 1,
     subject: `Ticket ${i + 1}`,
@@ -85,9 +85,10 @@ test('zendesk viewTickets reads the first page newest first', async (t) => {
   const result = await remote.viewTickets(42);
   assert.equal(
     seen[0].url,
-    'https://acme.zendesk.com/api/v2/views/42/tickets.json?sort_by=updated_at&sort_order=desc',
+    'https://acme.zendesk.com/api/v2/views/42/tickets.json?sort_by=updated_at&sort_order=desc&per_page=100&page=1',
   );
-  assert.equal(result.length, 100);
+  assert.equal(seen.length, 1);
+  assert.equal(result.length, 105);
   assert.deepEqual(result[0], {
     id: 1,
     subject: 'Ticket 1',
@@ -108,6 +109,40 @@ test('zendesk viewTickets reads the first page newest first', async (t) => {
   });
   await assert.rejects(remote.viewTickets(0));
   await assert.rejects(remote.viewTickets('1/../x'));
+});
+
+const paged = (t, respond) =>
+  zendesk(t, (url) => respond(Number(url.searchParams.get('page'))));
+const pageOf = (page, more) =>
+  Response.json({
+    tickets: [{ id: page, updated_at: '2026-11-27T01:00:00Z' }],
+    // Only whether it is set matters; the address is never followed.
+    next_page: more ? 'https://elsewhere.example/next' : null,
+  });
+
+test('zendesk viewTickets reads every page', async (t) => {
+  const { remote, seen } = paged(t, (page) => pageOf(page, page < 3));
+  assert.deepEqual(
+    (await remote.viewTickets(42)).map((ticket) => ticket.id),
+    [1, 2, 3],
+  );
+  assert.deepEqual(
+    seen.map((read) => new URL(read.url).host),
+    Array(3).fill('acme.zendesk.com'),
+  );
+});
+
+test('zendesk viewTickets stops at 30 pages', async (t) => {
+  const { remote, seen } = paged(t, (page) => pageOf(page, true));
+  assert.equal((await remote.viewTickets(42)).length, 30);
+  assert.equal(seen.length, 30);
+});
+
+test('zendesk viewTickets fails whole when one page fails', async (t) => {
+  const { remote } = paged(t, (page) =>
+    page === 2 ? new Response('{}', { status: 429 }) : pageOf(page, true),
+  );
+  await assert.rejects(remote.viewTickets(42), { status: 429 });
 });
 
 test('zendesk ticketState maps solved, closed and 404', async (t) => {
@@ -139,6 +174,10 @@ test('slack channel_info and read_channel only take allowed channels; oldest is 
     ]);
   assert.deepEqual(op('read_channel').inputSchema.required, ['channel']);
   assert.ok(op('read_channel').inputSchema.properties.oldest);
+  assert.deepEqual(
+    op('read_channel').inputSchema.properties.latest,
+    op('read_channel').inputSchema.properties.oldest,
+  );
   assert.equal(op('channel_info').path, '/conversations.info');
   assert.equal(op('user_info').path, '/users.info');
   assert.deepEqual(op('user_info').inputSchema.required, ['user']);
@@ -262,6 +301,57 @@ test('slackSource exposes team, user and allowed channels', async (t) => {
   assert.equal(service.slackSource(), undefined);
 });
 
+test('a Slack connection saved earlier learns its team and user on restore', async (t) => {
+  // Stands in for the build's Slack app; restore needs one to be configured.
+  const before = process.env.SUPAHELP_SLACK_CLIENT_ID;
+  process.env.SUPAHELP_SLACK_CLIENT_ID = 'fixture-client';
+  t.after(() => {
+    if (before === undefined) delete process.env.SUPAHELP_SLACK_CLIENT_ID;
+    else process.env.SUPAHELP_SLACK_CLIENT_ID = before;
+  });
+  const seen = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    seen.push(String(url));
+    return Response.json({
+      ok: true,
+      team_id: 'T01ABCDE',
+      user_id: 'U01ABCDE',
+    });
+  });
+  let saved;
+  const opened = [];
+  // The real ApiConnection, with the record an earlier build saved.
+  const service = new Connections(
+    (id) => ({
+      load: async () =>
+        id === 'slack'
+          ? {
+              access: 'read',
+              actions: [],
+              values: { channels: 'C1234567' },
+              tokens: { access_token: 'slack-token', token_type: 'Bearer' },
+            }
+          : undefined,
+      save: async (record) => {
+        if (id === 'slack') saved = structuredClone(record);
+      },
+    }),
+    async (url) => opened.push(url),
+    () => {},
+  );
+  t.after(() => service.close());
+  await service.status();
+  assert.deepEqual(service.slackSource(), {
+    team: 'T01ABCDE',
+    user: 'U01ABCDE',
+    channels: ['C1234567'],
+  });
+  assert.equal(saved.values.slackTeam, 'T01ABCDE');
+  assert.equal(saved.values.slackUser, 'U01ABCDE');
+  assert.deepEqual(seen, ['https://slack.com/api/auth.test']);
+  assert.deepEqual(opened, []);
+});
+
 // IPC harness: one trusted window, a fake account and in-memory settings.
 const frame = {};
 const webContents = {
@@ -293,6 +383,7 @@ function ipc(
   }));
   const handlers = new Map();
   const listed = [];
+  const forgotten = [];
   registerAutoRunIpc(
     { handle: (name, run) => handlers.set(name, run) },
     () => ({ webContents }),
@@ -311,6 +402,7 @@ function ipc(
       settings,
       chatDefault: async () => ({ provider: 'chatgpt', model: 'gpt-5.5' }),
       skipped: () => ({ 'zd:acme:view:11': 4 }),
+      forget: async (keys) => void forgotten.push(keys),
       zendesk: {
         snapshot: () => ({
           state: 'connected',
@@ -332,8 +424,25 @@ function ipc(
   );
   const call = (name, input, event = trusted) =>
     handlers.get(`auto-run:${name}`)(event, { context, input });
-  return { call, handlers, rows, listed, context };
+  return { call, handlers, rows, listed, context, forgotten };
 }
+
+test('auto run save forgets removed sources', async (t) => {
+  const { call, forgotten } = ipc(t);
+  const model = { provider: 'claude', model: 'opus' };
+  const view = (id) => ({
+    kind: 'zendesk-view',
+    site: 'acme',
+    id,
+    name: 'View',
+  });
+  await call('save', { model, sources: [view(1), view(2)], version: 0 });
+  await call('save', { model, sources: [view(2), view(3)], version: 1 });
+  assert.deepEqual(forgotten, [['zd:acme:view:1']]);
+  // A save that is refused removes nothing.
+  await call('save', { model, sources: [], version: 1 });
+  assert.equal(forgotten.length, 1);
+});
 
 test('auto run IPC rejects other windows and frames', async (t) => {
   const { handlers, context } = ipc(t);

@@ -403,6 +403,22 @@ export class CaseService {
     this.guard(op);
     return this.store.caseIdForRequest(requestKey) !== undefined;
   }
+  seen(source: string, op: CaseOperation) {
+    this.personalOnly(op);
+    this.guard(op);
+    return this.store.seen(source);
+  }
+  markSeen(source: string, ticketIds: number[], op: CaseOperation) {
+    this.personalOnly(op);
+    this.guard(op);
+    this.store.markSeen(source, ticketIds);
+  }
+  async forgetSources(sources: string[], op: CaseOperation) {
+    this.personalOnly(op);
+    await this.prepare(op);
+    this.guard(op);
+    this.store.forgetSources(sources);
+  }
 
   // Takes a source request nobody has claimed yet.
   private claim(

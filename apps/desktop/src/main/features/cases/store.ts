@@ -450,6 +450,10 @@ export class CaseStore {
           );
           CREATE INDEX case_events_at ON case_events(at);
           CREATE TABLE auto_run_cursors (source TEXT PRIMARY KEY, checked_at TEXT NOT NULL);
+          CREATE TABLE auto_run_seen (
+            source TEXT NOT NULL, ticket_id INTEGER NOT NULL,
+            PRIMARY KEY (source, ticket_id)
+          );
         `);
       this.db.exec('PRAGMA user_version = 6');
     });
@@ -593,6 +597,35 @@ export class CaseStore {
          ON CONFLICT (source) DO UPDATE SET checked_at = excluded.checked_at`,
       )
       .run(source, at);
+  }
+  // Tickets a watched view has already shown.
+  seen(source: string): Set<number> {
+    this.preparePlaybooks();
+    return new Set(
+      this.db
+        .prepare('SELECT ticket_id FROM auto_run_seen WHERE source = ?')
+        .all(source)
+        .map((r) => Number(r.ticket_id)),
+    );
+  }
+  markSeen(source: string, ticketIds: number[]) {
+    this.preparePlaybooks();
+    const insert = this.db.prepare(
+      'INSERT OR IGNORE INTO auto_run_seen (source, ticket_id) VALUES (?, ?)',
+    );
+    this.transaction(() => {
+      for (const id of ticketIds) insert.run(source, id);
+    });
+  }
+  // A source added again starts like a new one.
+  forgetSources(sources: string[]) {
+    this.preparePlaybooks();
+    this.transaction(() => {
+      for (const table of ['auto_run_cursors', 'auto_run_seen']) {
+        const remove = this.db.prepare(`DELETE FROM ${table} WHERE source = ?`);
+        for (const source of sources) remove.run(source);
+      }
+    });
   }
   linkChat(caseId: string, chatId: string, at: string) {
     this.db

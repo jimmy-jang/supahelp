@@ -23,6 +23,8 @@ const CHANNEL = {
   id: 'C1234567',
   name: 'support',
 };
+const ZD = 'zd:acme:view:7';
+const SL = 'sl:T01ABCDE:C1234567';
 const iso = (at) => new Date(at).toISOString();
 const ticket = (id, at, over = {}) => ({
   id,
@@ -56,6 +58,8 @@ function setup(t, { sources = [VIEW, CHANNEL] } = {}) {
     // View id to tickets, and channel id to messages.
     views: { 7: [] },
     channels: { C1234567: [] },
+    // Slack's history page size.
+    pageSize: 100,
     zendeskState: 'connected',
     site: 'https://acme.zendesk.com',
     slack: { team: 'T01ABCDE', user: 'U0CONNECTED', channels: ['C1234567'] },
@@ -85,16 +89,20 @@ function setup(t, { sources = [VIEW, CHANNEL] } = {}) {
     slackSource: () => s.slack,
     readForIntake: async (id, name, args, signal) => {
       s.reads.push({ id, name, args, signal });
-      await s.gate(args.channel, signal);
-      // Slack returns messages after `oldest`, newest first.
-      const messages = (s.channels[args.channel] ?? [])
-        .filter((m) => Number(m.ts) > Number(args.oldest))
-        .toReversed();
-      return {
-        content: [
-          { type: 'text', text: JSON.stringify({ ok: true, messages }) },
-        ],
+      await s.gate(args.channel, signal, args);
+      // Like Slack: after `oldest`, before `latest`, newest first.
+      const matching = (s.channels[args.channel] ?? [])
+        .filter(
+          (m) =>
+            m.ts > (args.oldest ?? '') && (!args.latest || m.ts < args.latest),
+        )
+        .toSorted((a, b) => b.ts.localeCompare(a.ts));
+      const body = {
+        ok: true,
+        messages: matching.slice(0, s.pageSize),
+        has_more: matching.length > s.pageSize,
       };
+      return { content: [{ type: 'text', text: JSON.stringify(body) }] };
     },
   };
   s.make = () => {
@@ -132,7 +140,10 @@ function setup(t, { sources = [VIEW, CHANNEL] } = {}) {
   s.all = () =>
     s.cases.snapshot().cases.toSorted((a, b) => a.number - b.number);
   s.tickets = () => s.all().map((c) => c.ticket);
+  s.titles = () => s.all().map((c) => c.title);
   s.cursor = (key) => s.cases.store.cursor(key);
+  s.seen = (key = ZD) => [...s.cases.store.seen(key)].toSorted((a, b) => a - b);
+  s.slackReads = () => s.reads.filter((read) => read.args);
   s.restart = async () => {
     s.intake.stop();
     s.cases.close();
@@ -147,26 +158,53 @@ function setup(t, { sources = [VIEW, CHANNEL] } = {}) {
   });
   return s;
 }
-const ZD = 'zd:acme:view:7';
-const SL = 'sl:T01ABCDE:C1234567';
 
 test('first poll stores a cursor and imports nothing', async (t) => {
   const s = setup(t);
-  s.views[7] = [ticket(1, NOW - HOUR)];
-  s.channels.C1234567 = [message(NOW - HOUR)];
+  s.views[7] = [
+    ticket(1, NOW - HOUR),
+    ticket(2, NOW - HOUR, { status: 'solved' }),
+  ];
+  // The Mac's clock is an hour ahead of Slack's.
+  s.channels.C1234567 = [message(NOW - HOUR - 1000), message(NOW - HOUR)];
   assert.deepEqual(
     s.timers.map((timer) => timer.ms),
     [0, 0],
   );
   await s.fire();
   assert.deepEqual(s.all(), []);
+  assert.deepEqual(s.seen(), [1, 2]);
   assert.equal(s.cursor(ZD), iso(NOW));
-  assert.equal(s.cursor(SL), iso(NOW));
-  assert.deepEqual(s.reads, []);
+  assert.equal(s.cursor(SL), ts(NOW - HOUR));
+  assert.deepEqual(s.slackReads()[0].args, { channel: 'C1234567' });
   assert.deepEqual(
     s.timers.map((timer) => timer.ms),
     [60_000, 30_000],
   );
+  // Nothing already there is imported later, even when it changes.
+  s.views[7] = [ticket(1, s.now)];
+  await s.poll();
+  assert.deepEqual(s.all(), []);
+  // A message sent in the gap between the two clocks is not lost.
+  s.channels.C1234567.push(message(NOW - HOUR + 1000, { text: 'New' }));
+  await s.poll();
+  assert.deepEqual(s.titles(), ['New']);
+});
+
+test('the first Slack check of an empty channel stores now', async (t) => {
+  const s = setup(t, { sources: [CHANNEL] });
+  await s.fire();
+  assert.equal(s.cursor(SL), ts(NOW));
+});
+
+test('a failed first check stores nothing', async (t) => {
+  const s = setup(t);
+  s.gate = async () => {
+    throw new TypeError('fetch failed');
+  };
+  await s.fire();
+  assert.equal(s.cursor(ZD), undefined);
+  assert.equal(s.cursor(SL), undefined);
 });
 
 test('overlapping polls of one ticket create one case', async (t) => {
@@ -176,6 +214,7 @@ test('overlapping polls of one ticket create one case', async (t) => {
   const second = s.make();
   second.start();
   s.views[7] = s.views[8] = [ticket(1, NOW + 1000)];
+  s.reads = [];
   await s.poll();
   assert.equal(s.reads.length, 4);
   assert.deepEqual(s.tickets(), ['ZD #1']);
@@ -193,11 +232,10 @@ test('restart does not import a ticket again', async (t) => {
   s.views[7] = [ticket(1, NOW + 1000)];
   await s.poll();
   await s.restart();
-  s.timers.splice(0, s.timers.length - 2);
   await s.poll();
   assert.deepEqual(s.tickets(), ['ZD #1']);
-  assert.equal(s.cursor(ZD), iso(NOW + 1000));
-  // Deleted cases keep their key too.
+  assert.equal(s.cursor(ZD), iso(s.now));
+  // Deleted cases stay deleted.
   s.cases.remove(s.all()[0].id, caseOperation());
   await s.poll();
   assert.deepEqual(s.all(), []);
@@ -206,7 +244,6 @@ test('restart does not import a ticket again', async (t) => {
 test('ticket moved into the view later is imported once', async (t) => {
   const s = setup(t, { sources: [VIEW] });
   await s.fire();
-  const moved = ticket(2, NOW + 90_000, { created_at: iso(NOW - 90 * HOUR) });
   s.views[7] = [
     ticket(1, NOW + 1000),
     ticket(3, NOW + 2000, { status: 'solved' }),
@@ -214,13 +251,30 @@ test('ticket moved into the view later is imported once', async (t) => {
   ];
   await s.poll();
   assert.deepEqual(s.tickets(), ['ZD #1']);
-  // Solved tickets still move the cursor.
-  assert.equal(s.cursor(ZD), iso(NOW + 3000));
-  s.views[7] = [moved, ...s.views[7]];
+  assert.deepEqual(s.seen(), [1]);
+  // Moved in without a new updated_at, older than anything seen.
+  s.views[7].push(ticket(2, NOW - 90 * HOUR));
   await s.poll();
   await s.poll();
   assert.deepEqual(s.tickets(), ['ZD #1', 'ZD #2']);
-  assert.equal(s.cursor(ZD), iso(NOW + 90_000));
+  assert.deepEqual(s.seen(), [1, 2]);
+  assert.equal(s.cursor(ZD), iso(s.now));
+  // A solved ticket was never a case, so reopening it opens one.
+  s.views[7][1] = ticket(3, s.now);
+  await s.poll();
+  assert.deepEqual(s.tickets(), ['ZD #1', 'ZD #2', 'ZD #3']);
+});
+
+test('a failed view read records and advances nothing', async (t) => {
+  const s = setup(t, { sources: [VIEW] });
+  await s.fire();
+  s.views[7] = [ticket(1, NOW + 1000)];
+  s.gate = async () => {
+    throw new ZendeskHttpError(429, 'limit');
+  };
+  await s.poll();
+  assert.deepEqual(s.seen(), []);
+  assert.equal(s.cursor(ZD), iso(NOW));
 });
 
 test('catch-up stops at 24 h and counts skipped items', async (t) => {
@@ -233,7 +287,7 @@ test('catch-up stops at 24 h and counts skipped items', async (t) => {
   const old = NOW + 10 * HOUR;
   const recent = s.now - HOUR;
   s.views[7] = [
-    // Already a case, so not skipped.
+    // Already seen, so neither imported nor skipped.
     ticket(1, old),
     ticket(2, old + 1),
     ticket(3, old + 2, { status: 'solved' }),
@@ -249,12 +303,16 @@ test('catch-up stops at 24 h and counts skipped items', async (t) => {
   // The two providers poll side by side, so case numbers interleave.
   assert.deepEqual(s.tickets().toSorted(), ['#support', 'ZD #1', 'ZD #4']);
   assert.deepEqual(s.intake.skipped(), { [ZD]: 1, [SL]: 2 });
+  assert.deepEqual(s.seen(), [1, 2, 4]);
   // The Slack read reaches back to the cursor so the old ones can be counted.
-  assert.equal(s.reads.findLast((read) => read.args).args.oldest, ts(NOW));
+  assert.equal(s.slackReads().at(-1).args.oldest, ts(NOW));
+  // A skipped ticket stays skipped.
+  s.views[7][1] = ticket(2, s.now);
   await s.poll();
+  assert.deepEqual(s.tickets().toSorted(), ['#support', 'ZD #1', 'ZD #4']);
   assert.deepEqual(s.intake.skipped(), { [ZD]: 1, [SL]: 2 });
-  assert.equal(s.cursor(ZD), iso(recent));
-  assert.equal(s.cursor(SL), iso(recent));
+  assert.equal(s.cursor(ZD), iso(s.now));
+  assert.equal(s.cursor(SL), ts(recent));
   s.sources = [VIEW];
   assert.deepEqual(s.intake.skipped(), { [ZD]: 1 });
   s.switchContext();
@@ -262,14 +320,15 @@ test('catch-up stops at 24 h and counts skipped items', async (t) => {
 });
 
 test('skipped items are not counted again when nothing is new', async (t) => {
-  const s = setup(t, { sources: [VIEW] });
+  const s = setup(t);
   await s.fire();
   s.now = NOW + 72 * HOUR;
   s.views[7] = [ticket(1, NOW + HOUR)];
+  s.channels.C1234567 = [message(NOW + HOUR)];
   await s.fire();
   await s.poll();
   await s.poll();
-  assert.deepEqual(s.intake.skipped(), { [ZD]: 1 });
+  assert.deepEqual(s.intake.skipped(), { [ZD]: 1, [SL]: 1 });
   assert.deepEqual(s.all(), []);
 });
 
@@ -299,8 +358,8 @@ test('slack thread replies, bot posts and own posts are ignored', async (t) => {
       ['#support', 'Parent', 'Parent'],
     ],
   );
-  assert.equal(s.cursor(SL), iso(NOW + 6000));
-  const { id, name, args } = s.reads[0];
+  assert.equal(s.cursor(SL), ts(NOW + 6000));
+  const { id, name, args } = s.reads[1];
   assert.deepEqual(
     { id, name, args },
     {
@@ -314,19 +373,170 @@ test('slack thread replies, bot posts and own posts are ignored', async (t) => {
 test('edited slack message keeps the original case text', async (t) => {
   const s = setup(t, { sources: [CHANNEL] });
   await s.fire();
-  // Microseconds are lost in the cursor, so Slack returns this one again.
-  const sent = { ts: ts(NOW + 1000).replace(/000$/, '123') };
-  s.channels.C1234567 = [message(NOW + 1000, { ...sent, text: 'Original' })];
+  s.channels.C1234567 = [message(NOW + 1000, { text: 'Original' })];
   await s.poll();
-  s.channels.C1234567 = [
-    message(NOW + 1000, { ...sent, text: 'Edited', edited: {} }),
-  ];
+  s.channels.C1234567 = [message(NOW + 1000, { text: 'Edited', edited: {} })];
+  // Slack returns it again when the cursor was not saved, as after a crash.
+  s.cases.store.setCursor(SL, ts(NOW));
   await s.poll();
-  assert.equal(s.reads.length, 2);
+  assert.equal(s.cursor(SL), ts(NOW + 1000));
   assert.deepEqual(
     s.all().map((c) => c.entries[0].text),
     ['Original'],
   );
+});
+
+test('a shared file with or without text opens a case', async (t) => {
+  const s = setup(t, { sources: [CHANNEL] });
+  await s.fire();
+  const file = { subtype: 'file_share', files: [{ name: 'shot.png' }] };
+  s.channels.C1234567 = [
+    message(NOW + 1000, { ...file, text: 'See the screenshot' }),
+    message(NOW + 2000, { ...file, text: '' }),
+    message(NOW + 3000, { ...file, bot_id: 'B1' }),
+    message(NOW + 4000, { ...file, user: 'U0CONNECTED' }),
+    message(NOW + 5000, { subtype: 'me_message' }),
+  ];
+  await s.poll();
+  assert.deepEqual(
+    s.all().map((c) => [c.title, c.entries[0].text]),
+    [
+      ['See the screenshot', 'See the screenshot'],
+      ['Shared a file', 'Shared a file'],
+    ],
+  );
+});
+
+test('slack pages back until the window since the cursor is read', async (t) => {
+  const s = setup(t, { sources: [CHANNEL] });
+  await s.fire();
+  s.reads = [];
+  s.pageSize = 2;
+  s.channels.C1234567 = [1, 2, 3, 4, 5].map((n) =>
+    message(NOW + n * 1000, { text: `m${n}` }),
+  );
+  await s.poll();
+  assert.deepEqual(s.titles().toSorted(), ['m1', 'm2', 'm3', 'm4', 'm5']);
+  assert.deepEqual(
+    s.reads.map((read) => [read.args.oldest, read.args.latest]),
+    [
+      [ts(NOW), undefined],
+      [ts(NOW), ts(NOW + 4000)],
+      [ts(NOW), ts(NOW + 2000)],
+    ],
+  );
+  assert.equal(s.cursor(SL), ts(NOW + 5000));
+});
+
+test('the page cap holds the cursor and the next poll carries on', async (t) => {
+  const s = setup(t, { sources: [CHANNEL] });
+  await s.fire();
+  s.pageSize = 1;
+  s.channels.C1234567 = Array.from({ length: 25 }, (_, n) =>
+    message(NOW + (n + 1) * 1000, { text: `m${n + 1}` }),
+  );
+  await s.poll();
+  assert.equal(s.all().length, 10);
+  assert.equal(s.cursor(SL), ts(NOW));
+  await s.poll();
+  assert.equal(s.all().length, 20);
+  assert.equal(s.cursor(SL), ts(NOW));
+  await s.poll();
+  assert.equal(s.all().length, 25);
+  assert.equal(s.cursor(SL), ts(NOW + 25_000));
+  // A message sent afterwards is read from the new cursor.
+  s.channels.C1234567.push(message(NOW + 30_000, { text: 'later' }));
+  await s.poll();
+  assert.equal(s.all().length, 26);
+});
+
+test('a rate limit between pages resumes there and counts once', async (t) => {
+  const s = setup(t, { sources: [CHANNEL] });
+  await s.fire();
+  s.now = NOW + 72 * HOUR;
+  s.pageSize = 2;
+  const recent = s.now - HOUR;
+  s.channels.C1234567 = [
+    message(NOW + 1000),
+    message(NOW + 2000),
+    message(NOW + 3000),
+    message(recent, { text: 'recent' }),
+  ];
+  s.gate = async (_source, _signal, args) => {
+    if (args.latest) throw new ProviderError('Rejected (HTTP 429).');
+  };
+  await s.fire();
+  assert.deepEqual(s.titles(), ['recent']);
+  assert.equal(s.cursor(SL), ts(NOW));
+  assert.deepEqual(s.intake.skipped(), {});
+  s.reads = [];
+  s.gate = async () => {};
+  await s.poll();
+  assert.deepEqual(
+    s.reads.map((read) => read.args.latest),
+    [ts(NOW + 3000)],
+  );
+  assert.deepEqual(s.intake.skipped(), { [SL]: 3 });
+  assert.equal(s.cursor(SL), ts(recent));
+});
+
+test('more to read but no messages leaves the cursor', async (t) => {
+  const s = setup(t, { sources: [CHANNEL] });
+  await s.fire();
+  s.pageSize = 0;
+  s.channels.C1234567 = [message(NOW + 1000)];
+  await s.poll();
+  assert.equal(s.cursor(SL), ts(NOW));
+});
+
+test('removing a source forgets it, so adding it again imports nothing', async (t) => {
+  const s = setup(t);
+  await s.fire();
+  s.now = NOW + 72 * HOUR;
+  s.views[7] = [ticket(1, NOW + HOUR)];
+  s.channels.C1234567 = [message(NOW + HOUR)];
+  await s.fire();
+  s.sources = [];
+  await s.intake.forget([ZD, SL]);
+  assert.equal(s.cursor(ZD), undefined);
+  assert.equal(s.cursor(SL), undefined);
+  assert.deepEqual(s.seen(), []);
+  // Arrived while the sources were removed.
+  s.views[7] = [ticket(2, s.now)];
+  s.channels.C1234567.push(message(s.now));
+  s.sources = [VIEW, CHANNEL];
+  assert.deepEqual(s.intake.skipped(), {});
+  await s.poll();
+  await s.poll();
+  assert.deepEqual(s.all(), []);
+  assert.deepEqual(s.seen(), [2]);
+});
+
+test('a source removed and added again during its read imports nothing', async (t) => {
+  const s = setup(t);
+  await s.fire();
+  s.views[7] = [ticket(1, NOW + 1000), ticket(2, NOW + 2000)];
+  s.channels.C1234567 = [message(NOW + 1000)];
+  const readded = new Set();
+  s.gate = async (source) => {
+    const key = source === 7 ? ZD : SL;
+    const kind = source === 7 ? VIEW : CHANNEL;
+    if (readded.has(key)) return;
+    readded.add(key);
+    s.sources = s.sources.filter((other) => other !== kind);
+    await s.intake.forget([key]);
+    s.sources = [...s.sources, kind];
+  };
+  await s.poll();
+  assert.deepEqual(s.all(), []);
+  assert.equal(s.cursor(ZD), undefined);
+  assert.equal(s.cursor(SL), undefined);
+  // The next poll is a first check.
+  await s.poll();
+  await s.poll();
+  assert.deepEqual(s.all(), []);
+  assert.deepEqual(s.seen(), [1, 2]);
+  assert.equal(s.cursor(SL), ts(NOW + 1000));
 });
 
 test('429 backs off to at most 10 minutes', async (t) => {
@@ -370,6 +580,7 @@ test('after a 429 the next poll starts at the source that failed', async (t) => 
   const views = [7, 8, 9].map((id) => ({ ...VIEW, id }));
   const s = setup(t, { sources: views });
   await s.fire();
+  s.reads = [];
   s.gate = async (id) => {
     if (id === 8) throw new ZendeskHttpError(429, 'limit');
   };
@@ -404,11 +615,13 @@ test('the cursor waits until every item is stored', async (t) => {
   });
   await s.poll();
   assert.deepEqual(s.tickets(), ['ZD #1']);
+  assert.deepEqual(s.seen(), [1]);
   assert.equal(s.cursor(ZD), iso(NOW));
   mock.mock.restore();
   await s.poll();
   assert.deepEqual(s.tickets(), ['ZD #1', 'ZD #2']);
-  assert.equal(s.cursor(ZD), iso(NOW + 2000));
+  assert.deepEqual(s.seen(), [1, 2]);
+  assert.equal(s.cursor(ZD), iso(s.now));
 });
 
 test('long and marked up text is cut only after masking', async (t) => {
@@ -474,7 +687,7 @@ test('a connection that has not restored is restored first', async (t) => {
   };
   await s.fire();
   assert.equal(s.cursor(ZD), iso(NOW));
-  assert.equal(s.cursor(SL), iso(NOW));
+  assert.equal(s.cursor(SL), ts(NOW));
 });
 
 test('nothing is read or written when auto run is unavailable', async (t) => {
@@ -506,6 +719,7 @@ for (const [name, change] of [
     s.gate = async () => change(s);
     await s.poll();
     assert.equal(s.cases.store.cursor(ZD), iso(NOW));
+    assert.deepEqual(s.seen(), []);
     assert.deepEqual(s.cases.store.cases(), []);
     assert.equal(s.timers.length, 2);
   });
@@ -514,6 +728,7 @@ for (const [name, change] of [
 test('stop cancels timers and the read in flight, and polls never overlap', async (t) => {
   const s = setup(t, { sources: [VIEW] });
   await s.fire();
+  s.reads = [];
   s.views[7] = [ticket(1, NOW + 1000)];
   const held = Promise.withResolvers();
   s.gate = () => held.promise;

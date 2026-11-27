@@ -433,24 +433,30 @@ export class ZendeskRemote {
         : [],
     );
   }
-  // ponytail: first page only (100 newest by update); page if views outgrow it.
+  // The whole view, or an error: a page that fails returns nothing.
+  // ponytail: 30 pages of 100 at most, so a view past 3000 tickets is cut short.
   async viewTickets(
     id: number,
     signal?: AbortSignal,
   ): Promise<ZendeskViewTicket[]> {
-    const data = await this.request<{ tickets?: Partial<Ticket>[] }>(
-      `/api/v2/views/${positiveId(id)}/tickets.json?sort_by=updated_at&sort_order=desc`,
-      {},
-      signal,
-    );
-    return (data.tickets ?? [])
+    const path = `/api/v2/views/${positiveId(id)}/tickets.json?sort_by=updated_at&sort_order=desc&per_page=100`;
+    const tickets: Partial<Ticket>[] = [];
+    for (let page = 1; page <= 30; page++) {
+      const data = await this.request<{
+        tickets?: Partial<Ticket>[];
+        next_page?: string | null;
+      }>(`${path}&page=${page}`, {}, signal);
+      tickets.push(...(data.tickets ?? []));
+      // Only a flag: the address in it is never followed.
+      if (!data.next_page) break;
+    }
+    return tickets
       .filter(
         (ticket) =>
           Number.isSafeInteger(ticket?.id) &&
           ticket.id! > 0 &&
           typeof ticket.updated_at === 'string',
       )
-      .slice(0, 100)
       .map((ticket) => ({
         id: ticket.id!,
         subject: textOf(ticket.subject),

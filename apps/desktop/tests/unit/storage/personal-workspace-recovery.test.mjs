@@ -173,7 +173,7 @@ test('recovery cannot replace a destination that already has personal chats', as
   retained.close();
 });
 
-test('recovery treats a destination with only intake cursors as empty', async (t) => {
+test('recovery treats a destination with only intake bookkeeping as empty', async (t) => {
   const { PersonalRecovery } =
     await import('../../../src/main/platform/personal-workspace-recovery.ts');
   const root = await mkdtemp(join(tmpdir(), 'personal-recovery-cursor-'));
@@ -186,6 +186,7 @@ test('recovery treats a destination with only intake cursors as empty', async (t
   const polled = new CaseStore(join(target, 'cases.db'));
   await polled.recover(encryption, () => {});
   polled.setCursor('zd:acme:view:7', new Date().toISOString());
+  polled.markSeen('zd:acme:view:7', [48213]);
   polled.close();
   const recovery = new PersonalRecovery(root, encryption);
   await recovery.restore(

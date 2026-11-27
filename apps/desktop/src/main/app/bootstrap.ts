@@ -679,6 +679,7 @@ export async function startApplication() {
     settings: autoRunSettings,
     chatDefault: async () => (await models.settings()).selected,
     skipped: () => intake.skipped(),
+    forget: (sources) => intake.forget(sources),
     zendesk,
     connections,
   });

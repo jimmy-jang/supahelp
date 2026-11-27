@@ -28,6 +28,8 @@ type Deps = {
   chatDefault: () => Promise<ModelSelection>;
   // Source key to items older than the catch-up window (from intake).
   skipped: () => Record<string, number>;
+  // Drops what intake remembers about source keys no longer saved.
+  forget: (sources: string[]) => Promise<void>;
   zendesk: Pick<ZendeskConnector, 'snapshot' | 'listViews'>;
   connections: Pick<Connections, 'slackSource' | 'readForIntake'>;
 };
@@ -145,7 +147,12 @@ export function registerAutoRunIpc(
     get: () => snapshot(),
     save: async (input) => {
       const next = plain(input, ['model', 'sources', 'version']);
-      settings.save(next, next.version as number);
+      const before = settings.get().sources.map(sourceKey);
+      const kept = new Set(
+        settings.save(next, next.version as number).sources.map(sourceKey),
+      );
+      const removed = before.filter((key) => !kept.has(key));
+      if (removed.length) await deps.forget(removed);
       return snapshot();
     },
     'source-options': async (input, guard) => {
