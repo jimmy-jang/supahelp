@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { ConnectionAction } from '../../../contracts/connections';
 import type {
   CaseNotification,
@@ -118,6 +119,30 @@ export class NotificationDelivery {
     });
     await this.deliver(scope, result.events, result.preferences);
   }
+  /** A local `auto-run` event: kept in the feed and shown as a banner. */
+  async notify(scope: string, documentId: string, text: string) {
+    const result = await this.serialize(async () => {
+      const s = await this.load();
+      const events = [
+        {
+          id: randomUUID(),
+          documentId,
+          category: 'auto-run' as const,
+          text,
+          at: new Date().toISOString(),
+          read: false,
+        },
+        ...(s.events?.[scope] ?? []),
+      ].slice(0, 100);
+      (s.events ??= {})[scope] = events;
+      await this.store.save(s);
+      return {
+        events,
+        preferences: s.preferences?.[scope] ?? notificationDefaults,
+      };
+    });
+    await this.deliver(scope, result.events, result.preferences);
+  }
   deliver(
     scope: string,
     events: CaseNotification[],
@@ -129,7 +154,10 @@ export class NotificationDelivery {
         seen = new Set(old ?? []);
       const fresh = old
         ? events.filter(
-            (e) => !seen.has(e.id) && !e.read && preferences[e.category],
+            (e) =>
+              !seen.has(e.id) &&
+              !e.read &&
+              (e.category === 'auto-run' || preferences[e.category]),
           )
         : [];
       // shortcut: checkpoint 1000 recent IDs for the 100-event feed, use a server cursor before increasing feed retention.

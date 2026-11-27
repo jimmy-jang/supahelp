@@ -96,6 +96,9 @@ const api: SupahelpApi = {
   saveAutoRun: (settings) => invoke('auto-run:save', settings),
   getAutoRunSourceOptions: (kind) =>
     invoke('auto-run:source-options', { kind }),
+  runAutoRunCase: (caseId) => invoke('auto-run:run', { caseId }),
+  dismissAutoRunCase: (caseId) => invoke('auto-run:dismiss', { caseId }),
+  resumeAutoRunCase: (caseId) => invoke('auto-run:resume', { caseId }),
   getPilotMetrics: (input) => call('pilot-metrics:get', input),
   startPilotMetrics: (input) => call('pilot-metrics:start', input),
   finishPilotMetrics: (input) => call('pilot-metrics:finish', input),

@@ -11,6 +11,7 @@ import {
 } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import {
   registerAccountsIpc,
@@ -20,6 +21,8 @@ import { parseAppLink } from '../features/accounts/links';
 import { AccountService } from '../features/accounts/service';
 import { Intake } from '../features/auto-run/intake';
 import { registerAutoRunIpc } from '../features/auto-run/ipc';
+import { RunQueue } from '../features/auto-run/queue';
+import { Runner, stoppedHandoff } from '../features/auto-run/runner';
 import {
   autoRunAvailable,
   AutoRunSettingsStore,
@@ -136,6 +139,15 @@ export async function startApplication() {
         window.webContents.send('accounts:changed', snapshot);
     },
     invalidate: async (context, keepModelLogin) => {
+      // Before the personal database switches. Signing out ends a run with a
+      // hand-off; any other switch puts it back in the queue.
+      intake.stop();
+      const signedOut = context.accountId === null && !!queue.account();
+      await queue.close(
+        signedOut
+          ? (c) => stoppedHandoff(c, 'stopped', 'Supahelp sign-in removed')
+          : undefined,
+      );
       for (const n of nativeNotifications.values()) n.close();
       nativeNotifications.clear();
       cases.cancelPending();
@@ -145,6 +157,7 @@ export async function startApplication() {
       screenshots.clear();
       await personal.activate(context.accountId);
       await sync.activate(context);
+      startAutoRun();
     },
     saveExport: async (data) => {
       if (!window) return false;
@@ -413,19 +426,21 @@ export async function startApplication() {
     (event, hideDetails) => {
       if (!Notification.isSupported()) return;
       const label =
-        event.category === 'question'
-          ? 'An open question is for you'
-          : event.category === 'handed-off'
-            ? 'A case was handed to you'
-            : event.category === 'brought-in'
-              ? 'You were brought into a case'
-              : event.category === 'approval'
-                ? 'A case needs approval'
-                : event.category === 'playbook-published'
-                  ? 'A new Playbook was published'
-                  : event.category === 'playbook-updated'
-                    ? 'Your Playbook was updated'
-                    : 'An action needs checking';
+        event.category === 'auto-run'
+          ? (event.text ?? 'Auto run update')
+          : event.category === 'question'
+            ? 'An open question is for you'
+            : event.category === 'handed-off'
+              ? 'A case was handed to you'
+              : event.category === 'brought-in'
+                ? 'You were brought into a case'
+                : event.category === 'approval'
+                  ? 'A case needs approval'
+                  : event.category === 'playbook-published'
+                    ? 'A new Playbook was published'
+                    : event.category === 'playbook-updated'
+                      ? 'Your Playbook was updated'
+                      : 'An action needs checking';
       const banner = new Notification({
         title: 'Supahelp',
         body: hideDetails ? 'You have an update in Supahelp.' : label,
@@ -655,7 +670,11 @@ export async function startApplication() {
     chats,
   );
   const autoRunSettings = new AutoRunSettingsStore(() => personal.chatStore);
-  // Task 7 starts it after the first activate and stops it on quit.
+  // Started by startAutoRun; stopped before a switch and on quit.
+  const setTimer = (run: () => void, ms: number) => {
+    const timer = setTimeout(run, ms);
+    return () => clearTimeout(timer);
+  };
   const intake = new Intake({
     cases,
     settings: autoRunSettings,
@@ -663,15 +682,49 @@ export async function startApplication() {
     connections,
     available: () => autoRunAvailable(accounts.snapshot()),
     now: Date.now,
-    setTimer: (run, ms) => {
-      const timer = setTimeout(run, ms);
-      return () => clearTimeout(timer);
-    },
+    setTimer,
     op: () => ({
       context: accounts.snapshot().context,
       signal: cases.operationSignal(),
     }),
   });
+  // Runs use the Auto run model; before the first save that is the chat default.
+  const autoRunModel = async () => {
+    const value = autoRunSettings.get();
+    return value.version ? value.model : (await models.settings()).selected;
+  };
+  const runner: Runner = new Runner({
+    cases,
+    chats,
+    zendesk,
+    connections,
+    settings: autoRunSettings,
+    available: () => autoRunAvailable(accounts.snapshot()),
+    model: autoRunModel,
+    signedOut: async (id) =>
+      (await modelCredentials.get(id)).mode === 'disconnected',
+    op: () => queue.operation(),
+    now: Date.now,
+    device: hostname().replace(/\.local$/, ''),
+    setTimer,
+  });
+  const queue: RunQueue = new RunQueue({
+    cases,
+    runOne: (caseId, signal) => runner.runOne(caseId, signal),
+    missing: (caseId, op) => runner.missing(caseId, op),
+    context: () => accounts.snapshot().context,
+    notify: (caseId, text) =>
+      void notifications
+        .notify(`${accounts.principal() ?? 'anonymous'}/personal`, caseId, text)
+        .catch(() => {}),
+    setTimer,
+  });
+  // Personal only. Recovery queues again only cases a person already ran.
+  const startAutoRun = () => {
+    if (accounts.snapshot().context.context.kind !== 'personal') return;
+    intake.start();
+    void queue.recover().catch(() => {});
+  };
   // Registered beside featureIpc, not through it: auto-run:get must answer
   // `available: false` in a team workspace instead of failing.
   registerAutoRunIpc(ipcMain, () => window, rendererLocation(), {
@@ -682,6 +735,8 @@ export async function startApplication() {
     forget: (sources) => intake.forget(sources),
     zendesk,
     connections,
+    cases,
+    queue,
   });
   registerChatIpc({
     ipcMain: featureIpc,
@@ -730,17 +785,21 @@ export async function startApplication() {
     });
     window.on('closed', () => {
       window = undefined;
+      // Auto runs and the queue keep going until Quit.
       cases.cancelPending();
       screenshots.clear();
-      void chats.close();
+      void chats.close({ keepBackground: true });
       resources.clear();
-      models.close();
+      // A run starting now reads the model list; closing it could fail that run.
+      if (queue.active()) models.cancelMasking();
+      else models.close();
       chats.refreshTools();
     });
   };
   await sync.sweep();
   await personal.activate(null);
   await accounts.refresh();
+  startAutoRun();
   openWindow();
   connectLinks((url) => accounts.receiveLink(url));
   void accounts.refresh();
@@ -771,23 +830,31 @@ export async function startApplication() {
       () => {
         quitting = true;
         stopAccountPolling();
+        intake.stop();
         for (const n of nativeNotifications.values()) n.close();
         nativeNotifications.clear();
         cases.cancelPending();
         screenshots.clear();
-        models.close();
-        void Promise.allSettled([
-          chats.close(),
-          linear.close(),
-          zendesk.close(),
-          connections.close(),
-          accounts.close(),
-          sync.deactivate(),
-        ]).finally(() => {
-          cases.close();
-          personal.close();
-          app.quit();
-        });
+        // Running cases go back to queued before anything closes.
+        void queue
+          .close()
+          .catch(() => {})
+          .then(() => {
+            models.close();
+            return Promise.allSettled([
+              chats.close(),
+              linear.close(),
+              zendesk.close(),
+              connections.close(),
+              accounts.close(),
+              sync.deactivate(),
+            ]);
+          })
+          .finally(() => {
+            cases.close();
+            personal.close();
+            app.quit();
+          });
       },
       () => {
         closingForQuit = false;

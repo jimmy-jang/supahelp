@@ -1,6 +1,7 @@
 import { normalizeLookup } from '../playbooks/search-index.ts';
 import { randomUUID } from 'node:crypto';
 import {
+  checkedHandoff,
   parseRequestKey,
   type Handoff,
   type RequestKey,
@@ -514,6 +515,57 @@ export class CaseService {
     });
     if (applied) this.emit();
     return applied;
+  }
+
+  requestKey(caseId: string, op: CaseOperation) {
+    this.personalOnly(op);
+    this.authorize(caseId, op);
+    return this.store.requestKey(caseId);
+  }
+  /** Queued and running cases, in the order Run was clicked. */
+  runCases(op: CaseOperation) {
+    this.personalOnly(op);
+    this.guard(op);
+    // An unprepared store holds no source case: intake prepares it first.
+    return this.store.runCases();
+  }
+  /**
+   * For the runner only, and only before the personal database switches: the
+   * account context may already be the next one, so it is not checked.
+   * Interrupted runs go back to `queued`, or hand off when `handoff` is given.
+   */
+  releaseRuns(caseIds: string[], handoff?: (c: CaseRecord) => Handoff) {
+    if (!caseIds.length || !this.store.ready) return;
+    this.store.preparePlaybooks();
+    const at = this.now();
+    for (const id of caseIds) {
+      const c = this.store.case(id);
+      if (c?.status !== 'running') continue;
+      const value = handoff && checkedHandoff(handoff(c));
+      const mask = (text: string, max: number) =>
+        maskCasePatterns(text).slice(0, max);
+      this.store.transaction(() => {
+        this.store.setStatus(
+          id,
+          value ? 'handoff' : 'queued',
+          at,
+          value ? { kind: 'handed_off' } : undefined,
+        );
+        if (value)
+          this.store.setRun(id, {
+            handoff: {
+              ...value,
+              found: value.found.map((line) => mask(line, 500)),
+              notDone: value.notDone.map((line) => mask(line, 500)),
+              next: mask(value.next, 1000),
+              ...(value.stoppedDetail === undefined
+                ? {}
+                : { stoppedDetail: mask(value.stoppedDetail, 500) }),
+            },
+          });
+      });
+    }
+    this.emit();
   }
 
   markInProgress(caseId: string, op: CaseOperation) {

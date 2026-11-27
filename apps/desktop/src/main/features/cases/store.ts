@@ -565,6 +565,26 @@ export class CaseStore {
       .get(PERSONAL, requestKey);
     return opt(row?.id);
   }
+  requestKey(caseId: string): RequestKey | undefined {
+    this.preparePlaybooks();
+    const row = this.db
+      .prepare('SELECT request_key FROM cases WHERE id = ?')
+      .get(caseId);
+    return opt(row?.request_key) as RequestKey | undefined;
+  }
+  // Queued and running cases, in the order Run was clicked.
+  runCases(): string[] {
+    // Before schema 6 no case has run; launch does not migrate for this.
+    if (!this.ready || this.schemaVersion < 6) return [];
+    return this.db
+      .prepare(
+        `SELECT id FROM cases c
+         WHERE workspace_id = ? AND deleted_at IS NULL AND status IN ('queued', 'running')
+         ORDER BY (SELECT MAX(rowid) FROM case_events e WHERE e.case_id = c.id AND e.kind = 'run'), rowid`,
+      )
+      .all(PERSONAL)
+      .map((r) => String(r.id));
+  }
   // `from` is included, `to` is not. Oldest first.
   events(
     from: string,

@@ -10,8 +10,11 @@ import type {
 import type { ModelSelection } from '../../../contracts/chat';
 import { isTrustedSender } from '../../ipc/trusted-sender.ts';
 import { zendeskSubdomain } from '../../integrations/zendesk.ts';
+import { publicCaseError } from '../cases/errors.ts';
+import type { CaseService } from '../cases/service.ts';
 import type { Connections } from '../connections/service.ts';
 import type { ZendeskConnector } from '../zendesk/service.ts';
+import type { RunQueue } from './queue.ts';
 import {
   autoRunAvailable,
   sourceKey,
@@ -32,6 +35,8 @@ type Deps = {
   forget: (sources: string[]) => Promise<void>;
   zendesk: Pick<ZendeskConnector, 'snapshot' | 'listViews'>;
   connections: Pick<Connections, 'slackSource' | 'readForIntake'>;
+  cases: Pick<CaseService, 'run' | 'dismiss' | 'operationSignal'>;
+  queue: Pick<RunQueue, 'enqueue' | 'resume'>;
 };
 
 // Codes the renderer maps itself; everything else gets one generic line.
@@ -47,13 +52,20 @@ const messages: Record<string, string> = {
   'zendesk-disconnected': 'Connect Zendesk to list views.',
   'slack-disconnected': 'Connect Slack to list channels.',
 };
+// A case code ('case-changed', 'unknown-case' …) keeps its public message.
+const caseMessage = (error: unknown) => {
+  const text = publicCaseError(error);
+  return text === publicCaseError(undefined) ? undefined : text;
+};
 const failure = (error: unknown) => {
   const code = error instanceof Error ? error.message : '';
   return {
     ok: false as const,
     error: CODES.has(code)
       ? code
-      : (messages[code] ?? 'Auto run could not complete this request.'),
+      : (messages[code] ??
+        caseMessage(error) ??
+        'Auto run could not complete this request.'),
   };
 };
 const plain = (value: unknown, keys: string[]) => {
@@ -140,10 +152,39 @@ export function registerAutoRunIpc(
     }
     return options;
   };
+  // A person's click, so the case operation may be cancelled with the window.
+  const caseInput = (input: unknown, context: ContextStamp) => {
+    const { caseId } = plain(input, ['caseId']);
+    if (typeof caseId !== 'string' || !caseId || caseId.length > 200)
+      throw Error('invalid-input');
+    return {
+      caseId,
+      op: { context, signal: deps.cases.operationSignal() },
+    };
+  };
   const handlers: Record<
     string,
-    (input: unknown, guard: () => void) => Promise<unknown>
+    (
+      input: unknown,
+      guard: () => void,
+      context: ContextStamp,
+    ) => Promise<unknown>
   > = {
+    run: async (input, _guard, context) => {
+      const { caseId, op } = caseInput(input, context);
+      const result = deps.cases.run(caseId, op);
+      deps.queue.enqueue(caseId);
+      return result;
+    },
+    dismiss: async (input, _guard, context) => {
+      const { caseId, op } = caseInput(input, context);
+      deps.cases.dismiss(caseId, op);
+    },
+    resume: async (input, _guard, context) => {
+      const { caseId, op } = caseInput(input, context);
+      await deps.queue.resume(caseId, op);
+      return { status: 'queued' as const };
+    },
     get: () => snapshot(),
     save: async (input) => {
       const next = plain(input, ['model', 'sources', 'version']);
@@ -187,7 +228,11 @@ export function registerAutoRunIpc(
         };
         guard();
         if (name !== 'get' && !available()) throw Error('unavailable');
-        const value = await run(envelope.input, guard);
+        const value = await run(
+          envelope.input,
+          guard,
+          envelope.context as ContextStamp,
+        );
         guard();
         return { ok: true, value };
       } catch (error) {

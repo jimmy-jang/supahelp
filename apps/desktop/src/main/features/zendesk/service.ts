@@ -19,6 +19,7 @@ type Remote = Pick<
   | 'listViews'
   | 'viewTickets'
   | 'ticketState'
+  | 'customerCommentedSince'
 >;
 type Store = {
   load(): Promise<ZendeskRecord | undefined>;
@@ -363,6 +364,11 @@ export class ZendeskConnector {
   }
   ticketState(id: number, signal?: AbortSignal) {
     return this.intake((remote) => remote.ticketState(id, signal));
+  }
+  customerCommentedSince(id: number, since: string, signal?: AbortSignal) {
+    return this.intake((remote) =>
+      remote.customerCommentedSince(id, since, signal),
+    );
   }
   private async intake<T>(read: (remote: Remote) => Promise<T>) {
     const accountGeneration = this.accountContext?.generation();

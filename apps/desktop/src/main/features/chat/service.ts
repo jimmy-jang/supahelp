@@ -102,6 +102,8 @@ const errors: Record<string, string> = {
     'OpenAI authentication failed. Check your selected connection in Models settings.',
   'codex-failure':
     'OpenAI could not finish this reply. Check your connection, balance and usage limits, then start a new chat.',
+  'codex-limit':
+    'Your OpenAI usage or rate limit has been reached. Try again after it resets.',
   'codex-isolation':
     'ChatGPT loaded capabilities outside this chat’s permissions. This session was stopped.',
   'invalid-model': 'Choose an available model in Models settings.',
@@ -115,6 +117,10 @@ export function publicChatError(error: unknown): string {
     'The reply could not finish. Your message and any partial reply are kept. Start a new chat to reconnect.'
   );
 }
+
+/** True for text that is already a public message, not a provider's code. */
+export const isPublicChatError = (text: string) =>
+  Object.values(errors).includes(text);
 
 export class ChatService {
   private chats = new Map<string, Conversation>();
@@ -325,6 +331,8 @@ export class ChatService {
     options: ChatOptions;
     caseId: string;
     handOff(h: Handoff): Promise<void>;
+    // Each tool call the model starts.
+    step?(server: string, tool: string): void;
   }): { id: string; done: Promise<void> } {
     const { text, options: requested = {} } = input;
     if (typeof text !== 'string' || !text.trim() || text.length > 12000)
@@ -355,7 +363,14 @@ export class ChatService {
     this.chats.set(id, chat);
     const session = this.provider.open(options, id, { handOff: input.handOff });
     this.sessions.set(id, session);
-    const turn = this.start(chat, session, text, [], text, true);
+    const turn = this.start(
+      chat,
+      session,
+      text,
+      [],
+      text,
+      input.step ?? (() => {}),
+    );
     return {
       id,
       done: turn.done.then(() => {
@@ -371,9 +386,11 @@ export class ChatService {
     prompt: string,
     files: ChatFile[],
     text: string,
-    background = false,
+    // Set for an Auto run turn.
+    step?: (server: string, tool: string) => void,
   ) {
     const id = chat.id;
+    const background = !!step;
     chat.messages.push(
       {
         role: 'user',
@@ -389,7 +406,7 @@ export class ChatService {
     const turn: Turn = { controller, done: Promise.resolve(), background };
     this.turns.set(id, turn);
     this.publish(chat);
-    turn.done = this.run(chat, session, controller, prompt, files, text)
+    turn.done = this.run(chat, session, controller, prompt, files, text, step)
       .then((error) => {
         turn.error = error;
       })
@@ -417,6 +434,7 @@ export class ChatService {
     prompt: string,
     files: ChatFile[],
     userText: string,
+    step?: (server: string, tool: string) => void,
   ): Promise<unknown> {
     const response = chat.messages.at(-1)!;
     try {
@@ -428,9 +446,10 @@ export class ChatService {
       )) {
         if (controller.signal.aborted) break;
         if (output.type === 'model') chat.model = output.model;
-        else if (output.type === 'step')
+        else if (output.type === 'step') {
           chat.step = { server: output.server, tool: output.tool };
-        else {
+          step?.(output.server, output.tool);
+        } else {
           if (response.text.length + output.text.length > 128000)
             throw Error('chat-limit');
           response.text += output.text;

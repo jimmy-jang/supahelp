@@ -490,6 +490,27 @@ export class ZendeskRemote {
       throw error;
     }
   }
+  // True when the requester commented after `since` (ISO). Newest 25 only.
+  async customerCommentedSince(
+    id: number,
+    since: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const path = `/api/v2/tickets/${positiveId(id)}`;
+    const { ticket } = await this.request<{ ticket?: Ticket }>(
+      `${path}.json`,
+      {},
+      signal,
+    );
+    const { comments } = await this.request<{
+      comments?: { author_id?: number; created_at?: string }[];
+    }>(`${path}/comments.json?sort_order=desc&per_page=25`, {}, signal);
+    return (comments ?? []).some(
+      (comment) =>
+        comment.author_id === ticket?.requester_id &&
+        Date.parse(comment.created_at ?? '') > Date.parse(since),
+    );
+  }
   async listTools() {
     return zendeskTools(this.scopes()).filter(
       (tool) =>

@@ -384,6 +384,8 @@ function ipc(
   const handlers = new Map();
   const listed = [];
   const forgotten = [];
+  const calls = [];
+  const signal = new AbortController().signal;
   registerAutoRunIpc(
     { handle: (name, run) => handlers.set(name, run) },
     () => ({ webContents }),
@@ -420,11 +422,26 @@ function ipc(
           throw Error('unused');
         },
       },
+      cases: {
+        operationSignal: () => signal,
+        run(caseId, op) {
+          calls.push(['run', caseId, op]);
+          if (caseId === 'taken') throw Error('case-changed');
+          return { status: 'queued' };
+        },
+        dismiss: (caseId, op) => void calls.push(['dismiss', caseId, op]),
+      },
+      queue: {
+        enqueue: (caseId) => void calls.push(['enqueue', caseId]),
+        async resume(caseId, op) {
+          calls.push(['resume', caseId, op]);
+        },
+      },
     },
   );
   const call = (name, input, event = trusted) =>
     handlers.get(`auto-run:${name}`)(event, { context, input });
-  return { call, handlers, rows, listed, context, forgotten };
+  return { call, handlers, rows, listed, context, forgotten, calls, signal };
 }
 
 test('auto run save forgets removed sources', async (t) => {
@@ -447,7 +464,10 @@ test('auto run save forgets removed sources', async (t) => {
 test('auto run IPC rejects other windows and frames', async (t) => {
   const { handlers, context } = ipc(t);
   assert.deepEqual([...handlers.keys()].sort(), [
+    'auto-run:dismiss',
     'auto-run:get',
+    'auto-run:resume',
+    'auto-run:run',
     'auto-run:save',
     'auto-run:source-options',
   ]);
@@ -529,6 +549,52 @@ test('auto run handlers refuse when the flag is off', async (t) => {
   );
   assert.equal(rows.size, 0);
   assert.equal(listed.length, 0);
+  for (const name of ['run', 'dismiss', 'resume'])
+    assert.equal((await call(name, { caseId: 'c1' })).ok, false);
+});
+
+test('auto run run, dismiss and resume take {caseId}', async (t) => {
+  const { call, calls, context, signal } = ipc(t);
+  const op = { context, signal };
+  assert.deepEqual(await call('run', { caseId: 'c1' }), {
+    ok: true,
+    value: { status: 'queued' },
+  });
+  assert.deepEqual(await call('dismiss', { caseId: 'c2' }), {
+    ok: true,
+    value: undefined,
+  });
+  assert.deepEqual(await call('resume', { caseId: 'c3' }), {
+    ok: true,
+    value: { status: 'queued' },
+  });
+  assert.deepEqual(calls, [
+    ['run', 'c1', op],
+    ['enqueue', 'c1'],
+    ['dismiss', 'c2', op],
+    ['resume', 'c3', op],
+  ]);
+  for (const input of [
+    {},
+    { caseId: '' },
+    { caseId: 1 },
+    { caseId: 'c', x: 1 },
+  ])
+    assert.deepEqual(await call('run', input), {
+      ok: false,
+      error: 'invalid-input',
+    });
+  // A case that changed keeps its public message and is not queued.
+  const taken = await call('run', { caseId: 'taken' });
+  assert.equal(taken.ok, false);
+  assert.match(taken.error, /Changed since/);
+  assert.equal(calls.filter(([name]) => name === 'enqueue').length, 1);
+});
+
+test('auto run run is Personal only', async (t) => {
+  const { call, calls } = ipc(t, { kind: 'team' });
+  assert.equal((await call('run', { caseId: 'c1' })).ok, false);
+  assert.deepEqual(calls, []);
 });
 
 test('auto run rejects a stale context', async (t) => {

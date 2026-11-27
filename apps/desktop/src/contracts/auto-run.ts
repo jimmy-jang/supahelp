@@ -47,4 +47,9 @@ export type AutoRunApi = {
   getAutoRunSourceOptions(
     kind: AutoRunSource['kind'],
   ): Promise<Reply<SourceOption[]>>;
+  // A New source case: Run queues it; Dismiss closes it without a run.
+  runAutoRunCase(caseId: string): Promise<Reply<{ status: 'queued' }>>;
+  dismissAutoRunCase(caseId: string): Promise<Reply<void>>;
+  // Resume required -> Queued.
+  resumeAutoRunCase(caseId: string): Promise<Reply<{ status: 'queued' }>>;
 };

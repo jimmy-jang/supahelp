@@ -240,7 +240,12 @@ export class ApiConnection {
         !('ok' in value) ||
         value.ok !== true)
     )
-      throw Error('The provider rejected the operation.');
+      // Auto run reads a deleted request as closed.
+      throw Error(
+        (value as { error?: unknown } | null)?.error === 'thread_not_found'
+          ? 'Slack message not found.'
+          : 'The provider rejected the operation.',
+      );
     return redactConnection(value, this.record);
   }
   async callTool(

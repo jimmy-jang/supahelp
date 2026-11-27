@@ -499,6 +499,7 @@ export class ChatModels {
                     offer: (action) =>
                       this.playbookChats!.offerPlaybookAction(chatId, action),
                   },
+              !!run,
             );
             if (agent)
               connections.push(

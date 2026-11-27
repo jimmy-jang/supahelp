@@ -15,6 +15,8 @@ import { DOCUMENT_DRAFT_INSTRUCTIONS } from './document-draft.ts';
 
 type Notification = { method: string; params?: Record<string, unknown> };
 type Account = { type: string; email?: string; planType?: string };
+// Turn.error.codexErrorInfo values that mean "wait for the limit to reset".
+const LIMITS = ['usageLimitExceeded', 'rateLimitExceeded', 'serverOverloaded'];
 export type CodexModel = {
   model: string;
   displayName: string;
@@ -589,9 +591,14 @@ export class Codex {
                 yield { type: 'step', server: item.server, tool: item.tool };
               if (message.method === 'turn/completed') {
                 const turn = message.params?.turn as
-                  | { status?: string }
+                  | { status?: string; error?: { codexErrorInfo?: unknown } }
                   | undefined;
-                if (turn?.status !== 'completed') throw Error('codex-failure');
+                if (turn?.status !== 'completed')
+                  throw Error(
+                    LIMITS.includes(turn?.error?.codexErrorInfo as string)
+                      ? 'codex-limit'
+                      : 'codex-failure',
+                  );
                 return;
               }
             }
