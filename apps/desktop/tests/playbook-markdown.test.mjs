@@ -66,7 +66,7 @@ test('legacy drafts, publications and history migrate once with versions and ima
   });
   await store.recover(caseEnvironment().environment.encryption, () => {});
   const migrated = store.books.playbooks()[0];
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
   assert.equal(migrated.version, 7);
   assert.equal(migrated.updatedAt, 'before');
   assert.match(migrated.draft.markdown, /Line one\nLine two/);
@@ -78,7 +78,7 @@ test('legacy drafts, publications and history migrate once with versions and ima
   assert.deepEqual(migrated.history[0].content, migrated.published);
   assert.deepEqual(store.books.playbooks()[0], migrated);
   store.startPilot();
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
 });
 
 test('malformed legacy content rolls back migration without partial conversion', async (t) => {

@@ -1,3 +1,5 @@
+import type { Handoff, RunLogItem } from './auto-run.js';
+
 // Case documents stored by main (docs/product/supahelp-build-foundations.md, D3).
 export type CaseStatus =
   | 'new'
@@ -92,6 +94,10 @@ export type CaseRecord = {
   status: CaseStatus;
   // Set on cases created from a watched source, never on manual ones.
   fromSource?: true;
+  // The latest Auto run on this case.
+  runStartedAt?: string;
+  handoff?: Handoff;
+  runLog?: RunLogItem[];
   ownerId: string;
   ownerRevision?: number;
   contributorIds?: string[];

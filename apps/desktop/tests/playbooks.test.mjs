@@ -193,7 +193,7 @@ test('an interrupted additive upgrade rolls back without changing v2 cases', asy
   assert.deepEqual(store.cases(), before);
   db.exec('DROP TABLE resolutions');
   store.preparePlaybooks();
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
   db.close();
 });
 
