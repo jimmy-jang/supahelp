@@ -48,6 +48,7 @@ function setup(t) {
     notes: [],
     timers: [],
     signedOut: false,
+    model: async () => ({ provider: 'claude', model: 'sonnet' }),
     clock: Date.parse('2026-11-28T10:00:00Z'),
     zd: { state: 'connected', site: 'https://acme.zendesk.com' },
     ticket: 'open',
@@ -108,7 +109,7 @@ function setup(t) {
     chats: s.chats,
     zendesk: {
       snapshot: () => ({ ...s.zd }),
-      ticketState: async () => s.ticket,
+      ticketState: async () => (s.ticketState ? s.ticketState() : s.ticket),
       customerCommentedSince: async () => {
         if (s.commented === 'fail') throw Error('fetch failed');
         return s.commented;
@@ -140,7 +141,10 @@ function setup(t) {
       }),
     },
     available: () => true,
-    model: async () => ({ provider: 'claude', model: 'sonnet' }),
+    model: () => {
+      s.modelCalls = (s.modelCalls ?? 0) + 1;
+      return s.model();
+    },
     signedOut: async () => s.signedOut,
     op: () => s.queue.operation(),
     now: () => s.clock,
@@ -155,16 +159,32 @@ function setup(t) {
     );
     s.fire(5_000);
   };
+  // The run's own model lookup (the case is running by then) waits for
+  // `release`; the queue's start check before it does not.
+  s.holdModel = () => {
+    const held = [];
+    s.model = () =>
+      s.cases.store.cases().some((c) => c.status === 'running')
+        ? new Promise((resolve) => held.push(resolve))
+        : Promise.resolve({ provider: 'claude', model: 'sonnet' });
+    return () =>
+      held
+        .splice(0)
+        .forEach((resolve) => resolve({ provider: 'claude', model: 'sonnet' }));
+  };
   s.newQueue = () =>
     new RunQueue({
       cases: s.cases,
       runOne: (caseId, signal) => s.runner.runOne(caseId, signal),
       missing: (caseId, op) => s.runner.missing(caseId, op),
       context: () => environment.context(),
-      notify: (caseId, text) => s.notes.push({ caseId, text }),
+      notify: (caseId, text, accountId) =>
+        s.notes.push({ caseId, text, accountId }),
       setTimer: s.setTimer,
     });
   s.queue = s.newQueue();
+  // As bootstrap wires it.
+  s.cases.runLive = (caseId) => s.queue.holds(caseId);
   let number = 48200;
   s.add = async (requestKey = `zd:acme:${++number}`) =>
     (
@@ -190,7 +210,10 @@ function setup(t) {
     s.replies.find((reply) => s.cases.caseForChat(reply.chatId) === caseId);
   s.kinds = () => s.cases.store.events('', FOREVER).map((e) => e.kind);
   t.after(async () => {
-    await s.queue.close();
+    // A run stuck in a model lookup ends at close()'s 5 s bound.
+    const closing = s.queue.close();
+    s.fire(5_000);
+    await closing;
     await s.chats.close();
     s.cases.close();
   });
@@ -216,7 +239,11 @@ test('a 4th run waits until a slot frees', async (t) => {
   assert.equal(s.status(ids[3]), 'running');
   assert.deepEqual(s.read(ids[0]).handoff, HANDOFF);
   assert.deepEqual(s.notes, [
-    { caseId: ids[0], text: `${s.read(ids[0]).title} is handed off` },
+    {
+      caseId: ids[0],
+      text: `${s.read(ids[0]).title} is handed off`,
+      accountId: null,
+    },
   ]);
 });
 
@@ -320,7 +347,11 @@ test('a usage-limit error moves the running and 5 queued cases to resume with no
   assert.equal(s.replies.length, 3);
   for (const id of ids) assert.equal(s.read(id).handoff, undefined);
   assert.deepEqual(s.notes, [
-    { caseId: ids[0], text: "Auto run paused at the provider's usage limit" },
+    {
+      caseId: ids[0],
+      text: "Auto run paused at the provider's usage limit",
+      accountId: null,
+    },
   ]);
   assert.ok(!s.kinds().includes('handed_off'));
   // Nothing retries on its own.
@@ -602,4 +633,119 @@ test('usage limits are read from codes, never from public text', () => {
   assert.equal(isUsageLimit(Error('reply-stopped')), false);
   for (const code of ['codex-failure', 'claude-limit', 'codex-limit'])
     assert.equal(isUsageLimit(Error(publicChatError(Error(code)))), false);
+});
+
+test('a person can change a queued case that no run holds', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  s.signedOut = true;
+  const id = await s.add();
+  s.run(id);
+  await until(
+    () => s.timers.some((timer) => timer.live && timer.ms === 5_000),
+    'the re-check timer',
+  );
+  assert.deepEqual(s.cases.setStatus(id, 'inv', s.op()), {
+    status: 'inv',
+    pendingSync: false,
+  });
+  // The queue drops it: it never runs once the sign-in is back.
+  s.signedOut = false;
+  await s.retry();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(s.status(id), 'inv');
+  assert.equal(s.replies.length, 0);
+});
+
+test('status changes are refused while a run holds the case', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const release = s.holdModel();
+  const id = await s.add();
+  s.run(id);
+  await until(() => s.status(id) === 'running');
+  assert.throws(() => s.cases.setStatus(id, 'inv', s.op()), /case-changed/);
+  release();
+  await started(s, 1);
+  s.replies[0].end({ handoff: HANDOFF });
+  await until(() => s.status(id) === 'handoff');
+  // Queued and being started (its ticket is read first): still refused.
+  let read;
+  s.ticketState = () => new Promise((resolve) => (read = resolve));
+  const next = await s.add();
+  s.run(next);
+  await until(() => read, 'the ticket read');
+  assert.equal(s.status(next), 'queued');
+  assert.throws(() => s.cases.setStatus(next, 'inv', s.op()), /case-changed/);
+  s.model = async () => ({ provider: 'claude', model: 'sonnet' });
+  read('open');
+  await started(s, 2);
+});
+
+test('a closed-before-run hand-off keeps no earlier run log', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const id = await s.add();
+  s.run(id);
+  await started(s, 1);
+  s.replies[0].end({ error: 'claude-limit' });
+  await until(() => s.status(id) === 'resume');
+  // As an earlier run leaves it: a start time and a log.
+  await s.cases.setRunStatus(id, 'running', s.op(), {
+    log: [{ tool: 'zendesk/get_ticket', at: new Date().toISOString() }],
+  });
+  await s.cases.setRunStatus(id, 'resume', s.op());
+  assert.ok(s.read(id).runStartedAt);
+  assert.ok(s.read(id).runLog);
+  s.ticket = 'closed';
+  await s.queue.resume(id, s.op());
+  await until(() => s.status(id) === 'handoff');
+  const c = s.read(id);
+  assert.equal(c.handoff.stoppedDetail, 'Closed in Zendesk');
+  assert.equal(c.runLog, undefined);
+  assert.equal(c.runStartedAt, undefined);
+});
+
+test('a limit notifies only when a case was moved', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const id = await s.add();
+  s.run(id);
+  await started(s, 1);
+  // The account context changed before the database: no write applies.
+  s.switchContext();
+  s.replies[0].end({ error: 'claude-limit' });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.deepEqual(s.notes, []);
+});
+
+test('close() after its timeout leaves nothing that blocks recovery', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  s.holdModel();
+  const id = await s.add();
+  s.run(id);
+  await until(() => s.status(id) === 'running');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const closing = s.queue.close();
+  await s.retry();
+  await closing;
+  assert.equal(s.status(id), 'queued');
+  await s.queue.recover();
+  await until(() => s.status(id) === 'running', 'a second run');
+});
+
+test('the 10 minute limit counts from running, not from the model lookup', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const release = s.holdModel();
+  const id = await s.add();
+  s.run(id);
+  await until(() => s.status(id) === 'running');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  s.fire(RUN_LIMIT);
+  release();
+  await until(() => s.status(id) === 'handoff');
+  assert.equal(s.read(id).handoff.stoppedReason, 'time-limit');
+  assert.equal(s.replies.length, 0);
 });

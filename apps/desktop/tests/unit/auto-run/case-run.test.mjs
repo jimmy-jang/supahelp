@@ -233,11 +233,14 @@ test('a run cannot start on a new or dismissed case', async (t) => {
   assert.equal(s.status(caseId), 'dismissed');
 });
 
-test('manual status: not while queued or running, never back to new', async (t) => {
+test('manual status: not while a run holds it, never back to new', async (t) => {
   const s = setup(t);
   const id = await s.queued();
   const set = (status) => s.cases.setStatus(id, status, s.op());
+  // Queued and being started by the queue.
+  s.cases.runLive = (caseId) => caseId === id;
   assert.throws(() => set('inv'), /case-changed/);
+  s.cases.runLive = () => false;
   await s.cases.setRunStatus(id, 'running', s.op());
   assert.throws(() => set('wcust'), /case-changed/);
   await s.cases.setRunStatus(id, 'resume', s.op());

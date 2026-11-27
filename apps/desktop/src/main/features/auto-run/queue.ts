@@ -18,7 +18,8 @@ type Deps = {
   // Why a queued case cannot start yet; undefined when it can.
   missing: (caseId: string, op: CaseOperation) => Promise<string | undefined>;
   context: () => ContextStamp;
-  notify: (caseId: string, text: string) => void;
+  // `accountId` is the account the run belonged to.
+  notify: (caseId: string, text: string, accountId: string | null) => void;
   // Returns the cancel function.
   setTimer: (run: () => void, ms: number) => () => void;
 };
@@ -58,6 +59,10 @@ export class RunQueue {
   /** True while a run is going. */
   active() {
     return this.live.size > 0;
+  }
+  /** True while a run is starting or running this case. */
+  holds(caseId: string) {
+    return this.live.has(caseId);
   }
 
   enqueue(caseId: string): void {
@@ -106,14 +111,19 @@ export class RunQueue {
     // Their results are dropped; a run aborted here never hands off.
     for (const live of this.live.values()) live.controller.abort();
     void (async () => {
+      let moved: string | undefined;
       for (const id of ids)
-        await this.deps.cases
-          .setRunStatus(id, 'resume', this.op(context))
-          .catch(() => {});
-      if (ids[0])
+        if (
+          await this.deps.cases
+            .setRunStatus(id, 'resume', this.op(context))
+            .catch(() => false)
+        )
+          moved ??= id;
+      if (moved)
         this.deps.notify(
-          ids[0],
+          moved,
           "Auto run paused at the provider's usage limit",
+          context.accountId,
         );
     })();
   }
@@ -138,6 +148,9 @@ export class RunQueue {
       }),
     ]);
     cancel();
+    // A run still settling after the bound must not make recover() skip it.
+    for (const [id, run] of live)
+      if (this.live.get(id) === run) this.live.delete(id);
     this.deps.cases.releaseRuns(
       live.map(([id]) => id),
       handoff,
@@ -214,6 +227,7 @@ export class RunQueue {
           this.deps.notify(
             id,
             `${this.deps.cases.read(id, this.op(context)).title} is handed off`,
+            context.accountId,
           );
       })
       .catch(async (error) => {

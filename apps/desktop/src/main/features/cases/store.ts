@@ -537,7 +537,7 @@ export class CaseStore {
   setRun(
     caseId: string,
     run: {
-      startedAt?: string;
+      startedAt?: string | null;
       handoff?: Handoff | null;
       log?: RunLogItem[] | null;
     },

@@ -308,8 +308,7 @@ export class CaseService {
     const before = this.read(caseId, op);
     if (before.status === 'done') throw Error('case-resolved');
     // A run owns the status until it ends.
-    if (before.status === 'queued' || before.status === 'running')
-      throw Error('case-changed');
+    if (this.runHeld(before)) throw Error('case-changed');
     // `new` is an unclaimed source request; nothing moves back to it.
     if (status === 'new' && before.status !== 'new')
       throw Error('invalid-case-status');
@@ -333,6 +332,19 @@ export class CaseService {
       this.emit();
     }
     return { status, pendingSync: false };
+  }
+
+  /** Set by the run queue: true while a run is starting or running the case. */
+  runLive?: (caseId: string) => boolean;
+  /**
+   * A run holds `running`, and a `queued` case it is starting. A queued case
+   * nothing is running (its source or sign-in is gone) is the person's again.
+   */
+  runHeld(c: Pick<CaseRecord, 'id' | 'status'>) {
+    return (
+      c.status === 'running' ||
+      (c.status === 'queued' && !!this.runLive?.(c.id))
+    );
   }
 
   // Auto run is Personal only until R2.
@@ -509,7 +521,10 @@ export class CaseService {
         status === 'running'
           ? // A new run starts clean.
             { startedAt: at, handoff: handoff ?? null, log: log ?? null }
-          : { handoff, log },
+          : status === 'handoff' && current === 'queued'
+            ? // Handed off before it ran: nothing of an earlier run is kept.
+              { startedAt: null, handoff, log: log ?? null }
+            : { handoff, log },
       );
       return true;
     });

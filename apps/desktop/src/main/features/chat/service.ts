@@ -417,7 +417,13 @@ export class ChatService {
           pending.settle(false);
         chat.status = 'idle';
         delete chat.step;
-        if (this.provider.caseForChat?.(id) || this.provider.freshTools?.(id)) {
+        // A run's session always closes: after an account switch its case
+        // lookup reads the next database and finds nothing.
+        if (
+          background ||
+          this.provider.caseForChat?.(id) ||
+          this.provider.freshTools?.(id)
+        ) {
           session.close();
           if (this.sessions.get(id) === session) this.sessions.delete(id);
         }

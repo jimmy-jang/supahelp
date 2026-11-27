@@ -322,3 +322,38 @@ test('linkCase links only a case the person can read', async (t) => {
   models.linkCase('run-chat', caseId);
   assert.equal(models.caseForChat('run-chat'), caseId);
 });
+
+test('a finished background turn closes its session even when its case is gone', async (t) => {
+  let closed = 0,
+    settle;
+  const chats = new ChatService(
+    {
+      open: () => ({
+        provider: 'claude',
+        close() {
+          closed++;
+        },
+        async *reply(_text, signal) {
+          // Settles late: only after the test lets it, even once aborted.
+          await new Promise((resolve) => (settle = resolve));
+          if (!signal.aborted) yield { type: 'text', text: 'done' };
+        },
+      }),
+      linkCase() {},
+      // An account switch replaced the database: the case is not found.
+      caseForChat: () => undefined,
+    },
+    () => {},
+  );
+  t.after(() => chats.close());
+  const run = background(chats);
+  run.done.catch(() => {});
+  chats.stop(run.id);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  settle();
+  await assert.rejects(run.done, /reply-stopped/);
+  assert.equal(closed, 1);
+  // No session is left for the chat: refreshing it closes nothing more.
+  chats.refreshTools(run.id);
+  assert.equal(closed, 1);
+});

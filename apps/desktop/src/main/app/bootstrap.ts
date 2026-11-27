@@ -143,11 +143,14 @@ export async function startApplication() {
       // hand-off; any other switch puts it back in the queue.
       intake.stop();
       const signedOut = context.accountId === null && !!queue.account();
-      await queue.close(
-        signedOut
-          ? (c) => stoppedHandoff(c, 'stopped', 'Supahelp sign-in removed')
-          : undefined,
-      );
+      // A failure here must not stop the switch.
+      await queue
+        .close(
+          signedOut
+            ? (c) => stoppedHandoff(c, 'stopped', 'Supahelp sign-in removed')
+            : undefined,
+        )
+        .catch(() => {});
       for (const n of nativeNotifications.values()) n.close();
       nativeNotifications.clear();
       cases.cancelPending();
@@ -713,12 +716,13 @@ export async function startApplication() {
     runOne: (caseId, signal) => runner.runOne(caseId, signal),
     missing: (caseId, op) => runner.missing(caseId, op),
     context: () => accounts.snapshot().context,
-    notify: (caseId, text) =>
+    notify: (caseId, text, accountId) =>
       void notifications
-        .notify(`${accounts.principal() ?? 'anonymous'}/personal`, caseId, text)
+        .notify(`${accountId ?? 'anonymous'}/personal`, caseId, text)
         .catch(() => {}),
     setTimer,
   });
+  cases.runLive = (caseId) => queue.holds(caseId);
   // Personal only. Recovery queues again only cases a person already ran.
   const startAutoRun = () => {
     if (accounts.snapshot().context.context.kind !== 'personal') return;
@@ -840,7 +844,12 @@ export async function startApplication() {
           .close()
           .catch(() => {})
           .then(() => {
-            models.close();
+            // Connections still close if this throws.
+            try {
+              models.close();
+            } catch {
+              /* Provider processes end with the app. */
+            }
             return Promise.allSettled([
               chats.close(),
               linear.close(),

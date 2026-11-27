@@ -201,9 +201,22 @@ export class Runner {
     let stop: { reason: 'time-limit' | 'stopped'; detail?: string } | undefined;
     let outcome: unknown;
     let selection: ModelSelection | undefined;
+    // The 10 minutes count from `running`, model lookup included.
+    let halt = () => {};
+    let wake = () => {};
+    const interrupted = new Promise<undefined>((resolve) => {
+      wake = () => resolve(undefined);
+    });
+    signal.addEventListener('abort', wake, { once: true });
+    const cancelLimit = deps.setTimer(() => {
+      stop ??= { reason: 'time-limit' };
+      halt();
+      wake();
+    }, RUN_LIMIT);
     try {
-      selection = await deps.model();
+      selection = await Promise.race([deps.model(), interrupted]);
       signal.throwIfAborted();
+      if (stop || !selection) throw Error('run-stopped');
       const c = deps.cases.read(caseId, op);
       // 3.
       const run = deps.chats.startBackground({
@@ -226,7 +239,7 @@ export class Runner {
       // 4. startBackground adds it before any tool exists; kept explicit.
       readOnlyChats.add(run.id);
       // 5. The chat may already be gone, for example after a workspace switch.
-      const halt = () => {
+      halt = () => {
         try {
           deps.chats.stop(run.id);
         } catch {
@@ -256,9 +269,6 @@ export class Runner {
           (error) => finish(error),
         );
         signal.addEventListener('abort', aborted, { once: true });
-        cancels.push(
-          deps.setTimer(() => end({ reason: 'time-limit' }), RUN_LIMIT),
-        );
         const check = () => {
           if (finished) return;
           cancels.push(
@@ -277,6 +287,9 @@ export class Runner {
       });
     } catch (error) {
       outcome = error;
+    } finally {
+      cancelLimit();
+      signal.removeEventListener('abort', wake);
     }
     signal.throwIfAborted();
     const c = (() => {
