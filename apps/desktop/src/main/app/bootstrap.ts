@@ -294,6 +294,12 @@ export async function startApplication() {
       context: () => accounts.snapshot().context,
       assertContext: (context) => accounts.assertCurrentContext(context),
       encryption,
+      zendeskSubdomain: () => {
+        const { state, site } = zendesk.snapshot();
+        return state === 'connected' && site
+          ? new URL(site).hostname.split('.')[0]
+          : undefined;
+      },
     },
   );
   const models: ChatModels = new ChatModels(
@@ -645,6 +651,7 @@ export async function startApplication() {
   registerChatIpc({
     ipcMain: featureIpc,
     removalBlocked: (chatId) => hasUnsettledActions([chatId]),
+    sent: (chatId) => cases.chatSent(chatId),
     resources,
     choosePaths: async (kind) => {
       if (!window) return [];

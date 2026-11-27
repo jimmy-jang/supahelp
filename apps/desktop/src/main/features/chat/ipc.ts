@@ -24,6 +24,7 @@ export function registerChatIpc({
   resources,
   choosePaths,
   removalBlocked,
+  sent,
 }: {
   ipcMain: Pick<IpcMain, 'handle'>;
   getWindow: () => BrowserWindow | undefined;
@@ -39,6 +40,8 @@ export function registerChatIpc({
   choosePaths: (kind: 'project' | 'files') => Promise<string[]>;
   openExternal: (url: string) => Promise<void>;
   removalBlocked?: (chatId: string) => boolean;
+  /** A person sent a message; background runs do not pass through here. */
+  sent?: (chatId: string) => void;
 }) {
   const handle = (
     name: string,
@@ -177,6 +180,7 @@ export function registerChatIpc({
     guard();
     const id = chats.send(message, files);
     resources.consume(message.attachments ?? []);
+    sent?.(id);
     return id;
   });
   handle('chat:stop', (id) => {

@@ -529,24 +529,27 @@ export class CaseStore {
       return true;
     });
   }
-  // Omitted fields keep their stored value.
+  // Omitted fields keep their stored value; null clears one.
   setRun(
     caseId: string,
-    run: { startedAt?: string; handoff?: Handoff; log?: RunLogItem[] },
+    run: {
+      startedAt?: string;
+      handoff?: Handoff | null;
+      log?: RunLogItem[] | null;
+    },
   ) {
     this.preparePlaybooks();
+    const columns = Object.entries({
+      run_started_at: run.startedAt,
+      handoff: run.handoff && JSON.stringify(run.handoff),
+      run_log: run.log && JSON.stringify(run.log),
+    }).filter((c): c is [string, string | null] => c[1] !== undefined);
+    if (!columns.length) return;
     this.db
       .prepare(
-        `UPDATE cases SET run_started_at = COALESCE(?, run_started_at),
-          handoff = COALESCE(?, handoff), run_log = COALESCE(?, run_log)
-         WHERE id = ?`,
+        `UPDATE cases SET ${columns.map(([name]) => `${name} = ?`).join(', ')} WHERE id = ?`,
       )
-      .run(
-        run.startedAt ?? null,
-        run.handoff ? JSON.stringify(run.handoff) : null,
-        run.log ? JSON.stringify(run.log) : null,
-        caseId,
-      );
+      .run(...columns.map(([, value]) => value), caseId);
   }
   // Includes deleted cases: a deleted request must not be imported again.
   caseIdForRequest(requestKey: RequestKey): string | undefined {
@@ -879,6 +882,8 @@ export class CaseStore {
     issue?: string;
     chatId: string;
     at: string;
+    // Needs schema 6: look the key up first, outside any transaction.
+    requestKey?: RequestKey;
   }): number {
     if (!this.ready) throw Error('case-masking-required');
     return this.transaction(() => {
@@ -900,6 +905,10 @@ export class CaseStore {
           c.at,
           c.at,
         );
+      if (c.requestKey)
+        this.db
+          .prepare('UPDATE cases SET request_key = ? WHERE id = ?')
+          .run(c.requestKey, c.id);
       this.db
         .prepare(
           'INSERT INTO chat_links (chat_id, case_id, attached_at) VALUES (?, ?, ?)',
