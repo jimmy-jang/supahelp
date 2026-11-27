@@ -91,6 +91,8 @@ export type Conversation = {
   teamCaseId?: string;
   /** Set on the one chat that belongs to this Playbook. */
   playbookId?: string;
+  /** Started by Auto run; Home → Chats hides it. Stays set after a person writes. */
+  autoRun?: true;
   id: string;
   title: string;
   messages: ChatMessage[];
