@@ -124,12 +124,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: mac
+          retention-days: 1
           path: apps/desktop/out/make/dmg/arm64/*.dmg
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: env.SUPAHELP_MAC_SIGN_IDENTITY != ''
         with:
           name: mac-updater
+          retention-days: 1
           path: apps/desktop/out/make/zip/darwin/arm64/*.zip
           if-no-files-found: error
 
@@ -258,6 +260,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows
+          retention-days: 1
           path: apps/desktop/out/make/squirrel.windows/x64/*
           if-no-files-found: error
 
