@@ -78,7 +78,10 @@ export function ServiceConnection({
     if (isNew) creating.current = target;
     const setup = {
       id: target,
-      access: access === 'Read only' ? ('read' as const) : ('write' as const),
+      access:
+        item.readOnly || access === 'Read only'
+          ? ('read' as const)
+          : ('write' as const),
       values: isCustomApi
         ? custom.current
         : Object.fromEntries(
@@ -386,7 +389,9 @@ export function ServiceConnection({
                 <Button type="submit" disabled={busy || !!needsSignIn}>
                   {connection.state === 'error'
                     ? `Reconnect ${connection.name}`
-                    : `Connect ${connection.name}`}
+                    : id === 'outlook'
+                      ? 'Sign in with Microsoft'
+                      : `Connect ${connection.name}`}
                 </Button>
               </div>
             </form>

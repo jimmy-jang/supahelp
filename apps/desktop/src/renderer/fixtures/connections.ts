@@ -106,6 +106,28 @@ const chatChanges = ['Post a message in a channel you pick'];
 
 export const connectionCatalog: CatalogTool[] = [
   t(
+    'outlook',
+    'O',
+    'Outlook',
+    'helpdesk',
+    'Read and send email from Outlook and Microsoft 365 shared mailboxes',
+    'Microsoft',
+    'Sign in with Microsoft',
+    ['Search email', 'Read email messages'],
+    ['Send email', 'Reply to email'],
+  ),
+  t(
+    'gmail',
+    'GM',
+    'Gmail',
+    'helpdesk',
+    'Find customer emails and read conversation threads',
+    'Google',
+    'Sign in with Google',
+    ['Search email threads', 'Read email messages'],
+    [],
+  ),
+  t(
     'zendesk',
     'ZD',
     'Zendesk',

@@ -3,6 +3,7 @@ import type { ConnectionProvider } from '../connection-providers.ts';
 import { configureCustomApi } from './custom-api.ts';
 import { configureFreshdesk } from './freshdesk.ts';
 import { configureGitbook } from './gitbook.ts';
+import { configureGmail } from './gmail.ts';
 import { configureGoogleDrive } from './google-drive.ts';
 import { configureHelpscout } from './helpscout.ts';
 import { configureIntercom } from './intercom.ts';
@@ -34,6 +35,8 @@ export function configureProvider(
       return configureGitbook(record);
     case 'google-drive':
       return configureGoogleDrive(record);
+    case 'gmail':
+      return configureGmail();
     case 'slack':
       return configureSlack(record);
     case 'teams':

@@ -55,7 +55,16 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       const custom = request.params.input.some(
         (item) => item.type === 'text' && item.text.includes('custom API'),
       );
-      const name = custom ? 'custom_api' : zendesk ? 'zendesk' : 'linear';
+      const outlook = request.params.input.some(
+        (item) => item.type === 'text' && item.text.includes('with Outlook'),
+      );
+      const name = outlook
+        ? 'outlook'
+        : custom
+          ? 'custom_api'
+          : zendesk
+            ? 'zendesk'
+            : 'linear';
       await agent.connect(
         new StreamableHTTPClientTransport(
           new URL(overrides.get(`mcp_servers.${name}.url`)),
@@ -69,6 +78,34 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         ),
       );
       await agent.listTools();
+      if (outlook) {
+        const sent = await agent.callTool(
+          {
+            name: 'send_mail',
+            arguments: {
+              mailbox: 'support@example.test',
+              to: ['customer@example.test'],
+              cc: ['colleague@example.test'],
+              subject: 'Checkout update',
+              body: 'Hello,\nWe are investigating checkout.',
+            },
+          },
+          undefined,
+          { timeout: 120000 },
+        );
+        send({
+          method: 'item/agentMessage/delta',
+          params: { threadId: 'fixture-thread', delta: sent.content[0].text },
+        });
+        send({
+          method: 'turn/completed',
+          params: {
+            threadId: 'fixture-thread',
+            turn: { id: 'fixture-turn', status: 'completed' },
+          },
+        });
+        return;
+      }
       const read = await agent.callTool(
         custom
           ? { name: 'read_record', arguments: { id: 'customer-1' } }

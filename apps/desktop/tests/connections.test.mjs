@@ -6,6 +6,7 @@ import {
   providerFor,
 } from '../src/main/integrations/connection-providers.ts';
 import { ApiConnection } from '../src/main/integrations/connection-api.ts';
+import { OutlookConnection } from '../src/main/integrations/connection-api/outlook.ts';
 import { McpConnection } from '../src/main/integrations/connection-mcp.ts';
 import {
   ApiAuthorization,
@@ -153,6 +154,9 @@ test('every catalog entry has a main-owned setup, with no duplicate provider IDs
   const previous = process.env.SUPAHELP_GOOGLE_CLIENT_ID;
   process.env.SUPAHELP_GOOGLE_CLIENT_ID = 'fixture-google-desktop';
   for (const key of [
+    'SUPAHELP_GMAIL_CLIENT_ID',
+    'SUPAHELP_GMAIL_DESKTOP_CLIENT_SECRET',
+    'SUPAHELP_OUTLOOK_CLIENT_ID',
     'SUPAHELP_SLACK_CLIENT_ID',
     'SUPAHELP_TEAMS_CLIENT_ID',
     'SUPAHELP_SALESFORCE_CLIENT_ID',
@@ -168,9 +172,9 @@ test('every catalog entry has a main-owned setup, with no duplicate provider IDs
     if (previous === undefined) delete process.env.SUPAHELP_GOOGLE_CLIENT_ID;
     else process.env.SUPAHELP_GOOGLE_CLIENT_ID = previous;
   });
-  assert.equal(connectionCatalog.length, 33);
-  assert.equal(connectionProviders.length, 31);
-  assert.equal(new Set(connectionProviders.map((p) => p.id)).size, 31);
+  assert.equal(connectionCatalog.length, 35);
+  assert.equal(connectionProviders.length, 33);
+  assert.equal(new Set(connectionProviders.map((p) => p.id)).size, 33);
   assert.deepEqual(
     connectionCatalog.map((p) => p.id).sort(),
     [...connectionProviders.map((p) => p.id), 'linear', 'zendesk'].sort(),
@@ -185,12 +189,18 @@ test('every catalog entry has a main-owned setup, with no duplicate provider IDs
         values: setupValues(provider),
       };
       assert.ok(
-        new ApiConnection(
-          provider,
-          record,
-          async () => {},
-          async () => {},
-        ),
+        provider.id === 'outlook'
+          ? new OutlookConnection(
+              record,
+              async () => {},
+              async () => {},
+            )
+          : new ApiConnection(
+              provider,
+              record,
+              async () => {},
+              async () => {},
+            ),
       );
     }
   }
@@ -777,7 +787,7 @@ test('connection IPC rejects other frames and malformed requests before invoking
   );
   assert.equal(
     (await handlers.get('connections:status')(event)).value.connections.length,
-    31,
+    33,
   );
 });
 

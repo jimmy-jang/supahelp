@@ -64,6 +64,27 @@ const salesforceFields = [site];
 // Provider facts stay in main. Only public form descriptions cross IPC.
 export const connectionProviders: ConnectionProvider[] = [
   api(
+    'outlook',
+    'Outlook',
+    [
+      field('sharedMailbox', 'Microsoft 365 shared mailbox address', {
+        optional: true,
+      }),
+    ],
+    'https://learn.microsoft.com/en-us/graph/outlook-send-mail-from-other-user',
+    'Sign in with Microsoft to connect your Outlook.com or Microsoft 365 mailbox. For a Microsoft 365 shared mailbox, enter its address and approve the additional access in your browser. Your organization must grant mailbox access and Send As to send directly from that address. Supahelp asks before sending and may share relevant email with your selected AI provider when you ask it to use Outlook.',
+  ),
+  {
+    ...api(
+      'gmail',
+      'Gmail',
+      [],
+      'https://developers.google.com/workspace/gmail/api/auth/scopes',
+      'Sign in with Google in your browser for read-only access to your Gmail mailbox. By connecting, you allow Supahelp to share relevant email content with your selected AI provider when you ask it to use Gmail.',
+    ),
+    readOnly: true,
+  },
+  api(
     'intercom',
     'Intercom',
     [region(['US', 'EU', 'AU'])],

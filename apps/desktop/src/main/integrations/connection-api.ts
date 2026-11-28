@@ -1,4 +1,5 @@
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import { gmailThread } from './connection-api/gmail.ts';
 import type { Operation } from './connection-api/operations.ts';
 import { configureProvider } from './connection-api/providers.ts';
 import { stripeChange, verifyStripe } from './connection-api/stripe-actions.ts';
@@ -44,8 +45,9 @@ export class ApiConnection {
         save,
         open,
         endpoints,
-        !record.values.clientId && provider.id === 'google-drive'
-          ? oauthApp('google-drive')
+        provider.id === 'gmail' ||
+          (!record.values.clientId && provider.id === 'google-drive')
+          ? oauthApp(provider.id)
           : !record.values.clientId && provider.id === 'slack'
             ? {
                 ...oauthApp('slack'),
@@ -88,6 +90,7 @@ export class ApiConnection {
       shortcut: '/member',
       gitbook: '/user',
       'google-drive': '/drive/v3/about?fields=user',
+      gmail: '/profile?fields=emailAddress',
       slack: '/auth.test',
       teams: '/me',
       stripe: '/account',
@@ -95,6 +98,11 @@ export class ApiConnection {
     if (identity[this.provider.id]) {
       const result = await this.request('GET', identity[this.provider.id]);
       const v = result as Record<string, unknown>;
+      if (this.provider.id === 'gmail') {
+        if (typeof v.emailAddress !== 'string' || !v.emailAddress)
+          throw Error('Gmail mailbox identity was not returned.');
+        return `Gmail · ${v.emailAddress.slice(0, 320)}`;
+      }
       if (this.provider.id === 'intercom') {
         if (typeof v.id !== 'number' && typeof v.id !== 'string')
           throw Error('The acting Intercom admin could not be identified.');
@@ -316,6 +324,8 @@ export class ApiConnection {
         has_more: !!result.page && result.page.number < result.page.totalPages,
       };
     }
+    if (this.provider.id === 'gmail' && name === 'read_thread')
+      value = redactConnection(gmailThread(value), this.record);
     return CallToolResultSchema.parse({
       content: [{ type: 'text', text: JSON.stringify(value) }],
     });

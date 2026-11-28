@@ -13,6 +13,7 @@ import type { OAuthBroker } from './oauth-broker.ts';
 
 // Message is safe to show: built only from the provider's own short error fields.
 export class ProviderError extends Error {}
+export class RejectedConnectionAction extends ProviderError {}
 export async function providerError(response: Response, what: string) {
   let detail = '';
   try {
@@ -162,6 +163,7 @@ export class ConnectionReturn {
     if (this.redirect.protocol === 'https:') return;
     this.server = createServer((request, response) => {
       response.setHeader('Cache-Control', 'no-store');
+      response.setHeader('Connection', 'close');
       response.setHeader('Content-Type', 'text/plain; charset=utf-8');
       try {
         this.complete(new URL(request.url ?? '', this.redirect.origin).href);
@@ -460,7 +462,11 @@ export class ApiAuthorization {
         : previous?.refresh_token
           ? { refresh_token: previous.refresh_token }
           : {}),
-      ...(typeof value.scope === 'string' ? { scope: value.scope } : {}),
+      ...(typeof value.scope === 'string'
+        ? { scope: value.scope }
+        : parameters.grant_type === 'refresh_token' && previous?.scope
+          ? { scope: previous.scope }
+          : {}),
       ...(typeof value.expires_in === 'number'
         ? { expires_in: value.expires_in }
         : {}),

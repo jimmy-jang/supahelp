@@ -8,6 +8,11 @@ import type {
   CatalogSnapshot,
 } from '../../../contracts/catalog';
 import { ApiConnection } from '../../integrations/connection-api.ts';
+import {
+  OutlookConnection,
+  outlookWrite,
+  validateOutlookSetup,
+} from '../../integrations/connection-api/outlook.ts';
 import { McpConnection } from '../../integrations/connection-mcp.ts';
 import {
   ProviderError,
@@ -38,6 +43,8 @@ type Remote = Omit<
 > & {
   connect(interactive: boolean): Promise<string | void>;
   verify?: ApiConnection['verify'];
+  prepareAction?: OutlookConnection['prepareAction'];
+  notice?: string;
   verificationCode?: string;
 };
 type Store = Pick<ConnectionStore<CatalogRecord>, 'load' | 'save'> & {
@@ -91,6 +98,7 @@ export function connectionSetup(value: unknown): CatalogSetup {
       throw Error(`Check ${field.label}.`);
     values[field.key] = value.trim();
   }
+  if (p.id === 'outlook') validateOutlookSetup(values.sharedMailbox);
   return { id: input.id, access: input.access, values };
 }
 
@@ -144,7 +152,9 @@ export class Connections {
     ): Remote =>
       provider.transport === 'mcp'
         ? new McpConnection(provider, record, save, external, notify, broker)
-        : new ApiConnection(provider, record, save, external, broker),
+        : provider.id === 'outlook'
+          ? new OutlookConnection(record, save, external)
+          : new ApiConnection(provider, record, save, external, broker),
     accountContext?: {
       principal(): string | null;
       generation(): number;
@@ -203,11 +213,15 @@ export class Connections {
                 'channels',
                 'environment',
                 'instance',
+                'sharedMailbox',
               ].includes(key),
             )
             .sort(),
         )}`,
       }),
+      provider.id === 'outlook'
+        ? 'Microsoft accepted the email for sending.'
+        : undefined,
     );
     this.items.set(id, item);
     return item;
@@ -530,11 +544,12 @@ export class Connections {
     guard?.();
     item.state = 'connected';
     item.message =
-      item.provider.id === 'custom-api'
+      remote.notice ??
+      (item.provider.id === 'custom-api'
         ? 'API setup saved. No request was sent yet: use Test access below to try one read operation. Supahelp enforces your operation definitions locally.'
         : item.tools.length
           ? 'Connected. Available actions remain subject to your provider permissions. Supahelp’s access choice is enforced locally.'
-          : 'Review the discovered tools below and mark the ones you trust as read only, or reconnect with changes enabled to approve every call.';
+          : 'Review the discovered tools below and mark the ones you trust as read only, or reconnect with changes enabled to approve every call.');
     await this.save(item);
   }
   async connect(input: CatalogSetup, guard?: () => void) {
@@ -549,6 +564,10 @@ export class Connections {
     await this.restoring.get(item.id);
     const p = providerFor(input.id);
     const { values } = connectionSetup(input);
+    if (p.id === 'outlook' && !oauthAvailable(p.id))
+      throw new ProviderError(
+        'Outlook sign-in is not configured in this build.',
+      );
     this.signingIn = input.id;
     try {
       if (p.requiresSupahelpAccount) {
@@ -789,6 +808,37 @@ export class Connections {
                 value: Record<string, unknown>,
                 abort: AbortSignal,
               ) => remote.callTool(name, value, abort);
+              if (item.provider.id === 'outlook' && outlookWrite(name)) {
+                if (!remote.prepareAction)
+                  throw Error('Outlook mail review is unavailable.');
+                supplied = await remote.prepareAction(name, args, signal);
+                active();
+                if (
+                  !isDeepStrictEqual(
+                    redactConnection(supplied, item.record),
+                    supplied,
+                  )
+                )
+                  throw Error(
+                    'Remove sensitive connection data before sending email.',
+                  );
+                tool = {
+                  ...tool,
+                  inputSchema: {
+                    ...tool.inputSchema,
+                    properties: {
+                      ...tool.inputSchema.properties,
+                      from: { type: 'string' },
+                      ...(name === 'reply_to_mail'
+                        ? {
+                            subject: { type: 'string' },
+                            to: { type: 'array', items: { type: 'string' } },
+                          }
+                        : {}),
+                    },
+                  },
+                };
+              }
               if (item.provider.id === 'front' && name === 'send_message') {
                 const readDraft = async (abort?: AbortSignal) => {
                   active();

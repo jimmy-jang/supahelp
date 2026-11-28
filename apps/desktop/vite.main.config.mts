@@ -19,6 +19,9 @@ export default defineConfig(({ mode }) => {
         // Google's token endpoint requires the Desktop client's secret even with PKCE.
         // Google documents installed-app secrets as non-confidential.
         googleClientSecret: env.SUPAHELP_GOOGLE_DESKTOP_CLIENT_SECRET || '',
+        gmailClientId: env.SUPAHELP_GMAIL_CLIENT_ID || '',
+        gmailClientSecret: env.SUPAHELP_GMAIL_DESKTOP_CLIENT_SECRET || '',
+        outlookClientId: env.SUPAHELP_OUTLOOK_CLIENT_ID || '',
         githubClientId: env.SUPAHELP_GITHUB_CLIENT_ID || '',
         slackClientId: env.SUPAHELP_SLACK_CLIENT_ID || '',
         slackCallbackOrigin: env.SUPAHELP_SLACK_CALLBACK_ORIGIN || '',

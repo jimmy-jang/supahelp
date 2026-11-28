@@ -1,4 +1,5 @@
 process.env.SUPAHELP_DISABLE_SUBSCRIPTIONS = '1';
+process.env.SUPAHELP_OUTLOOK_CLIENT_ID = 'fixture-outlook-desktop';
 const assert = require('node:assert/strict');
 const { app, nativeTheme } = require('electron');
 const { mkdtempSync, rmSync, chmodSync, writeFileSync } = require('node:fs');
@@ -17,6 +18,8 @@ app.whenReady().then(async () => {
   let zendesk;
   let customApi;
   let running;
+  const realFetch = globalThis.fetch;
+  const outlookConsents = [];
   try {
     const { linearFixture } = await import(
       pathToFileURL(join(root, 'tests/support/linear-server.mjs')).href
@@ -42,7 +45,23 @@ app.whenReady().then(async () => {
       ),
       executable,
       fixture.endpoint,
-      (url) => fixture.authorize(url),
+      async (url) => {
+        const authorization = new URL(url);
+        if (authorization.hostname !== 'login.microsoftonline.com')
+          return fixture.authorize(url);
+        outlookConsents.push(authorization.searchParams.get('scope'));
+        const callback = new URL(
+          authorization.searchParams.get('redirect_uri'),
+        );
+        callback.searchParams.set(
+          'state',
+          authorization.searchParams.get('state'),
+        );
+        callback.searchParams.set('code', 'outlook-fixture-code');
+        const response = await realFetch(callback);
+        assert.equal(response.status, 200);
+        await response.text();
+      },
       zendesk.origin,
       (url) => zendesk.authorize(url),
     );
@@ -74,6 +93,114 @@ app.whenReady().then(async () => {
     await waitFor(
       `!!window.supahelp && [...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Workspace settings')`,
     );
+    const runOutlook = async () => {
+      const outlookWrites = [];
+      globalThis.fetch = async (target, options) => {
+        const url = new URL(
+          target instanceof Request ? target.url : String(target),
+        );
+        if (url.hostname === 'login.microsoftonline.com')
+          return Response.json({
+            access_token: 'outlook-fixture-token',
+            scope: outlookConsents.at(-1),
+          });
+        if (url.hostname !== 'graph.microsoft.com')
+          return realFetch(target, options);
+        if (url.pathname === '/v1.0/me')
+          return Response.json({
+            id: 'microsoft-fixture-id',
+            mail: 'jane@example.test',
+          });
+        const shared = '/v1.0/users/support%40example.test';
+        if (
+          url.pathname === `${shared}/mailFolders/inbox` ||
+          url.pathname === '/v1.0/me/mailFolders/inbox'
+        )
+          return Response.json({ id: 'outlook-fixture-inbox' });
+        assert.equal(url.pathname, `${shared}/sendMail`);
+        assert.equal(options.method, 'POST');
+        outlookWrites.push(JSON.parse(options.body));
+        return new Response(null, { status: 202 });
+      };
+      await evaluate(
+        'window.dispatchEvent(new KeyboardEvent("keydown", {key:",",metaKey:true}))',
+      );
+      await waitFor(
+        `[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Connections')`,
+      );
+      await click('Connections');
+      await waitFor(`window.supahelp.getConnections().then(reply => reply.ok)`);
+      await openTool('outlook');
+      await waitFor(
+        `!!document.querySelector('input[aria-label="Microsoft 365 shared mailbox address"]')`,
+      );
+      await input(
+        'Microsoft 365 shared mailbox address',
+        'support@example.test',
+      );
+      await click('Sign in with Microsoft');
+      await waitFor(
+        `document.body.textContent.includes('Shared mailbox support@example.test')`,
+      ).catch((error) => {
+        const outlook = running.connections
+          .snapshot()
+          .connections.find((item) => item.id === 'outlook');
+        throw Error(
+          `Outlook setup ended in ${outlook.state} after ${outlookConsents.length} consent requests. ${outlook.message ?? ''}`,
+          { cause: error },
+        );
+      });
+      assert.equal(outlookConsents.length, 2);
+      await click('New chat');
+      await waitFor(`!!document.querySelector('textarea')`);
+      await evaluate(
+        `(() => {const el=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Send the checkout update with Outlook');el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+      );
+      await waitFor(
+        `!document.querySelector('button[aria-label="Send"]').disabled`,
+      );
+      await evaluate(
+        `document.querySelector('button[aria-label="Send"]').click()`,
+      );
+      await waitFor(
+        `document.body.textContent.includes('Approve Outlook action')`,
+      );
+      for (const value of [
+        'support@example.test',
+        'customer@example.test',
+        'colleague@example.test',
+        'Checkout update',
+        'Hello,\nWe are investigating checkout.',
+      ])
+        assert.equal(
+          await evaluate(
+            `document.querySelector('section[aria-label="Outlook actions"] dl').textContent.includes(${JSON.stringify(value)})`,
+          ),
+          true,
+        );
+      assert.equal(outlookWrites.length, 0);
+      await click('Approve Outlook action');
+      await waitFor(
+        `document.body.textContent.includes('Microsoft accepted the email for sending.')`,
+      );
+      assert.equal(outlookWrites.length, 1);
+      assert.equal(
+        outlookWrites[0].message.from.emailAddress.address,
+        'support@example.test',
+      );
+      assert.equal(
+        outlookWrites[0].message.body.content,
+        'Hello,\nWe are investigating checkout.',
+      );
+      globalThis.fetch = realFetch;
+      console.log(
+        'PASS: Outlook Settings → shared mailbox consent → chat preview → approved send → Microsoft acceptance',
+      );
+    };
+    if (process.env.SUPAHELP_OUTLOOK_E2E_ONLY === '1') {
+      await runOutlook();
+      return;
+    }
     await evaluate(
       'window.dispatchEvent(new KeyboardEvent("keydown", {key:",",metaKey:true}))',
     );
@@ -93,12 +220,16 @@ app.whenReady().then(async () => {
             : definition.name;
       await input('Search connections', search);
       await openTool(definition.id);
+      const connectLabel =
+        definition.id === 'outlook'
+          ? 'Sign in with Microsoft'
+          : `Connect ${definition.name}`;
       await waitFor(
-        `[...document.querySelectorAll('button')].some(button=>button.textContent.trim()===${JSON.stringify(`Connect ${definition.name}`)})`,
+        `[...document.querySelectorAll('button')].some(button=>button.textContent.trim()===${JSON.stringify(connectLabel)})`,
       );
       assert.equal(
         await evaluate(
-          `[...document.querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(`Connect ${definition.name}`)}).disabled`,
+          `[...document.querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(connectLabel)}).disabled`,
         ),
         !!definition.requiresSupahelpAccount,
         `${definition.name}: only hosted connections require Supahelp sign-in`,
@@ -112,7 +243,7 @@ app.whenReady().then(async () => {
           `${definition.name}: developer setup must not be customer-facing`,
         );
       }
-      if (['google-drive', 'github-issues'].includes(definition.id)) {
+      if (['gmail', 'google-drive', 'github-issues'].includes(definition.id)) {
         assert.deepEqual(definition.fields, []);
         assert.equal(
           await evaluate(
@@ -122,7 +253,7 @@ app.whenReady().then(async () => {
         );
         assert.equal(
           await evaluate(
-            `document.body.innerText.includes('Sign in with ${definition.id === 'google-drive' ? 'Google' : 'GitHub'} in your browser')`,
+            `document.body.innerText.includes('Sign in with ${definition.id === 'github-issues' ? 'GitHub' : 'Google'} in your browser')`,
           ),
           true,
         );
@@ -679,6 +810,7 @@ app.whenReady().then(async () => {
     console.log(
       'PASS: Custom REST UI → bounded API read through model bridge → exact approval → controlled write → credential isolation',
     );
+    await runOutlook();
     await running.setAccount('5ca46fdb-84bc-4f64-a676-2c5e38907f59', true);
     await waitFor(
       `document.body.textContent.includes('Fixture team · Support')`,
@@ -708,6 +840,7 @@ app.whenReady().then(async () => {
     console.error(error);
     process.exitCode = 1;
   } finally {
+    globalThis.fetch = realFetch;
     clearTimeout(timeout);
     await running?.close();
     await fixture?.close();

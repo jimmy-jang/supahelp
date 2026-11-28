@@ -2,6 +2,7 @@ import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { randomUUID } from 'node:crypto';
 import type { ConnectionAction } from '../../../contracts/connections';
+import { RejectedConnectionAction } from '../../integrations/connection-oauth.ts';
 
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, item) =>
@@ -33,6 +34,7 @@ export class ConnectionActions {
   private receipts: () => ConnectionAction[];
   private save: () => Promise<void>;
   private changed: () => void;
+  private returnedMessage?: string;
   private context: () => {
     account?: string;
     scope?: string;
@@ -52,12 +54,14 @@ export class ConnectionActions {
       scope?: string;
       principal?: string;
     } = () => ({}),
+    returnedMessage?: string,
   ) {
     this.label = name;
     this.receipts = receipts;
     this.save = save;
     this.changed = changed;
     this.context = context;
+    this.returnedMessage = returnedMessage;
   }
   recover() {
     for (const action of this.receipts()) {
@@ -213,7 +217,8 @@ export class ConnectionActions {
         action.status = result.isError ? 'unknown' : 'returned';
         action.message = result.isError
           ? `${this.name} reported an error. Check whether the change took effect before trying again.`
-          : `Supahelp can’t independently confirm this result. Check ${this.name} to be sure.`;
+          : (this.returnedMessage ??
+            `Supahelp can’t independently confirm this result. Check ${this.name} to be sure.`);
         if (!result.isError && verify) {
           action.status = 'unknown';
           try {
@@ -236,12 +241,19 @@ export class ConnectionActions {
       if (action) {
         action.status =
           action.status === 'running'
-            ? 'unknown'
+            ? error instanceof RejectedConnectionAction
+              ? 'failed'
+              : 'unknown'
             : action.status === 'pending'
               ? 'cancelled'
               : action.status;
         if (action.status === 'unknown')
           action.message = `The result is uncertain. Check ${this.name} before retrying; Supahelp will not automatically repeat this action.`;
+        if (
+          error instanceof RejectedConnectionAction &&
+          action.status === 'failed'
+        )
+          action.message = error.message;
         await this.save();
         this.changed();
       }

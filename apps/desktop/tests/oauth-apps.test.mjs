@@ -140,9 +140,15 @@ test('catalog keeps providers visible while reporting review status separately',
 });
 
 test('builds without the account service or client IDs mark those connections unavailable', async () => {
-  const keys = ['GOOGLE', 'GITHUB', 'SLACK', 'TEAMS', 'SALESFORCE'].map(
-    (name) => `SUPAHELP_${name}_CLIENT_ID`,
-  );
+  const keys = [
+    'GOOGLE',
+    'GITHUB',
+    'SLACK',
+    'TEAMS',
+    'OUTLOOK',
+    'SALESFORCE',
+  ].map((name) => `SUPAHELP_${name}_CLIENT_ID`);
+  keys.push('SUPAHELP_GMAIL_CLIENT_ID', 'SUPAHELP_GMAIL_DESKTOP_CLIENT_SECRET');
   const saved = keys.map((key) => process.env[key]);
   const unavailable = async (broker) => {
     const service = new Connections(
@@ -167,11 +173,13 @@ test('builds without the account service or client IDs mark those connections un
     assert.deepEqual(await unavailable(), [
       'front',
       'github-issues',
+      'gmail',
       'google-drive',
       'helpscout',
       'hubspot',
       'hubspot-service',
       'intercom',
+      'outlook',
       'salesforce',
       'salesforce-service',
       'slack',
@@ -393,6 +401,7 @@ test('managed native app IDs are Supahelp-owned and missing registrations fail c
   for (const [id, key] of [
     ['slack', 'SUPAHELP_SLACK_CLIENT_ID'],
     ['teams', 'SUPAHELP_TEAMS_CLIENT_ID'],
+    ['outlook', 'SUPAHELP_OUTLOOK_CLIENT_ID'],
     ['salesforce', 'SUPAHELP_SALESFORCE_CLIENT_ID'],
     ['zendesk', 'SUPAHELP_ZENDESK_CLIENT_ID'],
   ]) {
@@ -510,9 +519,11 @@ function env(t, values) {
 test('Google and GitHub customers submit no app credentials; missing build configuration fails clearly', (t) => {
   env(t, {
     SUPAHELP_GOOGLE_CLIENT_ID: undefined,
+    SUPAHELP_GMAIL_CLIENT_ID: 'gmail-desktop',
+    SUPAHELP_GMAIL_DESKTOP_CLIENT_SECRET: undefined,
     SUPAHELP_GITHUB_CLIENT_ID: undefined,
   });
-  for (const id of ['google-drive', 'github-issues']) {
+  for (const id of ['google-drive', 'gmail', 'github-issues']) {
     assert.deepEqual(providerFor(id).fields, []);
     assert.deepEqual(
       connectionSetup({
@@ -565,6 +576,7 @@ test('Google uses the Supahelp desktop app with PKCE and keeps credentials out o
     async (href) => {
       const url = new URL(href);
       assert.equal(url.searchParams.get('client_id'), 'supahelp-google');
+      assert.equal(url.searchParams.get('prompt'), 'select_account consent');
       assert.equal(
         url.searchParams.get('scope'),
         'https://www.googleapis.com/auth/drive.readonly',
@@ -586,6 +598,161 @@ test('Google uses the Supahelp desktop app with PKCE and keeps credentials out o
     redirectUri: 'https://127.0.0.1:49154/callback',
   });
   assert.equal(record.tokens.refresh_token, 'google-refresh');
+});
+
+test('Gmail connects a mailbox and exposes only read-only search and thread tools to chat', async (t) => {
+  env(t, {
+    SUPAHELP_GMAIL_CLIENT_ID: 'supahelp-gmail',
+    SUPAHELP_GMAIL_DESKTOP_CLIENT_SECRET: 'supahelp-gmail-desktop-secret',
+    SUPAHELP_GOOGLE_CLIENT_ID: 'different-drive-client',
+  });
+  t.mock.method(ConnectionReturn.prototype, 'start', async () => {});
+  const token = 'fixture-gmail-token';
+  const body = (text) => ({ data: Buffer.from(text).toString('base64url') });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push(new URL(url));
+    if (String(url) === 'https://oauth2.googleapis.com/token') {
+      const params = new URLSearchParams(init.body);
+      assert.equal(params.get('client_id'), 'supahelp-gmail');
+      assert.equal(
+        params.get('client_secret'),
+        'supahelp-gmail-desktop-secret',
+      );
+      assert.equal(params.get('code'), 'fixture-code');
+      assert.ok(params.get('code_verifier'));
+      return json({ access_token: token, refresh_token: 'fixture-refresh' });
+    }
+    assert.equal(url.origin, 'https://gmail.googleapis.com');
+    assert.equal(init.method, 'GET');
+    assert.equal(
+      new Headers(init.headers).get('Authorization'),
+      `Bearer ${token}`,
+    );
+    switch (url.pathname) {
+      case '/gmail/v1/users/me/profile':
+        return json({ emailAddress: 'support@example.test' });
+      case '/gmail/v1/users/me/threads':
+        assert.equal(
+          url.searchParams.get('q'),
+          'from:customer@example.test subject:"R&D"',
+        );
+        assert.equal(url.searchParams.get('pageToken'), 'page+/2=');
+        return json({
+          threads: [{ id: 'thread-1', snippet: 'Need help' }],
+          nextPageToken: 'next',
+        });
+      case '/gmail/v1/users/me/threads/thread-1':
+        assert.equal(url.searchParams.get('format'), 'full');
+        return json({
+          id: 'thread-1',
+          messages: [
+            {
+              id: 'first',
+              payload: {
+                headers: [{ name: 'Subject', value: 'Refund request' }],
+                parts: [
+                  {
+                    parts: [
+                      {
+                        mimeType: 'text/html',
+                        body: body('<p>HTML alternative</p>'),
+                      },
+                      {
+                        mimeType: 'text/plain',
+                        body: body(`Need help. ${token}`),
+                      },
+                    ],
+                  },
+                  {
+                    filename: 'attachment.txt',
+                    mimeType: 'text/plain',
+                    body: body('Private attachment'),
+                  },
+                ],
+              },
+            },
+            {
+              id: 'second',
+              payload: {
+                mimeType: 'text/html',
+                body: body('<p>Following up</p>'),
+              },
+            },
+          ],
+        });
+      default:
+        assert.fail(`Unexpected Gmail request ${url}`);
+    }
+  });
+  const service = new Connections(
+    () => ({ load: async () => undefined, save: async () => {} }),
+    async (href) => {
+      const url = new URL(href);
+      assert.equal(url.origin, 'https://accounts.google.com');
+      assert.equal(url.searchParams.get('client_id'), 'supahelp-gmail');
+      assert.equal(url.searchParams.get('prompt'), 'select_account consent');
+      assert.equal(
+        url.searchParams.get('scope'),
+        'https://www.googleapis.com/auth/gmail.readonly',
+      );
+      assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+      assert.equal(url.searchParams.get('access_type'), 'offline');
+      const callback = new URL(url.searchParams.get('redirect_uri'));
+      callback.search = new URLSearchParams({
+        code: 'fixture-code',
+        state: url.searchParams.get('state'),
+      });
+      await service.finish('gmail', callback.href);
+    },
+    () => {},
+  );
+  t.after(() => service.close());
+  const snapshot = await service.connect({
+    id: 'gmail',
+    access: 'write',
+    values: {},
+  });
+  const gmail = snapshot.connections.find((item) => item.id === 'gmail');
+  assert.equal(gmail.state, 'connected', gmail.message);
+  assert.equal(gmail.account, 'Gmail · support@example.test');
+  assert.equal(gmail.access, 'read');
+  assert.doesNotMatch(
+    JSON.stringify(gmail),
+    /fixture-gmail-token|fixture-refresh|desktop-secret/,
+  );
+
+  const { agent } = (await service.agents('chat')).find(
+    (item) => item.id === 'gmail',
+  );
+  assert.deepEqual(
+    agent.tools.map((tool) => tool.name),
+    ['search_threads', 'read_thread'],
+  );
+  assert.ok(agent.tools.every((tool) => tool.annotations.readOnlyHint));
+  const search = await agent.call('search_threads', {
+    query: 'from:customer@example.test subject:"R&D"',
+    pageToken: 'page+/2=',
+  });
+  assert.equal(JSON.parse(search.content[0].text).nextPageToken, 'next');
+  const result = await agent.call('read_thread', { id: 'thread-1' });
+  const thread = JSON.parse(result.content[0].text);
+  assert.equal(thread.link, 'https://mail.google.com/mail/#all/thread-1');
+  assert.equal(thread.messages[0].headers.subject, 'Refund request');
+  assert.equal(thread.messages[0].body, 'Need help. [removed secret]');
+  assert.equal(thread.messages[1].body, '<p>Following up</p>');
+  assert.equal(thread.messages[1].bodyFormat, 'html');
+  assert.doesNotMatch(
+    result.content[0].text,
+    /Private attachment|HTML alternative/,
+  );
+  await assert.rejects(agent.call('send_message', {}), /Tool unavailable/);
+  assert.equal(calls.length, 4);
+  await service.disconnect('gmail');
+  await assert.rejects(
+    agent.call('read_thread', { id: 'thread-1' }),
+    /connection changed/,
+  );
 });
 
 test('Salesforce returns to localhost, which its external client app accepts, not 127.0.0.1', async (t) => {

@@ -26,6 +26,8 @@ export const toolTitle = (tool: string) =>
 // Per-tool wording where the generic label would mislead.
 const LABELS: Record<string, Record<string, string>> = {
   create_google_doc: { name: 'Title', text: 'Content' },
+  send_mail: { cc: 'Cc', bcc: 'Bcc', body: 'Message' },
+  reply_to_mail: { body: 'Message' },
 };
 
 // "file_id" -> "File ID"
@@ -55,7 +57,13 @@ function field(
   if (value == null || value === '') return undefined;
   if (isPlain(value)) {
     const text = plain(value);
-    return { label, text, long: text.includes('\n') || text.length > 80 };
+    const mailBody =
+      key === 'body' && (tool === 'send_mail' || tool === 'reply_to_mail');
+    return {
+      label,
+      text,
+      long: mailBody || text.includes('\n') || text.length > 80,
+    };
   }
   if (Array.isArray(value) && value.every(isPlain))
     return { label, items: value.map(plain) };
@@ -70,5 +78,12 @@ function field(
   return fields.length ? { label, fields } : undefined;
 }
 
-export const actionFields = (tool: string, args: Record<string, unknown>) =>
-  Object.entries(args).flatMap(([k, v]) => field(tool, k, v, 1) ?? []);
+export const actionFields = (tool: string, args: Record<string, unknown>) => {
+  const entries =
+    (tool === 'send_mail' || tool === 'reply_to_mail') && args.from
+      ? ['from', 'to', 'cc', 'bcc', 'subject', 'body'].map(
+          (key) => [key, args[key]] as const,
+        )
+      : Object.entries(args);
+  return entries.flatMap(([key, value]) => field(tool, key, value, 1) ?? []);
+};

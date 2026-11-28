@@ -15,6 +15,9 @@ declare const __SUPAHELP_UPDATE_FEED__: string;
 declare const __SUPAHELP_OAUTH_CONFIG__: {
   googleClientId: string;
   googleClientSecret: string;
+  gmailClientId: string;
+  gmailClientSecret: string;
+  outlookClientId: string;
   githubClientId: string;
   slackClientId: string;
   slackCallbackOrigin: string;

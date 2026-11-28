@@ -22,9 +22,10 @@ const development = process.env.SUPAHELP_SMOKE_MODE === 'development';
 const largeLibrary = process.argv.includes('--saved-work-large');
 const entry = development
   ? path.join(root, '.vite/build/main.cjs')
-  : path.join(
+  : path.resolve(
       root,
-      `out/Supahelp-${process.platform}-${process.arch}`,
+      process.env.SUPAHELP_SMOKE_PACKAGE_DIR || 'out',
+      `Supahelp-${process.platform}-${process.arch}`,
       process.platform === 'darwin'
         ? 'Supahelp.app/Contents/Resources'
         : 'resources',
@@ -355,7 +356,7 @@ app.whenReady().then(async () => {
     assert.equal((await pilot('getPilotMetrics')).value.state, 'off');
     const connections = await evaluate('window.supahelp.getConnections()');
     assert.equal(connections.ok, true, connections.error);
-    assert.equal(connections.value.connections.length, 31);
+    assert.equal(connections.value.connections.length, 33);
     assert.deepEqual(connections.value.pendingReview, [
       'google-drive',
       'teams',
@@ -431,6 +432,33 @@ app.whenReady().then(async () => {
         '[...document.querySelectorAll("button")].some(button=>button.textContent.trim()==="Models")',
       ),
     );
+    await evaluate(
+      '[...document.querySelectorAll("button")].find(button=>button.textContent.trim()==="Connections").click()',
+    );
+    const gmailTile = 'document.querySelector(\'[data-tool="gmail"]\')';
+    await waitFor(() => evaluate(`!!${gmailTile}`));
+    const gmail = connections.value.connections.find(
+      (item) => item.id === 'gmail',
+    );
+    assert.equal(await evaluate(`${gmailTile}.disabled`), !!gmail.unavailable);
+    if (!gmail.unavailable) {
+      await evaluate(`${gmailTile}.click()`);
+      await waitFor(() =>
+        evaluate('document.body.innerText.includes("Connect Gmail")'),
+      );
+      assert.equal(
+        await evaluate(
+          'document.body.innerText.includes("your selected AI provider when you ask it to use Gmail")',
+        ),
+        true,
+      );
+      assert.equal(
+        await evaluate(
+          '!!document.querySelector(\'[aria-label="Gmail access"]\')',
+        ),
+        false,
+      );
+    }
     await evaluate(
       '[...document.querySelectorAll("button")].find(button=>button.textContent.trim()==="Models").click()',
     );
