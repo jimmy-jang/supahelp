@@ -13,7 +13,7 @@ export type ZendeskSnapshot = {
   // The stored site and access, kept across a failed sign-in, for the account
   // that chose them (scopeSnapshot drops it for others, and drops setupBy).
   setup?: ZendeskSetup;
-  setupBy?: string;
+  setupBy?: string | null;
   clientId?: string;
   account?: string;
   role?: string;

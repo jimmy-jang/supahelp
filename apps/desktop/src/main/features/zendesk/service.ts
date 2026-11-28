@@ -198,6 +198,9 @@ export class ZendeskConnector {
       this.open,
     );
     this.remote = remote;
+    // Read before the await: the account may switch while it runs.
+    const by = this.accountContext?.principal();
+    const generation = this.accountContext?.generation();
     await remote.connect(interactive);
     guard?.();
     if (epoch !== this.epoch) {
@@ -207,9 +210,16 @@ export class ZendeskConnector {
     this.state = 'connected';
     this.message = undefined;
     // A record saved before setupBy existed: every caller checked that this
-    // account may use the connection, so it is this account's setup.
-    if (this.record.setupBy === undefined && this.accountContext?.principal())
-      this.record.setupBy = this.accountContext.principal()!;
+    // account may use the connection, so it is this account's setup, unless
+    // the account changed meanwhile.
+    if (
+      this.record.setupBy === undefined &&
+      this.accountContext &&
+      by !== undefined &&
+      this.accountContext.principal() === by &&
+      this.accountContext.generation() === generation
+    )
+      this.record.setupBy = by;
   }
   async connect(setup: ZendeskSetup, guard?: () => void) {
     await this.loaded;
@@ -233,7 +243,10 @@ export class ZendeskConnector {
       this.record.site = site;
       this.record.clientId = clientId;
       this.record.access = setup.access;
-      this.record.setupBy = this.accountContext?.principal() ?? undefined;
+      // Explicit null for the guest, so it never reads as an older record.
+      this.record.setupBy = this.accountContext
+        ? this.accountContext.principal()
+        : undefined;
       this.state = 'connecting';
       this.publish();
       const epoch = this.epoch;
@@ -260,11 +273,14 @@ export class ZendeskConnector {
   async reconnect(guard?: () => void) {
     await this.loaded;
     const { site, access, setupBy } = this.record;
-    if (
-      !site ||
-      (this.accountContext &&
-        (setupBy ?? null) !== this.accountContext.principal())
-    )
+    const context = this.accountContext;
+    // An older record has no setupBy: only the stored owner may reuse it.
+    const mine =
+      !context ||
+      (setupBy === undefined
+        ? await (context.canManage?.() ?? context.canUse())
+        : setupBy === context.principal());
+    if (!site || !mine)
       throw Error('Connect Zendesk in Settings → Connections.');
     return this.connect({ site, access }, guard);
   }

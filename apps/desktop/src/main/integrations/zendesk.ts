@@ -13,7 +13,8 @@ export type ZendeskRecord = {
   site?: string;
   clientId?: string;
   // The account that chose this site and access; only it may reuse them.
-  setupBy?: string;
+  // null is the guest; undefined is a record saved before this field.
+  setupBy?: string | null;
   tokens?: OAuthTokens;
   expiresAt?: number;
 };
