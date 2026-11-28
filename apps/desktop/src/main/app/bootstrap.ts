@@ -741,6 +741,7 @@ export async function startApplication() {
     connections,
     cases,
     queue,
+    openExternal: (url) => shell.openExternal(url),
   });
   registerChatIpc({
     ipcMain: featureIpc,

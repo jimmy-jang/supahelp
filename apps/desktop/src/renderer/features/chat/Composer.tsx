@@ -29,7 +29,10 @@ export function Composer({
   attachedCase,
   attachedPlaybooks = [],
   onOpenAttached,
+  locked,
 }: {
+  // Why a source case's chat is closed to typing. No input and no stop button.
+  locked?: string;
   value: string;
   onChange: (v: string) => void;
   onSend: (
@@ -83,6 +86,24 @@ export function Composer({
   }, [value]);
   const ready =
     (value.trim().length > 0 || attachments.length > 0) && !busy && !disabled;
+
+  // After the hooks, so a typed draft and its options survive the lock.
+  if (locked)
+    return (
+      <div className="flex w-full max-w-[680px] flex-col gap-3 rounded-composer bg-surface pt-3.5 pr-3 pb-2.5 pl-4 shadow-2">
+        <p role="status" className="m-0 text-ink-3">
+          {locked}
+        </p>
+        <button
+          type="button"
+          aria-label="Send"
+          disabled
+          className="grid size-7 place-items-center self-end rounded-full bg-ink text-on-ink opacity-25"
+        >
+          <Icon name="up" size={14} />
+        </button>
+      </div>
+    );
 
   return (
     <div className="flex w-full max-w-[680px] flex-col gap-3 rounded-composer bg-surface pt-3.5 pr-3 pb-2.5 pl-4 shadow-2">

@@ -99,6 +99,7 @@ const api: SupahelpApi = {
   runAutoRunCase: (caseId) => invoke('auto-run:run', { caseId }),
   dismissAutoRunCase: (caseId) => invoke('auto-run:dismiss', { caseId }),
   resumeAutoRunCase: (caseId) => invoke('auto-run:resume', { caseId }),
+  openAutoRunSource: (caseId) => invoke('auto-run:open-source', { caseId }),
   getPilotMetrics: (input) => call('pilot-metrics:get', input),
   startPilotMetrics: (input) => call('pilot-metrics:start', input),
   finishPilotMetrics: (input) => call('pilot-metrics:finish', input),

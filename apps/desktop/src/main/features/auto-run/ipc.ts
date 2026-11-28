@@ -1,3 +1,4 @@
+import { parseRequestKey } from '@supahelp/contracts/auto-run';
 import type { BrowserWindow, IpcMain } from 'electron';
 import type {
   AccountSnapshot,
@@ -35,9 +36,22 @@ type Deps = {
   forget: (sources: string[]) => Promise<void>;
   zendesk: Pick<ZendeskConnector, 'snapshot' | 'listViews'>;
   connections: Pick<Connections, 'slackSource' | 'readForIntake'>;
-  cases: Pick<CaseService, 'run' | 'dismiss' | 'operationSignal'>;
+  cases: Pick<
+    CaseService,
+    'run' | 'dismiss' | 'requestKey' | 'operationSignal'
+  >;
   queue: Pick<RunQueue, 'enqueue' | 'resume'>;
+  openExternal: (url: string) => Promise<void>;
 };
+
+// The request's own page, built only from the validated parts of a stored key.
+export function sourceUrl(key: unknown): string | undefined {
+  const ref = parseRequestKey(key);
+  if (ref?.kind === 'zendesk')
+    return `https://${ref.subdomain}.zendesk.com/agent/tickets/${ref.ticketId}`;
+  if (ref?.kind === 'slack')
+    return `https://slack.com/archives/${ref.channel}/p${ref.ts.replace('.', '')}`;
+}
 
 // Codes the renderer maps itself; everything else gets one generic line.
 const CODES = new Set([
@@ -184,6 +198,13 @@ export function registerAutoRunIpc(
       const { caseId, op } = caseInput(input, context);
       await deps.queue.resume(caseId, op);
       return { status: 'queued' as const };
+    },
+    // The renderer names a case, never a URL.
+    'open-source': async (input, _guard, context) => {
+      const { caseId, op } = caseInput(input, context);
+      const url = sourceUrl(deps.cases.requestKey(caseId, op));
+      if (!url) throw Error('invalid-input');
+      await deps.openExternal(url);
     },
     get: () => snapshot(),
     save: async (input) => {

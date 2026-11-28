@@ -99,7 +99,8 @@ export type DocumentResults = {
   attachCase: void;
   detachCase: void;
   createChat: string;
-  resumeCase: string;
+  // Null: a locked source case with no chat, which opening never creates.
+  resumeCase: string | null;
   resumePlaybook: string;
   draftResolution: ResolutionDraft;
   confirmResolve: ResolutionDraft | undefined;

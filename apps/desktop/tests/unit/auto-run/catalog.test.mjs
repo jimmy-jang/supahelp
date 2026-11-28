@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import { ZendeskRemote } from '../../../src/main/integrations/zendesk.ts';
 import { configureSlack } from '../../../src/main/integrations/connection-api/slack.ts';
 import { Connections } from '../../../src/main/features/connections/service.ts';
-import { registerAutoRunIpc } from '../../../src/main/features/auto-run/ipc.ts';
+import {
+  registerAutoRunIpc,
+  sourceUrl,
+} from '../../../src/main/features/auto-run/ipc.ts';
 import { AutoRunSettingsStore } from '../../../src/main/features/auto-run/settings.ts';
 
 const zendesk = (t, respond) => {
@@ -385,6 +388,7 @@ function ipc(
   const listed = [];
   const forgotten = [];
   const calls = [];
+  const opened = [];
   const signal = new AbortController().signal;
   registerAutoRunIpc(
     { handle: (name, run) => handlers.set(name, run) },
@@ -430,7 +434,10 @@ function ipc(
           return { status: 'queued' };
         },
         dismiss: (caseId, op) => void calls.push(['dismiss', caseId, op]),
+        requestKey: (caseId) =>
+          caseId === 'manual' ? undefined : 'zd:acme:48213',
       },
+      openExternal: async (url) => void opened.push(url),
       queue: {
         enqueue: (caseId) => void calls.push(['enqueue', caseId]),
         async resume(caseId, op) {
@@ -441,7 +448,17 @@ function ipc(
   );
   const call = (name, input, event = trusted) =>
     handlers.get(`auto-run:${name}`)(event, { context, input });
-  return { call, handlers, rows, listed, context, forgotten, calls, signal };
+  return {
+    call,
+    handlers,
+    rows,
+    listed,
+    context,
+    forgotten,
+    calls,
+    signal,
+    opened,
+  };
 }
 
 test('auto run save forgets removed sources', async (t) => {
@@ -466,6 +483,7 @@ test('auto run IPC rejects other windows and frames', async (t) => {
   assert.deepEqual([...handlers.keys()].sort(), [
     'auto-run:dismiss',
     'auto-run:get',
+    'auto-run:open-source',
     'auto-run:resume',
     'auto-run:run',
     'auto-run:save',
@@ -589,6 +607,39 @@ test('auto run run, dismiss and resume take {caseId}', async (t) => {
   assert.equal(taken.ok, false);
   assert.match(taken.error, /Changed since/);
   assert.equal(calls.filter(([name]) => name === 'enqueue').length, 1);
+});
+
+test('a source link is built only from a valid request key', () => {
+  assert.equal(
+    sourceUrl('zd:acme:48213'),
+    'https://acme.zendesk.com/agent/tickets/48213',
+  );
+  assert.equal(
+    sourceUrl('sl:T01ABCDEF:C02GHIJKL:1764230400.000100'),
+    'https://slack.com/archives/C02GHIJKL/p1764230400000100',
+  );
+  for (const key of [
+    undefined,
+    'https://evil.example',
+    'zd:evil.example/x:1',
+    'sl:T01ABCDEF:../x:1764230400.000100',
+  ])
+    assert.equal(sourceUrl(key), undefined);
+});
+
+test('open-source takes {caseId} and never a URL', async (t) => {
+  const { call, opened } = ipc(t);
+  assert.deepEqual(await call('open-source', { caseId: 'c1' }), {
+    ok: true,
+    value: undefined,
+  });
+  assert.equal((await call('open-source', { caseId: 'manual' })).ok, false);
+  assert.equal(
+    (await call('open-source', { caseId: 'c1', url: 'https://evil.example' }))
+      .ok,
+    false,
+  );
+  assert.deepEqual(opened, ['https://acme.zendesk.com/agent/tickets/48213']);
 });
 
 test('auto run run is Personal only', async (t) => {

@@ -52,4 +52,6 @@ export type AutoRunApi = {
   dismissAutoRunCase(caseId: string): Promise<Reply<void>>;
   // Resume required -> Queued.
   resumeAutoRunCase(caseId: string): Promise<Reply<{ status: 'queued' }>>;
+  // Opens the case's Zendesk ticket or Slack message in the browser.
+  openAutoRunSource(caseId: string): Promise<Reply<void>>;
 };

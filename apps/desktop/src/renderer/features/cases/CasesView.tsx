@@ -40,6 +40,39 @@ export function useAutoRun(refresh: unknown) {
   return state;
 }
 
+// Run, Dismiss and Resume, for the Cases rows and the case chat cards. `act`
+// resolves true when main accepted.
+export function useRunActions() {
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const [error, setError] = useState('');
+  const act = async (id: string, action: 'run' | 'dismiss' | 'resume') => {
+    if (busy.has(id)) return false;
+    setBusy((b) => new Set(b).add(id));
+    setError('');
+    try {
+      const r = await (action === 'run'
+        ? window.supahelp.runAutoRunCase(id)
+        : action === 'dismiss'
+          ? window.supahelp.dismissAutoRunCase(id)
+          : window.supahelp.resumeAutoRunCase(id));
+      if (!r.ok) setError(r.error);
+      return r.ok;
+    } catch {
+      setError(
+        'That could not be confirmed. Check the case before trying again.',
+      );
+      return false;
+    } finally {
+      setBusy((b) => {
+        const next = new Set(b);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+  return { busy, error, act };
+}
+
 const item =
   'flex min-h-[30px] w-full items-center gap-2 rounded-item px-2 py-[5px] text-left';
 
@@ -236,8 +269,7 @@ export function CasesView({
 } & Parameters<typeof useItemActions>[0]) {
   const { snapshot: account } = useAccount();
   const itemActions = useItemActions({ onRenameItem, onRemoveItem });
-  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
-  const [error, setError] = useState('');
+  const { busy, error, act } = useRunActions();
   const personal = account.context.context.kind === 'personal';
   const personId = personal ? 'local' : account.context.accountId;
   // D16: never "You".
@@ -252,29 +284,6 @@ export function CasesView({
     filter,
     '',
   );
-  const act = async (id: string, action: 'run' | 'dismiss' | 'resume') => {
-    if (busy.has(id)) return;
-    setBusy((b) => new Set(b).add(id));
-    setError('');
-    try {
-      const r = await (action === 'run'
-        ? window.supahelp.runAutoRunCase(id)
-        : action === 'dismiss'
-          ? window.supahelp.dismissAutoRunCase(id)
-          : window.supahelp.resumeAutoRunCase(id));
-      if (!r.ok) setError(r.error);
-    } catch {
-      setError(
-        'That could not be confirmed. Check the case before trying again.',
-      );
-    } finally {
-      setBusy((b) => {
-        const next = new Set(b);
-        next.delete(id);
-        return next;
-      });
-    }
-  };
   const step = (r: CaseRecord) => {
     const chat = chats.find(
       (c) => r.chatIds.includes(c.id) && c.status !== 'idle' && c.step,

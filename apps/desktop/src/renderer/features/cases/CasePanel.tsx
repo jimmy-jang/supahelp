@@ -14,7 +14,7 @@ import { QuestionControls } from '../collaboration/QuestionControls';
 import { caseMarkdown, SECTIONS, sectionTitle } from './caseDoc';
 import { CaseEntryEditor } from './CaseEntryEditor';
 import { CaseLookup } from './CaseLookup';
-import { shownStatus } from './casesModel';
+import { runInfo, shownStatus } from './casesModel';
 import { STATUS } from './status';
 import { StatusPill } from './StatusPill';
 import { caseLink, type Case, type Entry, type SectionKey } from './types';
@@ -95,17 +95,16 @@ export function CasePanel({
         ownerRevision: record.ownerRevision ?? 0,
       });
   };
-  const myName = useAccount().snapshot.view?.account.name;
+  const accountName = useAccount().snapshot.view?.account.name;
   // D16: a source case never says "You"; its intake row is the customer's text.
+  const myName = accountName || (record?.fromSource ? 'This Mac' : undefined);
   const author = (e: CaseEntry, fallback: string) =>
     e.onBehalfOf
       ? 'AI'
       : record?.fromSource && e.systemOwned && e.label === 'Reported'
         ? 'Customer'
         : e.authorId === 'local'
-          ? record?.fromSource
-            ? myName || 'This Mac'
-            : 'You'
+          ? (record?.fromSource && myName) || 'You'
           : fallback;
   // The local person is stored as "You"; show the account name instead.
   const named = <T extends { id: string; name: string }>(p: T): T =>
@@ -361,24 +360,41 @@ export function CasePanel({
           )}
         </Field>
         <Field label="Owner">
-          <CaseLookup
-            property="Owner"
-            value={<PersonValue person={owner} />}
-            items={[
-              personItem(owner, 'Current owner'),
-              ...(handOff && !actions?.assigning
-                ? people
-                    .filter(
-                      (p) =>
-                        p.id !== owner.id &&
-                        p.role !== 'viewer' &&
-                        canAssignTo(p.id),
-                    )
-                    .map((p) => personItem(named(p), '', () => handOff(p.id)))
-                : []),
-            ]}
-          />
+          {/* Nobody owns a New source request until someone runs it. */}
+          {record?.fromSource && record.status === 'new' ? (
+            <span className="text-ink-3">—</span>
+          ) : (
+            <CaseLookup
+              property="Owner"
+              value={<PersonValue person={owner} />}
+              items={[
+                personItem(owner, 'Current owner'),
+                ...(handOff && !actions?.assigning
+                  ? people
+                      .filter(
+                        (p) =>
+                          p.id !== owner.id &&
+                          p.role !== 'viewer' &&
+                          canAssignTo(p.id),
+                      )
+                      .map((p) => personItem(named(p), '', () => handOff(p.id)))
+                  : []),
+              ]}
+            />
+          )}
         </Field>
+        {record?.fromSource && (
+          <Field label="Run">
+            {runInfo(record) === 'Not run' ? (
+              <span className="text-ink-3">Not run</span>
+            ) : (
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <Icon name="bolt" size={14} />
+                <span className="truncate">{runInfo(record)}</span>
+              </span>
+            )}
+          </Field>
+        )}
         <Field label="Contributors">
           <CaseLookup
             property="Contributors"

@@ -3,7 +3,7 @@ import { Avatar } from '../../components/Avatar';
 import { ConnectionLogo } from '../../components/ConnectionLogo';
 import { Icon } from '../../components/Icon';
 import { SidebarItem, type useItemActions } from '../../layout/Sidebar';
-import { bucketOf, caseLine, shownStatus } from './casesModel';
+import { bucketOf, caseLine, shownStatus, sourceName } from './casesModel';
 import { StatusPill } from './StatusPill';
 import type { Case } from './types';
 
@@ -87,8 +87,7 @@ export function CaseRow({
           <div className="flex min-w-0 items-center gap-2">
             {record.fromSource ? (
               <ConnectionLogo
-                // Intake writes "ZD #<id>" for Zendesk and "#<channel>" for Slack.
-                id={record.ticket.startsWith('ZD ') ? 'zendesk' : 'slack'}
+                id={sourceName(record) === 'Zendesk' ? 'zendesk' : 'slack'}
                 className="size-3.5 rounded-[3px]"
               />
             ) : (

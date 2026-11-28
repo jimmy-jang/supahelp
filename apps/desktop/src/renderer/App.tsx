@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  composerState,
+  latestRunChat,
+  type CaseRecord,
+} from '../contracts/cases';
 import type { Conversation } from '../contracts/chat';
 import type { CaseNotification } from '../contracts/sync';
 import type { PlaybookRecord } from '../contracts/playbooks';
@@ -11,6 +16,7 @@ import { useAccount } from './features/accounts/AccountProvider';
 import { CasePanel } from './features/cases/CasePanel';
 import { ResolutionReview } from './features/cases/ResolutionReview';
 import { ResolveControls } from './features/cases/ResolveControls';
+import { RunCards } from './features/cases/RunCards';
 import { SeenBefore } from './features/cases/SeenBefore';
 import { looksLikeTicket } from './features/cases/caseDoc';
 import {
@@ -22,6 +28,7 @@ import {
 import {
   FILTER_LABELS,
   countCases,
+  sourceName,
   type CaseFilter,
 } from './features/cases/casesModel';
 import type { OwnerFilter } from './features/cases/filterCases';
@@ -285,6 +292,8 @@ export function App() {
   const resumeCaseChat = (caseId: string) =>
     void documents.resumeCase(caseId).then((id) => {
       if (id) setView({ kind: 'chat', id });
+      // Null: a source case that has not run has no chat, only its card.
+      else if (id === null) setView({ kind: 'case', id: caseId });
     });
   // A case opens beside the chat it was created from, or its own chat.
   const openCase = async (id: string) => {
@@ -505,6 +514,44 @@ export function App() {
           ?.chatIds.includes(realChat.id),
       )
     : undefined;
+  const realCaseRecord = stored.records.find((r) => r.id === realCase?.id);
+  // The page of a real case with no chat to show.
+  const caseRecord =
+    view.kind === 'case'
+      ? stored.records.find((r) => r.id === view.id)
+      : undefined;
+  // On a source case's page or run chat, follow its newest run chat.
+  const onCase = caseRecord ?? (realChat?.autoRun ? realCaseRecord : undefined);
+  const runChatId = onCase && latestRunChat(onCase, live.chats);
+  useEffect(() => {
+    if (runChatId && !(view.kind === 'chat' && view.id === runChatId))
+      setView({ kind: 'chat', id: runChatId });
+  }, [runChatId]);
+  // Unlocked with no run chat (closed before it ran, or a person changed the
+  // status): open it the way any case opens.
+  useEffect(() => {
+    if (
+      caseRecord &&
+      !runChatId &&
+      !composerState(caseRecord).locked &&
+      caseRecord.status !== 'dismissed'
+    )
+      resumeCaseChat(caseRecord.id);
+  }, [caseRecord?.id, caseRecord?.status]);
+  const runCards = (record: CaseRecord) => (
+    <RunCards
+      key={record.id}
+      record={record}
+      autoRun={!!autoRun?.available && !team}
+      provider={autoRun?.settings.model.provider}
+      onDismissed={() => void openCasesView()}
+    />
+  );
+  // A source case whose composer is locked cannot be brought to a chat.
+  const lockedIds = new Set(
+    stored.records.filter((r) => composerState(r).locked).map((r) => r.id),
+  );
+  const attachable = openCases.filter((c) => !lockedIds.has(c.id));
   async function createRealCase() {
     if (!realChat || !(await setPanel(null))) return;
     const id = await stored.create(realChat.id);
@@ -710,13 +757,14 @@ export function App() {
     openCases.filter((c) => keys.includes(c.status)).length;
   // A case opened from Cases (or an Auto run chat, hidden from Chats) stays
   // under Cases; every other chat, case-linked or not, stays under Home.
+  const shownCaseId = realCase?.id ?? caseRecord?.id;
   const railItem: RailItem =
     view.kind === 'settings'
       ? 'settings'
       : view.kind === 'insights'
         ? 'insights'
         : view.kind === 'cases' ||
-            (realCase && (realCase.id === fromCases || realChat?.autoRun))
+            (shownCaseId && (shownCaseId === fromCases || realChat?.autoRun))
           ? 'cases'
           : 'home';
   const hasSide = railItem === 'home' || railItem === 'cases';
@@ -727,7 +775,56 @@ export function App() {
       ? FILTER_LABELS[view.filter]
       : view.kind === 'insights'
         ? 'Insights'
-        : (kase?.title ?? chat?.title ?? realChat?.title);
+        : (kase?.title ?? chat?.title ?? realChat?.title ?? caseRecord?.title);
+
+  // The run chat's turn comes first, so the card goes before the person's first
+  // follow-up. A source case with no run chat shows it above any chat. A run
+  // chat's first message is the model's prompt, not something a person typed:
+  // the mockup's divider takes its place, keeping message positions.
+  const realMessages: Msg[] = realChat
+    ? [
+        ...realChat.messages
+          .filter(
+            (message) =>
+              message.role !== 'case' ||
+              stored.records.some((record) => record.id === message.caseId),
+          )
+          .map(
+            (message, i): Msg =>
+              message.role === 'case'
+                ? {
+                    ...message,
+                    kind: 'case-change',
+                    note: stored.undoNotes[message.changeId] ?? message.note,
+                    pending: stored.undoing.has(message.changeId),
+                  }
+                : i === 0 && realChat.autoRun && realCaseRecord
+                  ? {
+                      kind: 'created',
+                      text: `${account.view?.account.name || 'This Mac'} ran this · from ${sourceName(realCaseRecord)}`,
+                    }
+                  : {
+                      kind: message.role === 'user' ? 'you' : 'ai',
+                      text: message.text,
+                    },
+          ),
+        ...(offerCase ? [{ kind: 'suggest' } as const] : []),
+      ]
+    : [];
+  const followUp = realMessages.findIndex((m) => m.kind === 'you');
+  const realCard =
+    realChat &&
+    realCaseRecord?.fromSource &&
+    (latestRunChat(realCaseRecord, live.chats) ?? realChat.id) === realChat.id
+      ? {
+          before: !realChat.autoRun
+            ? 0
+            : followUp < 0
+              ? realMessages.length
+              : followUp,
+          node: runCards(realCaseRecord),
+        }
+      : undefined;
 
   if (onboarding) return <Onboarding onDone={() => setOnboarding(false)} />;
 
@@ -820,7 +917,11 @@ export function App() {
           <section
             className="relative flex min-w-0 flex-1 flex-col"
             data-find-scope={
-              realChat || chat ? 'chat' : kase ? 'case' : undefined
+              realChat || chat || caseRecord
+                ? 'chat'
+                : kase
+                  ? 'case'
+                  : undefined
             }
           >
             <header
@@ -1000,7 +1101,7 @@ export function App() {
                 waiting={count(['wcust', 'weng'])}
                 sending={live.sending || documents.busy}
                 error={live.error ?? stored.error ?? documents.error}
-                cases={openCases}
+                cases={attachable}
                 playbooks={playbooks.filter(
                   (p) =>
                     documents.playbooks.find((d) => d.id === p.id)?.published,
@@ -1084,7 +1185,7 @@ export function App() {
                     caseId: realCase?.id,
                     playbookIds: realChat.playbookIds ?? [],
                   },
-                  cases: realCase ? [realCase] : openCases,
+                  cases: realCase ? [realCase] : attachable,
                   playbooks: playbooks.filter(
                     (p) =>
                       documents.playbooks.find((d) => d.id === p.id)?.published,
@@ -1126,33 +1227,9 @@ export function App() {
                 }}
                 key={realChat.id}
                 chatId={realChat.id}
-                messages={[
-                  ...realChat.messages
-                    .filter(
-                      (message) =>
-                        message.role !== 'case' ||
-                        stored.records.some(
-                          (record) => record.id === message.caseId,
-                        ),
-                    )
-                    .map(
-                      (message): Msg =>
-                        message.role === 'case'
-                          ? {
-                              ...message,
-                              kind: 'case-change',
-                              note:
-                                stored.undoNotes[message.changeId] ??
-                                message.note,
-                              pending: stored.undoing.has(message.changeId),
-                            }
-                          : {
-                              kind: message.role === 'user' ? 'you' : 'ai',
-                              text: message.text,
-                            },
-                    ),
-                  ...(offerCase ? [{ kind: 'suggest' } as const] : []),
-                ]}
+                messages={realMessages}
+                card={realCard}
+                locked={realCaseRecord && composerState(realCaseRecord).reason}
                 onCreateCase={createRealCase}
                 creatingCase={stored.creating}
                 attachedCase={realCase}
@@ -1195,6 +1272,19 @@ export function App() {
                   (stored.opening ? 'Opening saved cases…' : undefined)
                 }
                 options={realChat.options}
+                preview={false}
+              />
+            )}
+            {caseRecord && (
+              <Thread
+                key={caseRecord.id}
+                messages={[]}
+                card={{ before: 0, node: runCards(caseRecord) }}
+                locked={composerState(caseRecord).reason}
+                error={stored.error ?? documents.error}
+                // Unlocked with no chat only until the effect above opens one.
+                onSend={async () => false}
+                onOpenAttached={openAttached}
                 preview={false}
               />
             )}

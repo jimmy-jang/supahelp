@@ -1,3 +1,4 @@
+import type { Handoff, StopReason } from '../../../contracts/auto-run.ts';
 import type { CaseRecord } from '../../../contracts/cases.ts';
 import { matchesQuery } from './filterCases.ts';
 import type { StatusKey } from './types.ts';
@@ -124,4 +125,48 @@ export function caseLine(
     (e) => e.section === (b === 'done' ? 'resolution' : 'summary'),
   );
   return { text: summary?.text ?? '', attn: false };
+}
+
+// Intake writes "ZD #<id>" for Zendesk and "#<channel>" for Slack.
+export const sourceName = (c: Pick<CaseRecord, 'ticket'>) =>
+  c.ticket.startsWith('ZD ') ? 'Zendesk' : 'Slack';
+
+// Title of the Resume required card. `provider` is the Auto run model's.
+export function limitTitle(provider?: string, name?: string): string {
+  const limit =
+    provider === 'claude'
+      ? 'the Claude'
+      : provider === 'chatgpt'
+        ? 'the ChatGPT'
+        : "the model's";
+  const first = name?.split(' ')[0];
+  return `Stopped at ${limit} usage limit on ${first ? `${first}'s` : 'this'} Mac`;
+}
+
+// For the stop reasons that carry no detail.
+const STOPPED: Record<StopReason, string> = {
+  'no-detail': 'Not enough detail',
+  'missing-tool': 'A tool is not connected',
+  'time-limit': '10 minute limit',
+  'provider-error': 'The model provider failed',
+  closed: 'The request is closed',
+  stopped: 'The run was stopped',
+};
+export const handoffTitle = (
+  h: Pick<Handoff, 'stoppedReason' | 'stoppedDetail'>,
+) =>
+  h.stoppedReason
+    ? `Stopped early: ${h.stoppedDetail || STOPPED[h.stoppedReason]}`
+    : 'Investigation finished';
+
+// The case panel's Run line, for a source case. The Mac's name is known once a
+// run has logged a tool call.
+export function runInfo(
+  c: Pick<CaseRecord, 'status' | 'runStartedAt' | 'runLog'>,
+): string {
+  if (c.status === 'queued') return 'Queued on this Mac';
+  if (c.status === 'running') return 'Running on this Mac';
+  return c.runStartedAt
+    ? `Ran on ${c.runLog?.[0]?.device || 'this Mac'}`
+    : 'Not run';
 }
