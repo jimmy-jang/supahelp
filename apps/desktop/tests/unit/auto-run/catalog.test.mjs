@@ -49,10 +49,30 @@ test('zendesk listViews maps active views', async (t) => {
   ]);
   assert.deepEqual(seen, [
     {
-      url: 'https://acme.zendesk.com/api/v2/views/active.json',
+      url: 'https://acme.zendesk.com/api/v2/views/active.json?per_page=100&page=1',
       method: 'GET',
     },
   ]);
+});
+
+test('zendesk listViews reads every page', async (t) => {
+  const { remote, seen } = zendesk(t, (url) =>
+    url.searchParams.get('page') === '1'
+      ? Response.json({
+          views: [{ id: 1, title: 'One' }],
+          next_page: 'https://elsewhere.example/page2',
+        })
+      : Response.json({ views: [{ id: 2, title: 'Two' }], next_page: null }),
+  );
+  assert.deepEqual(
+    (await remote.listViews()).map((v) => v.id),
+    [1, 2],
+  );
+  // The next_page address is only a flag.
+  assert.deepEqual(
+    seen.map((s) => new URL(s.url).search),
+    ['?per_page=100&page=1', '?per_page=100&page=2'],
+  );
 });
 
 test('zendesk 403 on views asks for reconnect', async (t) => {
@@ -737,7 +757,7 @@ test('auto run rejects a stale context', async (t) => {
   assert.match(reply.error, /account or workspace changed/);
 });
 
-test('zendesk catalog lists views with the bare subdomain and marks added ones', async (t) => {
+test('zendesk catalog lists views with the bare subdomain', async (t) => {
   const { call } = ipc(t, {
     views: [
       { id: 11, title: 'Billing view' },
@@ -757,9 +777,7 @@ test('zendesk catalog lists views with the bare subdomain and marks added ones',
   assert.deepEqual(reply.value[0], {
     source: billing,
     detail: 'Zendesk view',
-    added: true,
   });
-  assert.equal(reply.value[1].added, false);
   assert.equal(reply.value[1].source.name.length, 200);
   // Every option round-trips through save.
   assert.equal(
@@ -813,7 +831,6 @@ test('slack catalog lists only channels allowed on the connection', async (t) =>
         name: 'support',
       },
       detail: 'Public channel',
-      added: false,
     },
     {
       // No channels:read/groups:read grant: fall back to the ID.
@@ -824,7 +841,6 @@ test('slack catalog lists only channels allowed on the connection', async (t) =>
         name: 'G7654321',
       },
       detail: 'Slack channel',
-      added: false,
     },
   ]);
   assert.deepEqual(

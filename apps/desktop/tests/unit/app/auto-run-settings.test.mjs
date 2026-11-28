@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  filterRows,
+  namesLine,
   saveSettings,
   sourceRows,
+  units,
 } from '../../../src/renderer/features/settings/autoRunModel.ts';
 
 const view = { kind: 'zendesk-view', site: 'acme', id: 7, name: 'Billing' };
@@ -17,35 +20,65 @@ const settings = {
   sources: [view, channel('C000001', 'support')],
   version: 4,
 };
-const option = (source, added = false) => ({
-  source,
-  detail: 'detail',
-  added,
-});
+const option = (source) => ({ source, detail: 'detail' });
 
-test('added sources are disabled in the dialog', () => {
+test('tool rows mark added from the settings and keep saved sources', () => {
+  const removed = { ...view, id: 9, name: 'Deleted in Zendesk' };
   const rows = sourceRows(
     [
-      // Saved in the settings, even if main did not flag it.
       option(view),
       option({ ...view, id: 8, name: 'Bugs' }),
-      // Flagged by main.
-      option(channel('C000002', 'billing-help'), true),
-      // No channel name granted: the ID, without '#'.
-      option(channel('C000003', 'C000003')),
+      option({ ...view, id: 10, name: 'Refunds' }),
     ],
-    settings,
+    { ...settings, sources: [...settings.sources, removed] },
+    'zendesk-view',
   );
   assert.deepEqual(
     rows.map((r) => [r.name, r.added]),
     [
       ['Billing', true],
       ['Bugs', false],
-      ['#billing-help', true],
-      ['C000003', false],
+      ['Refunds', false],
+      // Saved, no longer listed: still there to remove.
+      ['Deleted in Zendesk', true],
     ],
   );
-  assert.equal(new Set(rows.map((r) => r.key)).size, 4);
+  // Without options (a listing error) the saved ones remain.
+  const slack = sourceRows([], settings, 'slack-channel');
+  assert.deepEqual(
+    slack.map((r) => r.name),
+    ['#support'],
+  );
+  // No channel name granted: the ID, without '#'.
+  assert.equal(
+    sourceRows(
+      [option(channel('C000003', 'C000003'))],
+      settings,
+      'slack-channel',
+    )[0].name,
+    'C000003',
+  );
+});
+
+test('search and the Added filter narrow rows; counts read as words', () => {
+  const rows = sourceRows(
+    [option(view), option({ ...view, id: 8, name: 'Bugs' })],
+    settings,
+    'zendesk-view',
+  );
+  assert.deepEqual(
+    filterRows(rows, ' bil', 'all').map((r) => r.name),
+    ['Billing'],
+  );
+  assert.deepEqual(
+    filterRows(rows, '', 'added').map((r) => r.name),
+    ['Billing'],
+  );
+  assert.deepEqual(filterRows(rows, 'bugs', 'added'), []);
+  assert.equal(units(1, 'view'), '1 view');
+  assert.equal(units(3, 'channel'), '3 channels');
+  assert.equal(namesLine(['a', 'b']), 'a, b');
+  assert.equal(namesLine(['a', 'b', 'c', 'd', 'e']), 'a, b, c and 2 more');
 });
 
 test('save sends the version', async () => {

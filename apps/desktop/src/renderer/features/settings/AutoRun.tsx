@@ -6,23 +6,59 @@ import {
 } from '../../../contracts/auto-run';
 import type { ModelsSettings } from '../../../contracts/chat';
 import { Button } from '../../components/Button';
-import { ConnectionLogo } from '../../components/ConnectionLogo';
+import { Icon } from '../../components/Icon';
 import { useAccount } from '../accounts/AccountProvider';
-import { AddSourceDialog } from './AddSourceDialog';
-import { saveSettings, sourceName } from './autoRunModel';
+import {
+  cardClass,
+  limitLine,
+  SourceBrowser,
+  SourcePicker,
+  type Link,
+  type LinkStatus,
+} from './AutoRunSources';
+import {
+  MAX_SOURCES,
+  namesLine,
+  saveSettings,
+  SOURCE_TOOLS,
+  sourceName,
+  units,
+  type SourceKind,
+} from './autoRunModel';
 import { ModelPicker } from './Models';
 import type { SettingsPage } from './pages';
-import { Card, Group, PageHeader, Row } from './parts';
+import { Card, Group, PageHeader, Pill, Row, ToolTile } from './parts';
+import { useConnections } from './useConnections';
+import { useZendesk } from './useZendesk';
 
-// Settings › Auto run (docs/mockups/auto-run.html). Personal only, so every
-// control is the user's to change.
+type View =
+  | { page: 'home' }
+  | { page: 'browse' }
+  | { page: 'tool'; kind: SourceKind; from: 'home' | 'browse' };
+
+const linkStatus = (state?: string): LinkStatus =>
+  state === 'connected'
+    ? 'connected'
+    : state === 'error'
+      ? 'reconnect'
+      : state === 'connecting'
+        ? 'connecting'
+        : 'off';
+
+// Settings › Auto run (docs/mockups/auto-run-sources-v2.html). Personal only,
+// so every control is the user's to change. Add source and a tool's page are
+// views of this page, like a Connections detail.
 export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
   const { snapshot: account, isCurrent } = useAccount();
+  const zendesk = useZendesk().snapshot;
+  const slack = useConnections().snapshot?.connections.find(
+    (c) => c.id === 'slack',
+  );
   const [state, setState] = useState<AutoRunSnapshot>();
   const [models, setModels] = useState<ModelsSettings>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [view, setView] = useState<View>({ page: 'home' });
   const pending = useRef(false);
 
   const load = useCallback(async () => {
@@ -52,20 +88,21 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
   const save = async (
     change: Partial<Pick<AutoRunSettings, 'model' | 'sources'>>,
   ) => {
-    if (!state || pending.current) return;
+    if (!state || pending.current) return false;
     pending.current = true;
     setBusy(true);
     setError('');
     const context = account.context;
     try {
       const reply = await saveSettings(window.supahelp, state.settings, change);
-      if (!isCurrent(context)) return;
-      if (reply.ok) setState(reply.value);
-      else {
-        setError(reply.error);
-        // Whatever failed, the stored version may have moved.
-        await load();
+      if (!isCurrent(context)) return false;
+      if (reply.ok) {
+        setState(reply.value);
+        return true;
       }
+      setError(reply.error);
+      // Whatever failed, the stored version may have moved.
+      await load();
     } catch {
       setError('Auto run settings could not be saved. Try again.');
       await load();
@@ -73,10 +110,61 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
       pending.current = false;
       setBusy(false);
     }
+    return false;
   };
 
   if (state && !state.available) return null;
+  const notice = error && (
+    <p role="alert" className="m-0 text-bad">
+      {error}
+    </p>
+  );
+  const linkOf = (kind: SourceKind): Link =>
+    kind === 'zendesk-view'
+      ? {
+          status: linkStatus(zendesk?.state),
+          account: zendesk?.site?.replace(/^https?:\/\//, ''),
+        }
+      : { status: linkStatus(slack?.state), account: slack?.account };
+  const home = () => setView({ page: 'home' });
+  const connections = () => onPage('connections');
+
+  if (state && view.page === 'browse')
+    return (
+      <SourceBrowser
+        settings={state.settings}
+        linkOf={linkOf}
+        notice={notice}
+        onBack={home}
+        onTool={(kind) => setView({ page: 'tool', kind, from: 'browse' })}
+        onConnections={connections}
+      />
+    );
+  if (state && view.page === 'tool')
+    return (
+      <SourcePicker
+        key={view.kind}
+        kind={view.kind}
+        settings={state.settings}
+        skipped={(source) => state.skipped[sourceKey(source)] ?? 0}
+        link={linkOf(view.kind)}
+        busy={busy}
+        notice={notice}
+        backLabel={view.from === 'home' ? 'Auto run' : 'Add source'}
+        onBack={() =>
+          setView(view.from === 'home' ? { page: 'home' } : { page: 'browse' })
+        }
+        onDone={home}
+        onSave={(sources) => save({ sources })}
+        onConnections={connections}
+      />
+    );
+
   const sources = state?.settings.sources ?? [];
+  const mine = SOURCE_TOOLS.flatMap((tool) => {
+    const list = sources.filter((s) => s.kind === tool.kind);
+    return list.length ? [{ tool, kind: tool.kind!, list }] : [];
+  });
 
   return (
     <>
@@ -84,9 +172,10 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
         title="Auto run"
         description="New requests from the sources below appear in Cases. When someone clicks Run, Supahelp investigates in the background on their Mac and hands the case back with what it found. It doesn't reply to customers or change anything in other tools."
       />
-      {error && (
-        <p role="alert" className="m-0 text-bad">
-          {error}
+      {notice}
+      {!state && !error && (
+        <p role="status" className="m-0 text-ink-2">
+          Loading…
         </p>
       )}
       {state && (
@@ -107,74 +196,78 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
               </Row>
             </Card>
           </Group>
-          <Group
-            label="Sources"
-            aside={
+          <section className="flex flex-col gap-2">
+            <h2 className="m-0 flex items-center gap-1.5 px-0.5 text-meta font-normal text-ink-3">
+              <span className="font-medium text-ink-2">Your sources</span>
+              <span className="flex-1 text-[11px]">{mine.length}</span>
               <Button
                 kind="secondary"
                 disabled={busy}
-                onClick={() => setAdding(true)}
+                onClick={() => setView({ page: 'browse' })}
               >
+                <Icon name="plus" size={14} />
                 Add source
               </Button>
-            }
-          >
+            </h2>
             <p className="m-0 px-0.5 text-meta text-ink-2">
               Each new ticket in a view, or each new top-level message in a
               channel, becomes a New case. Nothing runs until someone clicks
               Run.
             </p>
-            <Card>
-              {sources.map((source) => {
-                const key = sourceKey(source);
-                const name = sourceName(source);
-                const zendesk = source.kind === 'zendesk-view';
-                const skipped = state.skipped[key] ?? 0;
-                return (
-                  <Row
-                    key={key}
-                    lead={
-                      <ConnectionLogo
-                        id={zendesk ? 'zendesk' : 'slack'}
-                        className="size-4"
-                      />
-                    }
-                    title={name}
-                    description={`${zendesk ? 'Zendesk view' : 'Slack channel'}${skipped > 0 ? ` · ${skipped} skipped while offline` : ''}`}
-                  >
-                    <Button
-                      kind="ghost"
-                      aria-label={`Remove ${name}`}
-                      disabled={busy}
+            {sources.length >= MAX_SOURCES && (
+              <p className="m-0 px-0.5 text-meta text-ink-2">{limitLine}</p>
+            )}
+            {mine.length ? (
+              <div className="grid grid-cols-2 gap-2">
+                {mine.map(({ tool, kind, list }) => {
+                  const link = linkOf(kind);
+                  const skipped = list.reduce(
+                    (sum, s) => sum + (state.skipped[sourceKey(s)] ?? 0),
+                    0,
+                  );
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
                       onClick={() =>
-                        void save({
-                          sources: sources.filter((s) => sourceKey(s) !== key),
-                        })
+                        setView({ page: 'tool', kind, from: 'home' })
                       }
+                      className={cardClass}
                     >
-                      Remove
-                    </Button>
-                  </Row>
-                );
-              })}
-              {!sources.length && (
-                <p className="m-0 px-3.5 py-3 text-meta text-ink-3">
-                  No sources yet.
-                </p>
-              )}
-            </Card>
-          </Group>
-          {adding && (
-            <AddSourceDialog
-              settings={state.settings}
-              onCancel={() => setAdding(false)}
-              onAdd={(added) => {
-                setAdding(false);
-                void save({ sources: [...sources, ...added] });
-              }}
-              onOpenConnections={() => onPage('connections')}
-            />
-          )}
+                      <ToolTile
+                        id={tool.id}
+                        abbr={tool.abbr}
+                        needsYou={link.status === 'reconnect'}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-medium">{tool.name}</span>
+                        <span className="line-clamp-2 text-meta text-ink-2">
+                          {namesLine(list.map(sourceName))}
+                        </span>
+                        <span className="block text-[11.5px] text-ink-3">
+                          {[
+                            link.status === 'connected'
+                              ? link.account
+                              : link.status === 'reconnect'
+                                ? 'Needs reconnecting'
+                                : 'Not connected',
+                            skipped > 0 && `${skipped} skipped while offline`,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      </span>
+                      <Pill tone="ok">{units(list.length, tool.unit!)}</Pill>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-card bg-sunk p-7 text-center text-ink-2">
+                No sources yet. Add one to bring requests into Cases.
+              </div>
+            )}
+          </section>
         </>
       )}
     </>

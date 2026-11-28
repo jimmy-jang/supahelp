@@ -30,7 +30,6 @@ export type AutoRunSnapshot = {
 export type SourceOption = {
   source: AutoRunSource;
   detail: string;
-  added: boolean;
 };
 
 // Times are in milliseconds.

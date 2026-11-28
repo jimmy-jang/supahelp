@@ -417,10 +417,19 @@ export class ZendeskRemote {
   }
   // Intake reads (not model tools). Views need the `read` scope: a 403
   // without it asks for a reconnect, with it the Zendesk role is the cause.
+  // ponytail: 10 pages of 100, so views past 1000 are not listed.
   async listViews(signal?: AbortSignal) {
-    let data: { views?: { id?: unknown; title?: unknown }[] };
+    const data: { views: { id?: unknown; title?: unknown }[] } = { views: [] };
     try {
-      data = await this.request('/api/v2/views/active.json', {}, signal);
+      for (let page = 1; page <= 10; page++) {
+        const next = await this.request<{
+          views?: { id?: unknown; title?: unknown }[];
+          next_page?: string | null;
+        }>(`/api/v2/views/active.json?per_page=100&page=${page}`, {}, signal);
+        data.views.push(...(next.views ?? []));
+        // Only a flag: the address in it is never followed.
+        if (!next.next_page) break;
+      }
     } catch (error) {
       if (error instanceof ZendeskHttpError && error.status === 403)
         throw Error(

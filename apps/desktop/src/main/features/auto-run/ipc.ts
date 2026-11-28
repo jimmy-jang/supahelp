@@ -127,7 +127,7 @@ export function registerAutoRunIpc(
     if (state !== 'connected' || !site) throw Error('zendesk-disconnected');
     const subdomain = zendeskSubdomain(site);
     return (await deps.zendesk.listViews(signal)).map(
-      (view): Omit<SourceOption, 'added'> => ({
+      (view): SourceOption => ({
         source: {
           kind: 'zendesk-view',
           site: subdomain,
@@ -141,7 +141,7 @@ export function registerAutoRunIpc(
   const slackOptions = async (signal: AbortSignal) => {
     const slack = deps.connections.slackSource();
     if (!slack) throw Error('slack-disconnected');
-    const options: Omit<SourceOption, 'added'>[] = [];
+    const options: SourceOption[] = [];
     for (const channel of slack.channels) {
       let info: { name?: unknown; is_private?: unknown } = {};
       try {
@@ -249,11 +249,7 @@ export function registerAutoRunIpc(
           ? await zendeskOptions(signal)
           : await slackOptions(signal);
       guard();
-      const added = new Set(settings.get().sources.map(sourceKey));
-      return options.map((option) => ({
-        ...option,
-        added: added.has(sourceKey(option.source)),
-      }));
+      return options;
     },
   };
   for (const [name, run] of Object.entries(handlers))
