@@ -71,6 +71,18 @@ export function groupCases(
     .filter((g) => g.cases.length);
 }
 
+// `narrowed`: a search or owner filter is hiding rows.
+export function emptyCasesText(
+  filter: CaseFilter,
+  narrowed: boolean,
+  any: boolean,
+): string {
+  if (narrowed) return 'No cases match.';
+  if (!any) return 'No cases yet.';
+  if (filter === 'all') return 'No open cases.';
+  return `No ${FILTER_LABELS[filter].toLowerCase()} cases.`;
+}
+
 // Sidebar counts. "All open" leaves out Resolved.
 export function countCases(cases: CaseRecord[]): Record<CaseFilter, number> {
   const n = Object.fromEntries(

@@ -211,7 +211,10 @@ function Privacy() {
 
 export const SETTINGS_PAGES: Record<
   SettingsPage,
-  (props: { onOpenWorkspace: () => void }) => ReactNode
+  (props: {
+    onOpenWorkspace: () => void;
+    billingFor?: { id: string };
+  }) => ReactNode
 > = {
   general: General,
   notifications: NotificationSettings,
@@ -221,6 +224,6 @@ export const SETTINGS_PAGES: Record<
   account: AccountSettings,
   organization: OrganizationSettings,
   workspace: WorkspaceSettings,
-  billing: () => <PlanBilling />,
+  billing: ({ billingFor }) => <PlanBilling billingFor={billingFor} />,
   'new-organization': () => <PlanBilling startNew />,
 };

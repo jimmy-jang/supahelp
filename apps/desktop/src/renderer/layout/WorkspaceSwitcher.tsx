@@ -21,7 +21,7 @@ export function WorkspaceSwitcher({
   onNewOrganization,
   onContextChange,
 }: {
-  onBilling: () => void;
+  onBilling: (organizationId?: string) => void;
   onNewOrganization: () => void;
   onContextChange: () => Promise<boolean>;
 }) {
@@ -71,7 +71,7 @@ export function WorkspaceSwitcher({
               disabled={busy}
               className={`${tile} ${tileState(on)} ${blocked ? 'opacity-45' : ''}`}
               onClick={() => {
-                if (blocked) onBilling();
+                if (blocked) onBilling(organization.id);
                 else if (!on)
                   void select({
                     kind: 'team',
@@ -116,7 +116,9 @@ export function WorkspaceSwitcher({
             view?.organizations.length ? 'New organization' : 'Upgrade to Team'
           }
           className="no-drag grid size-9 flex-none place-items-center rounded-[10px] border border-dashed border-ink-3 text-[14px] text-ink-3 hover:text-ink-2"
-          onClick={view?.organizations.length ? onNewOrganization : onBilling}
+          onClick={() =>
+            view?.organizations.length ? onNewOrganization() : onBilling()
+          }
         >
           +
         </button>

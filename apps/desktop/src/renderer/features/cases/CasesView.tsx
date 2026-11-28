@@ -13,6 +13,7 @@ import { CaseRow } from './CaseRow';
 import {
   FILTER_LABELS,
   countCases,
+  emptyCasesText,
   groupCases,
   type CaseFilter,
 } from './casesModel';
@@ -332,9 +333,11 @@ export function CasesView({
         ))}
         {!groups.length && (
           <p className="m-0 p-10 text-center text-ink-3">
-            {query.trim() || owner !== 'All cases' || records.length
-              ? 'No cases match.'
-              : 'No cases yet.'}
+            {emptyCasesText(
+              filter,
+              !!query.trim() || owner !== 'All cases',
+              !!records.length,
+            )}
           </p>
         )}
       </div>

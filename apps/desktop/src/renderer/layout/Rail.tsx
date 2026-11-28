@@ -25,7 +25,7 @@ export function Rail({
   onSelect: (item: Exclude<RailItem, 'settings'>) => void;
   onSettings: () => void;
   onAccount: () => void;
-  onBilling: () => void;
+  onBilling: (organizationId?: string) => void;
   onNewOrganization: () => void;
   onQuickTour: () => void;
   onContextChange: () => Promise<boolean>;

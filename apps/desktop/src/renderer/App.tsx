@@ -157,12 +157,16 @@ export function App() {
     setFind(null);
   }
 
-  const openSettings = async (page: SettingsPage) => {
+  // `billingFor` is a new object per click, so Plan & billing switches again.
+  const openSettings = async (
+    page: SettingsPage,
+    billingFor?: { id: string },
+  ) => {
     if (view.kind !== 'settings' && !(await leavePlaybook())) return;
     setExpanded(false);
     setView((v) => {
       if (v.kind !== 'settings') setBeforeSettings(v);
-      return { kind: 'settings', page };
+      return { kind: 'settings', page, billingFor };
     });
   };
   const closeSettings = () => setView(beforeSettings);
@@ -743,7 +747,9 @@ export function App() {
         }
         onSettings={() => void openSettings('general')}
         onAccount={() => void openSettings('account')}
-        onBilling={() => void openSettings('billing')}
+        onBilling={(id) =>
+          void openSettings('billing', id ? { id } : undefined)
+        }
         onNewOrganization={() => void openSettings('new-organization')}
         onQuickTour={tour.start}
         onContextChange={leavePlaybook}
@@ -927,6 +933,7 @@ export function App() {
             {view.kind === 'settings' && (
               <SettingsView
                 page={view.page}
+                billingFor={view.billingFor}
                 onPage={(page) => setView({ kind: 'settings', page })}
                 onOpenWorkspace={home}
               />

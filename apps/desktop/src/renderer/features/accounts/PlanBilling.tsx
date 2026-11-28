@@ -1,5 +1,5 @@
 import { formatDate } from '../../app/formatDate';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { OrganizationView } from '../../../contracts/accounts';
 import { Button } from '../../components/Button';
 import { Card, Group, Note, PageHeader, Row } from '../settings/parts';
@@ -173,15 +173,26 @@ function PlanCard({
 }
 
 // `startNew` opens the page on the "new organization" offer even when the
-// account already has organizations.
-export function PlanBilling({ startNew = false }: { startNew?: boolean }) {
+// account already has organizations. `billingFor` picks the organization.
+export function PlanBilling({
+  startNew = false,
+  billingFor,
+}: {
+  startNew?: boolean;
+  billingFor?: { id: string };
+}) {
   const { snapshot, busy, error, run, mutate } = useAccount();
-  const [choice, setChoice] = useState(startNew ? NEW : '');
+  const [choice, setChoice] = useState(startNew ? NEW : (billingFor?.id ?? ''));
   const [name, setName] = useState('');
   const [naming, setNaming] = useState<Intent | null>(null);
   const [handoff, setHandoff] = useState<{ id: string; intent: Intent } | null>(
     null,
   );
+  useEffect(() => {
+    if (!billingFor) return;
+    setChoice(billingFor.id);
+    setNaming(null);
+  }, [billingFor]);
   const organizations = snapshot.view?.organizations ?? [];
   const context = snapshot.context.context;
   const organization =

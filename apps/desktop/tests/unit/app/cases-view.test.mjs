@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   caseLine,
   countCases,
+  emptyCasesText,
   groupCases,
   shownStatus,
 } from '../../../src/renderer/features/cases/casesModel.ts';
@@ -193,4 +194,11 @@ test('a source case names the local person, never "You"', () => {
   assert.equal(shown.doc.sections.findings.entries[0].by, 'Jimmy Chang');
   assert.equal(shown.status, 'new');
   assert.equal(toCase({ ...c, fromSource: undefined }).status, 'inv');
+});
+
+test('empty wording says match only when something narrows the list', () => {
+  assert.equal(emptyCasesText('all', false, true), 'No open cases.');
+  assert.equal(emptyCasesText('done', false, true), 'No resolved cases.');
+  assert.equal(emptyCasesText('all', true, true), 'No cases match.');
+  assert.equal(emptyCasesText('all', false, false), 'No cases yet.');
 });

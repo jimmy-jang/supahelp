@@ -13,10 +13,12 @@ export function settingsTitle(page: SettingsPage) {
 // Settings in the main area: its own nav column and a scrolling content panel.
 export function SettingsView({
   page,
+  billingFor,
   onPage,
   onOpenWorkspace,
 }: {
   page: SettingsPage;
+  billingFor?: { id: string };
   onPage: (page: SettingsPage) => void;
   onOpenWorkspace: () => void;
 }) {
@@ -94,7 +96,7 @@ export function SettingsView({
           key={page}
           className="mx-auto flex w-full max-w-[640px] flex-col gap-[22px] px-8 pt-10 pb-12 select-text"
         >
-          <Page onOpenWorkspace={onOpenWorkspace} />
+          <Page onOpenWorkspace={onOpenWorkspace} billingFor={billingFor} />
         </div>
       </div>
     </div>
