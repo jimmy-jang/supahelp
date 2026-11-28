@@ -1,9 +1,11 @@
 import { checkedAutoRunSettings } from '@supahelp/contracts/auto-run';
 import type { AccountSnapshot } from '../../../contracts/accounts';
-import type {
-  AutoRunSettings,
-  AutoRunSource,
-} from '../../../contracts/auto-run';
+import {
+  sourceKey,
+  type AutoRunSettings,
+} from '../../../contracts/auto-run.ts';
+
+export { sourceKey };
 
 type Store = {
   get<T>(id: string): T | undefined;
@@ -13,12 +15,6 @@ const KEY = 'auto-run/settings';
 // ChatModels' own last resort; auto-run:get shows the live chat default
 // instead until the first save.
 const FALLBACK_MODEL = { provider: 'claude', model: 'sonnet' } as const;
-
-// `zd:<site>:view:<id>` or `sl:<team>:<channel>`.
-export const sourceKey = (source: AutoRunSource) =>
-  source.kind === 'zendesk-view'
-    ? `zd:${source.site}:view:${source.id}`
-    : `sl:${source.team}:${source.id}`;
 
 // The build switch for signed-out dogfood; Vite defines it in packaged builds.
 export const autoRunBuild = () =>

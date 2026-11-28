@@ -14,6 +14,12 @@ export type {
   StopReason,
 } from '@supahelp/contracts/auto-run';
 
+// `zd:<site>:view:<id>` or `sl:<team>:<channel>`.
+export const sourceKey = (source: AutoRunSource) =>
+  source.kind === 'zendesk-view'
+    ? `zd:${source.site}:view:${source.id}`
+    : `sl:${source.team}:${source.id}`;
+
 export type AutoRunSnapshot = {
   available: boolean;
   settings: AutoRunSettings;

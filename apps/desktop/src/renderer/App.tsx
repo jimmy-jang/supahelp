@@ -1035,6 +1035,7 @@ export function App() {
               <SettingsView
                 page={view.page}
                 billingFor={view.billingFor}
+                autoRun={!!autoRun?.available && !team}
                 onPage={(page) => setView({ kind: 'settings', page })}
                 onOpenWorkspace={home}
               />

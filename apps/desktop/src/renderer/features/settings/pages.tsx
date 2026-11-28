@@ -10,6 +10,7 @@ import {
   WorkspaceSettings,
 } from '../accounts/AccountWorkspace';
 import { Button } from '../../components/Button';
+import { AutoRun } from './AutoRun';
 import { Connections } from './Connections';
 import { Models } from './Models';
 import { NotificationSettings } from './Notifications';
@@ -20,6 +21,7 @@ export type SettingsPage =
   | 'general'
   | 'notifications'
   | 'models'
+  | 'auto-run'
   | 'connections'
   | 'privacy'
   | 'account'
@@ -48,7 +50,11 @@ export const SETTINGS_NAV: {
   },
   {
     group: 'AI',
-    items: [{ page: 'models', title: 'Models', icon: 'spark' }],
+    items: [
+      { page: 'models', title: 'Models', icon: 'spark' },
+      // Listed only while Auto run is available (SettingsView).
+      { page: 'auto-run', title: 'Auto run', icon: 'bolt' },
+    ],
   },
   {
     group: 'Tools',
@@ -214,11 +220,13 @@ export const SETTINGS_PAGES: Record<
   (props: {
     onOpenWorkspace: () => void;
     billingFor?: { id: string };
+    onPage: (page: SettingsPage) => void;
   }) => ReactNode
 > = {
   general: General,
   notifications: NotificationSettings,
   models: Models,
+  'auto-run': AutoRun,
   connections: Connections,
   privacy: Privacy,
   account: AccountSettings,
