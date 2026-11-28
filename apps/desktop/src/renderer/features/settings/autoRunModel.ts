@@ -35,6 +35,13 @@ export const sourceRows = (
   });
 };
 
+// Listing codes that need their own words and, for a reconnect, a link.
+export const OPTION_ERRORS: Record<string, string> = {
+  'zendesk-reconnect': 'Reconnect Zendesk to list views.',
+  'zendesk-views-forbidden':
+    'The Zendesk role on this connection cannot list views. A Zendesk admin can grant access to views.',
+};
+
 // Main's codes as text; everything else already is text.
 const SAVE_ERRORS: Record<string, string> = {
   'settings-changed':

@@ -295,7 +295,8 @@ export class ZendeskRemote {
       if (!address || typeof address === 'string')
         throw Error('Zendesk callback unavailable.');
       const redirect = `http://127.0.0.1:${address.port}/oauth/zendesk/callback`;
-      const scopes = `tickets:read users:read${this.record.access === 'write' ? ' tickets:write' : ''}`;
+      // `read` covers views, which have no scope of their own (Auto run).
+      const scopes = `read tickets:read users:read${this.record.access === 'write' ? ' tickets:write' : ''}`;
       const url = new URL('/oauth/authorizations/new', this.endpoint);
       url.search = new URLSearchParams({
         response_type: 'code',
@@ -414,15 +415,19 @@ export class ZendeskRemote {
       );
     return response.json() as Promise<T>;
   }
-  // Intake reads (not model tools). Views need more than `tickets:read` on
-  // some accounts; a 403 asks the person to reconnect.
+  // Intake reads (not model tools). Views need the `read` scope: a 403
+  // without it asks for a reconnect, with it the Zendesk role is the cause.
   async listViews(signal?: AbortSignal) {
     let data: { views?: { id?: unknown; title?: unknown }[] };
     try {
       data = await this.request('/api/v2/views/active.json', {}, signal);
     } catch (error) {
       if (error instanceof ZendeskHttpError && error.status === 403)
-        throw Error('zendesk-reconnect');
+        throw Error(
+          this.scopes().includes('read')
+            ? 'zendesk-views-forbidden'
+            : 'zendesk-reconnect',
+        );
       throw error;
     }
     return (data.views ?? []).flatMap((view) =>

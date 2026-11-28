@@ -47,7 +47,8 @@ export type InsightsResult = {
 };
 
 // Preload bridge. Errors are text, except the codes the settings page maps:
-// 'settings-changed', 'invalid-input', 'duplicate-source', 'zendesk-reconnect'.
+// 'settings-changed', 'invalid-input', 'duplicate-source', 'zendesk-reconnect',
+// 'zendesk-views-forbidden'.
 export type AutoRunApi = {
   getAutoRun(): Promise<Reply<AutoRunSnapshot>>;
   // `settings.version` is the version the change was made from.

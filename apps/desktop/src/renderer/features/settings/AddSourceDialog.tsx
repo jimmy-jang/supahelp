@@ -8,7 +8,7 @@ import type { Reply } from '../../../contracts/chat';
 import { Button } from '../../components/Button';
 import { ConnectionLogo } from '../../components/ConnectionLogo';
 import { Modal } from '../../components/Modal';
-import { MAX_SOURCES, sourceRows } from './autoRunModel';
+import { MAX_SOURCES, OPTION_ERRORS, sourceRows } from './autoRunModel';
 
 const tabs = [
   {
@@ -111,7 +111,7 @@ export function AddSourceDialog({
           <p role="alert" className="m-0 py-2 text-ink-2">
             {reply.error === 'zendesk-reconnect' ? (
               <>
-                Reconnect Zendesk to list views.{' '}
+                {OPTION_ERRORS[reply.error]}{' '}
                 <button
                   type="button"
                   onClick={onOpenConnections}
@@ -121,7 +121,7 @@ export function AddSourceDialog({
                 </button>
               </>
             ) : (
-              reply.error
+              (OPTION_ERRORS[reply.error] ?? reply.error)
             )}
           </p>
         )}

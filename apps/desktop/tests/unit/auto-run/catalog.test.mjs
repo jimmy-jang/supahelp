@@ -9,7 +9,7 @@ import {
 } from '../../../src/main/features/auto-run/ipc.ts';
 import { AutoRunSettingsStore } from '../../../src/main/features/auto-run/settings.ts';
 
-const zendesk = (t, respond) => {
+const zendesk = (t, respond, scope = 'tickets:read users:read') => {
   const seen = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     seen.push({ url: String(url), method: init?.method ?? 'GET' });
@@ -23,7 +23,7 @@ const zendesk = (t, respond) => {
       tokens: {
         access_token: 'fixture-token',
         token_type: 'Bearer',
-        scope: 'tickets:read users:read',
+        scope,
       },
     },
     async () => {},
@@ -58,6 +58,15 @@ test('zendesk listViews maps active views', async (t) => {
 test('zendesk 403 on views asks for reconnect', async (t) => {
   const { remote } = zendesk(t, () => new Response('{}', { status: 403 }));
   await assert.rejects(remote.listViews(), /^Error: zendesk-reconnect$/);
+});
+
+test('zendesk 403 on views with the read scope blames the role', async (t) => {
+  const { remote } = zendesk(
+    t,
+    () => new Response('{}', { status: 403 }),
+    'read tickets:read users:read',
+  );
+  await assert.rejects(remote.listViews(), /^Error: zendesk-views-forbidden$/);
 });
 
 test('zendesk keeps its public error text and the status', async (t) => {
@@ -771,12 +780,14 @@ test('zendesk catalog lists views with the bare subdomain and marks added ones',
     assert.equal((await call('source-options', bad)).ok, false);
 });
 
-test('zendesk 403 reaches the renderer as zendesk-reconnect', async (t) => {
-  const { call } = ipc(t, { views: Error('zendesk-reconnect') });
-  assert.deepEqual(await call('source-options', { kind: 'zendesk-view' }), {
-    ok: false,
-    error: 'zendesk-reconnect',
-  });
+test('zendesk 403 codes reach the renderer as codes', async (t) => {
+  for (const code of ['zendesk-reconnect', 'zendesk-views-forbidden']) {
+    const { call } = ipc(t, { views: Error(code) });
+    assert.deepEqual(await call('source-options', { kind: 'zendesk-view' }), {
+      ok: false,
+      error: code,
+    });
+  }
 });
 
 test('slack catalog lists only channels allowed on the connection', async (t) => {
