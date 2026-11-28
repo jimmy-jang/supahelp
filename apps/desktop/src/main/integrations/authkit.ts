@@ -70,6 +70,7 @@ export class AuthKit {
       await this.openExternal(
         this.sdk.userManagement.getAuthorizationUrl({
           provider: 'authkit',
+          prompt: 'select_account',
           // The web relay at this URL forwards the code to supahelp://auth/callback.
           redirectUri: 'https://www.supahelp.app/auth/callback',
           state,

@@ -94,6 +94,7 @@ const callback = (s) =>
 test('native sign-in uses public-client PKCE, verifies state and rejects callback replay', async () => {
   const s = setup();
   await s.auth.begin();
+  assert.equal(s.opened.searchParams.get('prompt'), 'select_account');
   assert.equal(s.opened.searchParams.get('code_challenge_method'), 'S256');
   assert.equal(
     s.opened.searchParams.get('redirect_uri'),
