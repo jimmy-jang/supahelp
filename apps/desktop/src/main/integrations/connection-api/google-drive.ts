@@ -23,7 +23,7 @@ export function configureGoogleDrive(record: CatalogRecord) {
       'https://www.googleapis.com/auth/drive.readonly',
       'https://www.googleapis.com/auth/drive.file',
     ),
-    extra: { access_type: 'offline', prompt: 'consent' },
+    extra: { access_type: 'offline', prompt: 'select_account consent' },
   };
   const operations: Operation[] = [
     operation(
