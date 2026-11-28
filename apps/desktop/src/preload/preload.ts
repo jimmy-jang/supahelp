@@ -245,6 +245,7 @@ const api: SupahelpApi = {
   },
   getZendesk: () => call('zendesk:status'),
   connectZendesk: (setup) => invoke('zendesk:connect', setup),
+  reconnectZendesk: () => invoke('zendesk:reconnect'),
   disconnectZendesk: () => invoke('zendesk:disconnect'),
   decideZendeskAction: (id, decision) =>
     call('zendesk:decide', { id, decision }),

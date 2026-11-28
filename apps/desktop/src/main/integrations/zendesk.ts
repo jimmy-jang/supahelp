@@ -12,6 +12,8 @@ export type ZendeskRecord = {
   actions: ConnectionAction[];
   site?: string;
   clientId?: string;
+  // The account that chose this site and access; only it may reuse them.
+  setupBy?: string;
   tokens?: OAuthTokens;
   expiresAt?: number;
 };

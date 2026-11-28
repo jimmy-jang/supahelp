@@ -296,6 +296,8 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
     ): () => void;
     getZendesk(): Promise<Reply<Scoped<ZendeskSnapshot>>>;
     connectZendesk(setup: ZendeskSetup): Promise<Reply<ZendeskSnapshot>>;
+    // Signs in again with the stored site and access of this account.
+    reconnectZendesk(): Promise<Reply<ZendeskSnapshot>>;
     disconnectZendesk(): Promise<Reply<void>>;
     decideZendeskAction(
       id: string,

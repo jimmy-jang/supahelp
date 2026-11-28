@@ -157,11 +157,10 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
         onDone={home}
         onSave={(sources) => save({ sources })}
         onConnections={connections}
-        onReconnect={async () =>
-          zendesk
-            ? reconnectZendesk(zendesk)
-            : 'Zendesk connection could not be loaded.'
-        }
+        onReconnect={async () => {
+          const { error, message } = await reconnectZendesk();
+          return error ?? message;
+        }}
       />
     );
 

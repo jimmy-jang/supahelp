@@ -845,12 +845,18 @@ export class AccountService {
       personal = stamp.context.kind === 'personal' && !this.switching;
     const actions = (list: any[]) =>
       list.filter((a) => (a.principal ?? null) === stamp.accountId);
-    const connection = async (
-      capability: string,
-      entry: Record<string, any>,
-    ) => {
+    const connection = async (capability: string, raw: Record<string, any>) => {
+      const { setupBy, setup, ...entry } = raw;
       await this.observe(capability, entry.state === 'connected');
-      if (await this.canManageConnection(capability))
+      const manages = await this.canManageConnection(capability);
+      // A stored setup (Zendesk) goes only to the account that made it; one
+      // saved before setupBy existed, to the account that owns the connection.
+      if (
+        setup &&
+        (setupBy === undefined ? manages : setupBy === stamp.accountId)
+      )
+        entry.setup = setup;
+      if (manages)
         return {
           ...entry,
           actions: actions(entry.actions ?? []),
@@ -908,9 +914,15 @@ export class AccountService {
       );
     } else if (channel.startsWith('linear:'))
       Object.assign(next, await connection('linear', next));
-    else if (channel.startsWith('zendesk:'))
-      Object.assign(next, await connection('zendesk', next));
-    else if (channel.startsWith('connections:'))
+    else if (channel.startsWith('zendesk:')) {
+      const scoped: Record<string, any> = await connection('zendesk', next);
+      delete next.setup;
+      delete next.setupBy;
+      Object.assign(next, scoped);
+      // Someone else's connection never preselects write access.
+      if (scoped.state === 'disconnected' && !scoped.setup)
+        next.access = 'read';
+    } else if (channel.startsWith('connections:'))
       next.connections = await Promise.all(
         (next.connections ?? []).map((entry: Record<string, any>) =>
           connection(`catalog:${entry.id}`, entry),

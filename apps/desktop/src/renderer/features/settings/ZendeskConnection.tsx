@@ -12,7 +12,8 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
   // Starts at the stored access, so a reconnect keeps write access.
   const [picked, setAccess] = useState<string>();
   const access =
-    picked ?? (snapshot?.access === 'write' ? 'Read + changes' : 'Read only');
+    picked ??
+    (snapshot?.setup?.access === 'write' ? 'Read + changes' : 'Read only');
   const [busy, setBusy] = useState(false);
   const connected = snapshot?.state === 'connected';
   const connecting = snapshot?.state === 'connecting';
@@ -21,7 +22,7 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
     setError(undefined);
     try {
       const result = await window.supahelp.connectZendesk({
-        site: (site ?? snapshot?.site ?? '').trim(),
+        site: (site ?? snapshot?.setup?.site ?? snapshot?.site ?? '').trim(),
         access: access === 'Read only' ? 'read' : 'write',
       });
       if (!result.ok) setError(result.error);
@@ -32,11 +33,11 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
     }
   };
   const reconnect = async () => {
-    if (!snapshot) return;
     setBusy(true);
     setError(undefined);
-    const failed = await reconnectZendesk(snapshot);
-    if (failed) setError(failed);
+    // A failed sign-in shows once, as the snapshot's message.
+    const { error } = await reconnectZendesk();
+    if (error) setError(error);
     setBusy(false);
   };
   const disconnect = async () => {
@@ -103,7 +104,7 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
                   aria-label="Zendesk workspace"
                   placeholder="your-team.zendesk.com"
                   autoComplete="off"
-                  value={site ?? snapshot?.site ?? ''}
+                  value={site ?? snapshot?.setup?.site ?? snapshot?.site ?? ''}
                   onChange={(event) => setSite(event.target.value)}
                   disabled={busy}
                 />
@@ -126,7 +127,14 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
                 <Button
                   type="submit"
                   disabled={
-                    !snapshot || busy || !(site ?? snapshot?.site ?? '').trim()
+                    !snapshot ||
+                    busy ||
+                    !(
+                      site ??
+                      snapshot?.setup?.site ??
+                      snapshot?.site ??
+                      ''
+                    ).trim()
                   }
                 >
                   {snapshot?.state === 'error'

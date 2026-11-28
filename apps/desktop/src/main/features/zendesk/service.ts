@@ -134,6 +134,12 @@ export class ZendeskConnector {
       state: this.state,
       access: write ? 'write' : 'read',
       site: this.record.site,
+      ...(this.record.site
+        ? {
+            setup: { site: this.record.site, access: this.record.access },
+            setupBy: this.record.setupBy,
+          }
+        : {}),
       clientId: this.defaultClientId,
       account: this.remote?.user?.name,
       role: this.remote?.user?.role,
@@ -200,6 +206,10 @@ export class ZendeskConnector {
     }
     this.state = 'connected';
     this.message = undefined;
+    // A record saved before setupBy existed: every caller checked that this
+    // account may use the connection, so it is this account's setup.
+    if (this.record.setupBy === undefined && this.accountContext?.principal())
+      this.record.setupBy = this.accountContext.principal()!;
   }
   async connect(setup: ZendeskSetup, guard?: () => void) {
     await this.loaded;
@@ -223,6 +233,7 @@ export class ZendeskConnector {
       this.record.site = site;
       this.record.clientId = clientId;
       this.record.access = setup.access;
+      this.record.setupBy = this.accountContext?.principal() ?? undefined;
       this.state = 'connecting';
       this.publish();
       const epoch = this.epoch;
@@ -244,6 +255,19 @@ export class ZendeskConnector {
       this.connecting = false;
     }
   }
+  // Signs in again with the stored site and access, so a failed or cancelled
+  // attempt never falls back to a blank form or to read-only.
+  async reconnect(guard?: () => void) {
+    await this.loaded;
+    const { site, access, setupBy } = this.record;
+    if (
+      !site ||
+      (this.accountContext &&
+        (setupBy ?? null) !== this.accountContext.principal())
+    )
+      throw Error('Connect Zendesk in Settings → Connections.');
+    return this.connect({ site, access }, guard);
+  }
   async disconnect(guard?: () => void) {
     await this.loaded;
     guard?.();
@@ -256,6 +280,7 @@ export class ZendeskConnector {
       actions: this.record.actions,
       site: this.record.site,
       clientId: this.record.clientId,
+      setupBy: this.record.setupBy,
     };
     this.state = 'disconnected';
     this.message = undefined;

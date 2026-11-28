@@ -10,6 +10,10 @@ export type ZendeskSnapshot = {
   state: 'disconnected' | 'connecting' | 'connected' | 'error';
   access: ConnectionAccess;
   site?: string;
+  // The stored site and access, kept across a failed sign-in, for the account
+  // that chose them (scopeSnapshot drops it for others, and drops setupBy).
+  setup?: ZendeskSetup;
+  setupBy?: string;
   clientId?: string;
   account?: string;
   role?: string;
