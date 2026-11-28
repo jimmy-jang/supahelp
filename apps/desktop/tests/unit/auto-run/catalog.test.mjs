@@ -436,6 +436,21 @@ function ipc(
         dismiss: (caseId, op) => void calls.push(['dismiss', caseId, op]),
         requestKey: (caseId) =>
           caseId === 'manual' ? undefined : 'zd:acme:48213',
+        async insightEvents(op) {
+          calls.push(['insights', op]);
+          return [
+            {
+              caseId: 'a',
+              kind: 'received',
+              at: '2026-11-03T10:00:00.000Z',
+            },
+            {
+              caseId: 'a',
+              kind: 'resolved',
+              at: '2026-11-03T10:05:00.000Z',
+            },
+          ];
+        },
       },
       openExternal: async (url) => void opened.push(url),
       queue: {
@@ -483,6 +498,7 @@ test('auto run IPC rejects other windows and frames', async (t) => {
   assert.deepEqual([...handlers.keys()].sort(), [
     'auto-run:dismiss',
     'auto-run:get',
+    'auto-run:insights',
     'auto-run:open-source',
     'auto-run:resume',
     'auto-run:run',
@@ -607,6 +623,61 @@ test('auto run run, dismiss and resume take {caseId}', async (t) => {
   assert.equal(taken.ok, false);
   assert.match(taken.error, /Changed since/);
   assert.equal(calls.filter(([name]) => name === 'enqueue').length, 1);
+});
+
+const RANGE = {
+  from: '2026-11-02T00:00:00.000Z',
+  to: '2026-11-09T00:00:00.000Z',
+};
+
+test('insights work in the Personal workspace without auto run', async (t) => {
+  const { call, calls, context, signal } = ipc(t, { flag: false });
+  assert.deepEqual(await call('insights', RANGE), {
+    ok: true,
+    value: {
+      resolved: 1,
+      medianToRun: undefined,
+      medianToHandoff: undefined,
+      medianToResolve: 300000,
+      medianToResolveAutoRun: undefined,
+      medianToResolveManual: 300000,
+      reopened: 0,
+      perWeek: [{ week: RANGE.from, resolved: 1 }],
+    },
+  });
+  assert.deepEqual(calls, [['insights', { context, signal }]]);
+});
+
+test('insights are refused in a team workspace', async (t) => {
+  const { call, calls } = ipc(t, { kind: 'team' });
+  assert.deepEqual(await call('insights', RANGE), {
+    ok: false,
+    error: 'Insights is available in your Personal workspace.',
+  });
+  assert.equal(calls.length, 0);
+});
+
+test('insights take a bounded {from, to} range', async (t) => {
+  const { call, calls } = ipc(t);
+  const { from, to } = RANGE;
+  for (const input of [
+    undefined,
+    {},
+    { from },
+    { from, to, x: 1 },
+    { from: 1, to },
+    { from: '2026-11-02', to },
+    { from: '2026-11-02T00:00:00Z', to },
+    { from, to: 'tomorrow' },
+    { from: to, to: from },
+    { from: '2025-11-01T00:00:00.000Z', to },
+  ])
+    assert.deepEqual(await call('insights', input), {
+      ok: false,
+      error: 'invalid-input',
+    });
+  assert.equal(calls.length, 0);
+  assert.equal((await call('insights', { from, to: from })).ok, true);
 });
 
 test('a source link is built only from a valid request key', () => {

@@ -15,6 +15,7 @@ import { publicCaseError } from '../cases/errors.ts';
 import type { CaseService } from '../cases/service.ts';
 import type { Connections } from '../connections/service.ts';
 import type { ZendeskConnector } from '../zendesk/service.ts';
+import { insights } from './insights.ts';
 import type { RunQueue } from './queue.ts';
 import {
   autoRunAvailable,
@@ -38,7 +39,7 @@ type Deps = {
   connections: Pick<Connections, 'slackSource' | 'readForIntake'>;
   cases: Pick<
     CaseService,
-    'run' | 'dismiss' | 'requestKey' | 'operationSignal'
+    'run' | 'dismiss' | 'requestKey' | 'operationSignal' | 'insightEvents'
   >;
   queue: Pick<RunQueue, 'enqueue' | 'resume'>;
   openExternal: (url: string) => Promise<void>;
@@ -65,6 +66,7 @@ const messages: Record<string, string> = {
   unavailable: 'Auto run is not available in this workspace.',
   'zendesk-disconnected': 'Connect Zendesk to list views.',
   'slack-disconnected': 'Connect Slack to list channels.',
+  'insights-personal': 'Insights is available in your Personal workspace.',
 };
 // A case code ('case-changed', 'unknown-case' …) keeps its public message.
 const caseMessage = (error: unknown) => {
@@ -82,6 +84,14 @@ const failure = (error: unknown) => {
         'Auto run could not complete this request.'),
   };
 };
+// A year, with the leap day.
+const MAX_RANGE = 366 * 24 * 60 * 60 * 1000;
+// Exactly the form events are stored in.
+const timestamp = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  Number.isFinite(Date.parse(value)) &&
+  new Date(value).toISOString() === value;
+
 const plain = (value: unknown, keys: string[]) => {
   if (
     !value ||
@@ -206,6 +216,17 @@ export function registerAutoRunIpc(
       if (!url) throw Error('invalid-input');
       await deps.openExternal(url);
     },
+    // Ships to everyone in Personal, with or without Auto run.
+    insights: async (input, _guard, context) => {
+      if (accounts.snapshot().context.context.kind !== 'personal')
+        throw Error('insights-personal');
+      const { from, to } = plain(input, ['from', 'to']);
+      if (!timestamp(from) || !timestamp(to)) throw Error('invalid-input');
+      const span = Date.parse(to) - Date.parse(from);
+      if (span < 0 || span > MAX_RANGE) throw Error('invalid-input');
+      const op = { context, signal: deps.cases.operationSignal() };
+      return insights(await deps.cases.insightEvents(op), from, to);
+    },
     get: () => snapshot(),
     save: async (input) => {
       const next = plain(input, ['model', 'sources', 'version']);
@@ -248,7 +269,8 @@ export function registerAutoRunIpc(
           }
         };
         guard();
-        if (name !== 'get' && !available()) throw Error('unavailable');
+        if (name !== 'get' && name !== 'insights' && !available())
+          throw Error('unavailable');
         const value = await run(
           envelope.input,
           guard,

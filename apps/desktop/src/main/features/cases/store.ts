@@ -585,7 +585,7 @@ export class CaseStore {
       .all(PERSONAL)
       .map((r) => String(r.id));
   }
-  // `from` is included, `to` is not. Oldest first.
+  // `from` is included, `to` is not. Oldest first. A removed case has none.
   events(
     from: string,
     to: string,
@@ -593,7 +593,10 @@ export class CaseStore {
     this.preparePlaybooks();
     return this.db
       .prepare(
-        'SELECT case_id, kind, at FROM case_events WHERE at >= ? AND at < ? ORDER BY at, rowid',
+        `SELECT e.case_id, e.kind, e.at FROM case_events e
+         JOIN cases c ON c.id = e.case_id
+         WHERE c.deleted_at IS NULL AND e.at >= ? AND e.at < ?
+         ORDER BY e.at, e.rowid`,
       )
       .all(from, to)
       .map((r) => ({
@@ -938,7 +941,8 @@ export class CaseStore {
     // Needs schema 6: look the key up first, outside any transaction.
     requestKey?: RequestKey;
   }): number {
-    if (!this.ready) throw Error('case-masking-required');
+    // The 'received' event needs schema 6; migrate outside the transaction.
+    this.preparePlaybooks();
     return this.transaction(() => {
       const next = this.nextNumber(c.workspaceId);
       this.db
@@ -967,6 +971,7 @@ export class CaseStore {
           'INSERT INTO chat_links (chat_id, case_id, attached_at) VALUES (?, ?, ?)',
         )
         .run(c.chatId, c.id, c.at);
+      this.addEvent(c.id, 'received', c.at);
       return next;
     });
   }

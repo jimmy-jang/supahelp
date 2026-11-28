@@ -46,6 +46,7 @@ import {
   NotificationsPage,
 } from './features/collaboration/Notifications';
 import { Onboarding } from './features/onboarding/Onboarding';
+import { InsightsView } from './features/insights/InsightsView';
 import { LocalPlaybookDoc } from './features/playbooks/LocalPlaybookDoc';
 import { FileApprovalCard } from './features/chat/FileApprovalCard';
 import { PlaybookChatCard } from './features/playbooks/PlaybookChatCard';
@@ -1084,6 +1085,9 @@ export function App() {
                 onRenameItem={renameItem}
                 onRemoveItem={removeItem}
               />
+            )}
+            {view.kind === 'insights' && (
+              <InsightsView key={account.context.generation} />
             )}
             {view.kind === 'home' && (
               <Home

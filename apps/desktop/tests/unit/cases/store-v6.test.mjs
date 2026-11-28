@@ -65,7 +65,12 @@ test('fresh database reaches version 6', async (t) => {
 
 test('version 5 database migrates and keeps its cases', async (t) => {
   const s = await setup(t);
-  manual(s.store);
+  s.db.exec(`
+    INSERT INTO cases (id, workspace_id, number, title, status, owner_id,
+      ticket, customer_name, created_at, updated_at)
+    VALUES ('manual', 'personal', 1, 'Typed by a person', 'new', 'local',
+      '', '', '${AT}', '${AT}');
+  `);
   // The schema version 5 left behind, including an already converted Playbook.
   s.db.exec(`
     CREATE TABLE playbooks (id TEXT PRIMARY KEY, version INTEGER NOT NULL, value TEXT NOT NULL);
@@ -134,6 +139,32 @@ test('a manual case is not from a source and has no run fields', async (t) => {
     assert.equal(Object.hasOwn(kase, key), false, key);
 });
 
+test('a manual case writes received when it is created', async (t) => {
+  const s = await setup(t);
+  assert.equal(s.version(), 2);
+  manual(s.store);
+  assert.equal(s.version(), 6);
+  assert.deepEqual(s.store.events(AT, END), [
+    { caseId: 'manual', kind: 'received', at: AT },
+  ]);
+  // The case and its event are written together.
+  s.db.exec(
+    "CREATE TRIGGER boom BEFORE INSERT ON case_events BEGIN SELECT RAISE(ABORT, 'boom'); END",
+  );
+  assert.throws(() => manual(s.store, 'other'), /boom/);
+  assert.equal(s.store.case('other'), undefined);
+});
+
+test('events of a deleted case are not returned', async (t) => {
+  const s = await setup(t);
+  manual(s.store, 'kept');
+  manual(s.store, 'removed');
+  s.store.removeCase('removed', LATER);
+  assert.deepEqual(s.store.events(AT, END), [
+    { caseId: 'kept', kind: 'received', at: AT },
+  ]);
+});
+
 test('resolve and reopen each write one event', async (t) => {
   const s = await setup(t);
   manual(s.store);
@@ -141,11 +172,13 @@ test('resolve and reopen each write one event', async (t) => {
   s.store.setResolved('manual', false, LATER);
   assert.equal(s.store.case('manual').status, 'inv');
   assert.deepEqual(s.store.events(AT, END), [
+    { caseId: 'manual', kind: 'received', at: AT },
     { caseId: 'manual', kind: 'resolved', at: AT },
     { caseId: 'manual', kind: 'reopened', at: LATER },
   ]);
   // Half-open range.
   assert.deepEqual(s.store.events(AT, LATER), [
+    { caseId: 'manual', kind: 'received', at: AT },
     { caseId: 'manual', kind: 'resolved', at: AT },
   ]);
 });
@@ -155,7 +188,11 @@ test('setStatus with event is atomic', async (t) => {
   manual(s.store);
   s.store.setStatus('manual', 'queued', AT, { kind: 'run', actor: 'local' });
   assert.deepEqual(
-    { ...s.db.prepare('SELECT kind, actor, at FROM case_events').get() },
+    {
+      ...s.db
+        .prepare("SELECT kind, actor, at FROM case_events WHERE kind = 'run'")
+        .get(),
+    },
     { kind: 'run', actor: 'local', at: AT },
   );
   s.db.exec(

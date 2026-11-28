@@ -459,6 +459,15 @@ export class CaseService {
     this.claim(caseId, 'dismissed', 'dismissed', op);
   }
 
+  /** Every recorded event of the cases not removed, oldest first. */
+  async insightEvents(op: CaseOperation) {
+    this.personalOnly(op);
+    await this.prepare(op);
+    this.guard(op);
+    // ponytail: reads the whole event table; filter in SQL if it gets slow.
+    return this.store.events('', '9999-12-31T23:59:59.999Z');
+  }
+
   /**
    * For the runner only, never IPC. False when a person has since changed the
    * case: a finishing run must not overwrite that.

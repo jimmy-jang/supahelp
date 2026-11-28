@@ -175,12 +175,15 @@ test('an interrupted additive upgrade rolls back without changing v2 cases', asy
     await rm(dir, { recursive: true, force: true });
   });
   const cases = new CaseService(store, () => {}, state.environment);
-  await cases.create(
-    { id: 'chat', title: 'Retain me', messages: [] },
-    caseOperation(),
-  );
-  const before = store.cases(),
-    db = new DatabaseSync(file);
+  await cases.prepare(caseOperation());
+  const db = new DatabaseSync(file);
+  // A case from before schema 6: creating one now migrates the database.
+  db.exec(`INSERT INTO cases (id, workspace_id, number, title, status,
+      owner_id, ticket, customer_name, created_at, updated_at)
+    VALUES ('old', 'personal', 1, 'Retain me', 'new', 'local', '', '',
+      '2026-11-20', '2026-11-20')`);
+  const before = store.cases();
+  assert.equal(before.length, 1);
   db.exec('CREATE TABLE resolutions (unexpected TEXT)');
   assert.throws(() => store.preparePlaybooks());
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);

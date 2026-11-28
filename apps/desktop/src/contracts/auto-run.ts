@@ -38,7 +38,9 @@ export type InsightsResult = {
   resolved: number;
   medianToRun?: number;
   medianToHandoff?: number;
+  // All cases, then those where Run was clicked and where it never was.
   medianToResolve?: number;
+  medianToResolveAutoRun?: number;
   medianToResolveManual?: number;
   reopened: number;
   perWeek: { week: string; resolved: number }[];
@@ -60,4 +62,9 @@ export type AutoRunApi = {
   resumeAutoRunCase(caseId: string): Promise<Reply<{ status: 'queued' }>>;
   // Opens the case's Zendesk ticket or Slack message in the browser.
   openAutoRunSource(caseId: string): Promise<Reply<void>>;
+  // ISO timestamps. Personal workspace only, with or without Auto run.
+  getInsights(range: {
+    from: string;
+    to: string;
+  }): Promise<Reply<InsightsResult>>;
 };
