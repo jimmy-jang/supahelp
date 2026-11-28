@@ -47,6 +47,7 @@ export function CaseRow({
       <span className="flex items-center gap-1">
         <button
           type="button"
+          aria-label={`Run ${record.title}`}
           disabled={busy}
           className={`${small} bg-ink text-on-ink`}
           onClick={stop('run')}
@@ -68,6 +69,7 @@ export function CaseRow({
     ) : onAct && bucket === 'resume' ? (
       <button
         type="button"
+        aria-label={`Resume ${record.title}`}
         disabled={busy}
         className={`${small} bg-surface text-ink shadow-1`}
         onClick={stop('resume')}

@@ -188,7 +188,7 @@ export function AttachMenu(props: AttachProps) {
     >
       <AttachmentPicker {...props} />
       <p className="m-1 text-meta text-ink-3">
-        You can also drag a case from the sidebar, or paste a case link.
+        You can also paste a case link.
       </p>
     </Popover>
   );

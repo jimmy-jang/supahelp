@@ -1,4 +1,12 @@
+import { Icon } from '../components/Icon';
 import { useAccount } from '../features/accounts/AccountProvider';
+
+// Why an organization's workspaces can't be opened (see Plan & billing).
+const UNAVAILABLE: Partial<Record<string, string>> = {
+  setup: 'Setup not finished',
+  locked: 'Team access is locked',
+  revoked: 'Access removed',
+};
 
 const tile =
   'no-drag relative grid size-9 flex-none place-items-center rounded-[10px] text-[14px] font-semibold shadow-1 disabled:cursor-default disabled:opacity-45';
@@ -42,45 +50,60 @@ export function WorkspaceSwitcher({
       >
         P
       </button>
-      {view?.organizations.map((organization) =>
-        view.workspaces
-          .filter((w) => w.organizationId === organization.id)
-          .map((workspace) => {
-            const on = workspace.id === currentId;
-            const label = `${organization.name} · ${workspace.name}`;
-            return (
-              <button
-                key={workspace.id}
-                type="button"
-                title={label}
-                aria-label={label}
-                aria-current={on || undefined}
-                disabled={
-                  busy || !['active', 'read-only'].includes(organization.access)
-                }
-                className={`${tile} ${tileState(on)}`}
-                onClick={() => {
-                  if (!on)
-                    void select({
-                      kind: 'team',
-                      organizationId: organization.id,
-                      workspaceId: workspace.id,
-                    });
-                }}
-              >
-                {organization.icon ? (
-                  <img
-                    src={organization.icon}
-                    alt=""
-                    className="size-full rounded-[10px] object-cover"
-                  />
-                ) : (
-                  workspace.name[0]?.toUpperCase() || 'W'
-                )}
-              </button>
-            );
-          }),
-      )}
+      {view?.organizations.map((organization) => {
+        const workspaces = view.workspaces.filter(
+          (w) => w.organizationId === organization.id,
+        );
+        // Unavailable organizations stay focusable and say why; a click opens Plan & billing.
+        const blocked = !['active', 'read-only'].includes(organization.access)
+          ? (UNAVAILABLE[organization.access] ?? 'Unavailable')
+          : undefined;
+        return workspaces.map((workspace) => {
+          const on = workspace.id === currentId;
+          const label = `${organization.name} · ${workspace.name}${blocked ? ` · ${blocked}. Opens Plan & billing` : ''}`;
+          return (
+            <button
+              key={workspace.id}
+              type="button"
+              title={label}
+              aria-label={label}
+              aria-current={on || undefined}
+              disabled={busy}
+              className={`${tile} ${tileState(on)} ${blocked ? 'opacity-45' : ''}`}
+              onClick={() => {
+                if (blocked) onBilling();
+                else if (!on)
+                  void select({
+                    kind: 'team',
+                    organizationId: organization.id,
+                    workspaceId: workspace.id,
+                  });
+              }}
+            >
+              {organization.icon ? (
+                <img
+                  src={organization.icon}
+                  alt=""
+                  className="size-full rounded-[10px] object-cover"
+                />
+              ) : (
+                workspace.name[0]?.toUpperCase() || 'W'
+              )}
+              {/* Workspaces of one organization share its icon: add each one's initial. */}
+              {organization.icon && workspaces.length > 1 && (
+                <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-chip bg-surface text-[9px] font-semibold text-ink shadow-1">
+                  {workspace.name[0]?.toUpperCase() || 'W'}
+                </span>
+              )}
+              {blocked && (
+                <span className="absolute -top-1 -right-1 grid size-4 place-items-center rounded-full bg-surface text-ink-2 shadow-1">
+                  <Icon name="lock" size={10} />
+                </span>
+              )}
+            </button>
+          );
+        });
+      })}
       {/* Builds without the account service have no Team to upgrade to. */}
       {snapshot.error?.code !== 'not-configured' && (
         <button

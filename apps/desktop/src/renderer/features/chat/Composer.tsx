@@ -3,7 +3,7 @@ import { parseCaseLink } from '../../../contracts/case-links';
 import type { Attachment, ChatOptions } from '../../../contracts/chat';
 import { Icon } from '../../components/Icon';
 import { useAccount } from '../accounts/AccountProvider';
-import { CASE_DRAG_TYPE, type Case, type Target } from '../cases/types';
+import type { Case, Target } from '../cases/types';
 import type { Playbook } from '../playbooks/types';
 import {
   AttachedChips,
@@ -85,20 +85,7 @@ export function Composer({
     (value.trim().length > 0 || attachments.length > 0) && !busy && !disabled;
 
   return (
-    <div
-      className="flex w-full max-w-[680px] flex-col gap-3 rounded-composer bg-surface pt-3.5 pr-3 pb-2.5 pl-4 shadow-2"
-      onDragOver={(e) => {
-        if (attach && e.dataTransfer.types.includes(CASE_DRAG_TYPE))
-          e.preventDefault();
-      }}
-      onDrop={(e) => {
-        const caseId = e.dataTransfer.getData(CASE_DRAG_TYPE);
-        if (attach && caseId) {
-          e.preventDefault();
-          attach.onAttach({ caseId });
-        }
-      }}
-    >
+    <div className="flex w-full max-w-[680px] flex-col gap-3 rounded-composer bg-surface pt-3.5 pr-3 pb-2.5 pl-4 shadow-2">
       {attach && (
         <AttachedChips
           {...attach}

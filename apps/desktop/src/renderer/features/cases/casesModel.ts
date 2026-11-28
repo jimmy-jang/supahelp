@@ -21,7 +21,7 @@ const GROUPS: [Bucket, string][] = [
   ['running', 'Investigating'],
   ['queued', 'Queued'],
   ['progress', 'In progress'],
-  ['done', 'Resolved today'],
+  ['done', 'Resolved'],
 ];
 export const FILTER_LABELS: Record<CaseFilter, string> = {
   all: 'All open',
@@ -50,28 +50,23 @@ export function bucketOf(c: Shown): Bucket | undefined {
   );
 }
 
-const sameDay = (iso: string, now: Date) =>
-  new Date(iso).toDateString() === now.toDateString();
-
+// "All open" is every group but Resolved; the Resolved filter lists every
+// resolved case, so older ones stay reachable.
 export function groupCases(
   cases: CaseRecord[],
   filter: CaseFilter,
   query: string,
-  now = new Date(),
 ): { status: string; label: string; cases: CaseRecord[] }[] {
   const found = cases.filter((c) =>
     matchesQuery(query, [c.title, c.customer.name, c.ticket]),
   );
-  return GROUPS.filter(([b]) => filter === 'all' || filter === b)
+  return GROUPS.filter(([b]) =>
+    filter === 'all' ? b !== 'done' : filter === b,
+  )
     .map(([status, label]) => ({
       status,
-      label: status === 'done' && filter === 'done' ? 'Resolved' : label,
-      cases: found.filter(
-        (c) =>
-          bucketOf(c) === status &&
-          // ponytail: updatedAt stands in for the resolve time; any later edit counts as today.
-          (status !== 'done' || filter === 'done' || sameDay(c.updatedAt, now)),
-      ),
+      label,
+      cases: found.filter((c) => bucketOf(c) === status),
     }))
     .filter((g) => g.cases.length);
 }

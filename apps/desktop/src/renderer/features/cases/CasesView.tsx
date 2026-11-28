@@ -68,7 +68,8 @@ export function CasesSidebar({
   const attn: CaseFilter[] = ['handoff', 'resume'];
   return (
     <aside
-      aria-label="Cases"
+      // Not "Case…": e2e smokes find the case panel by aria-label^="Case".
+      aria-label="Filter by status"
       className="relative flex w-[248px] flex-none flex-col gap-px overflow-y-auto bg-sidebar px-2 pb-2.5"
     >
       <div className="drag flex h-[52px] flex-none items-center justify-end px-0.5">
@@ -241,13 +242,14 @@ export function CasesView({
   // D16: never "You".
   const me = account.view?.account.name || 'This Mac';
   const byId = new Map(cases.map((c) => [c.id, c]));
+  // Owner filter and search (title, customer, ref, owner and contributor names).
   const allowed = new Set(
-    filterCases(cases, owner, personId, '', people).map((c) => c.id),
+    filterCases(cases, owner, personId, query, people).map((c) => c.id),
   );
   const groups = groupCases(
     records.filter((r) => allowed.has(r.id)),
     filter,
-    query,
+    '',
   );
   const act = async (id: string, action: 'run' | 'dismiss' | 'resume') => {
     if (busy.has(id)) return;

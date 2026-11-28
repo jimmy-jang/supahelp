@@ -38,19 +38,19 @@ test('groups in spec order', () => {
     record('hand', 'handoff'),
     record('new', 'new', { fromSource: true }),
   ];
-  assert.deepEqual(shape(groupCases(cases, 'all', '', now)), [
+  assert.deepEqual(shape(groupCases(cases, 'all', '')), [
     ['New', ['new']],
     ['Handed off', ['hand']],
     ['Resume required', ['res']],
     ['Investigating', ['inv']],
     ['Queued', ['q']],
     ['In progress', ['prog']],
-    ['Resolved today', ['done']],
   ]);
-  assert.deepEqual(shape(groupCases(cases, 'queued', '', now)), [
-    ['Queued', ['q']],
+  assert.deepEqual(shape(groupCases(cases, 'done', '')), [
+    ['Resolved', ['done']],
   ]);
-  assert.deepEqual(groupCases(cases, 'new', 'no match', now), []);
+  assert.deepEqual(shape(groupCases(cases, 'queued', '')), [['Queued', ['q']]]);
+  assert.deepEqual(groupCases(cases, 'new', 'no match'), []);
 });
 
 test('in progress groups every other open status', () => {
@@ -71,10 +71,10 @@ test('in progress groups every other open status', () => {
     // D1: a manual case stored `new` is In progress, not New.
     record('manual-new', 'new'),
   ];
-  assert.deepEqual(shape(groupCases(cases, 'all', '', now)), [
+  assert.deepEqual(shape(groupCases(cases, 'all', '')), [
     ['In progress', [...open, 'manual-new']],
   ]);
-  assert.deepEqual(shape(groupCases(cases, 'progress', '', now)), [
+  assert.deepEqual(shape(groupCases(cases, 'progress', '')), [
     ['In progress', [...open, 'manual-new']],
   ]);
   assert.equal(shownStatus(record('m', 'new')), 'inv');
@@ -97,7 +97,7 @@ test('dismissed never shown', () => {
     'progress',
     'done',
   ])
-    for (const group of groupCases(cases, filter, '', now))
+    for (const group of groupCases(cases, filter, ''))
       assert.ok(!group.cases.some((c) => c.id === 'gone'), filter);
   const counts = countCases(cases);
   assert.equal(counts.all, 1);
@@ -113,7 +113,7 @@ test('search filters by title, customer and ref', () => {
     record('c', 'wcust', { ticket: '#billing-help' }),
   ];
   const ids = (q) =>
-    groupCases(cases, 'all', q, now).flatMap((g) => g.cases.map((c) => c.id));
+    groupCases(cases, 'all', q).flatMap((g) => g.cases.map((c) => c.id));
   assert.deepEqual(ids('  CHARGED '), ['a']);
   assert.deepEqual(ids('brightway'), ['b']);
   assert.deepEqual(ids('#billing'), ['c']);
@@ -121,18 +121,20 @@ test('search filters by title, customer and ref', () => {
   assert.deepEqual(ids('nothing'), []);
 });
 
-test('resolved today shows only cases resolved today; Resolved shows all', () => {
+test('all open leaves out resolved cases; Resolved lists every one', () => {
   const cases = [
     record('today', 'done'),
     record('old', 'done', { updatedAt: '2026-11-27T23:59:00' }),
+    record('open', 'wcust'),
   ];
-  assert.deepEqual(shape(groupCases(cases, 'all', '', now)), [
-    ['Resolved today', ['today']],
+  assert.deepEqual(shape(groupCases(cases, 'all', '')), [
+    ['In progress', ['open']],
   ]);
-  assert.deepEqual(shape(groupCases(cases, 'done', '', now)), [
+  assert.deepEqual(shape(groupCases(cases, 'done', '')), [
     ['Resolved', ['today', 'old']],
   ]);
-  assert.equal(countCases(cases).all, 0);
+  // Counts agree with the rows.
+  assert.equal(countCases(cases).all, 1);
   assert.equal(countCases(cases).done, 2);
 });
 
