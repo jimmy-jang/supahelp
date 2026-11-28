@@ -232,6 +232,7 @@ export function SourcePicker({
   onDone,
   onSave,
   onConnections,
+  onReconnect,
 }: {
   kind: SourceKind;
   settings: AutoRunSettings;
@@ -245,6 +246,9 @@ export function SourcePicker({
   // Resolves true when the settings were saved.
   onSave: (sources: AutoRunSource[]) => Promise<boolean>;
   onConnections: () => void;
+  // A new Zendesk sign-in with the same site and access: an error line, or
+  // undefined once connected.
+  onReconnect: () => Promise<string | undefined>;
 }) {
   const tool = toolOf(kind);
   const unit = tool.unit!;
@@ -253,6 +257,10 @@ export function SourcePicker({
   const [only, setOnly] = useState<'all' | 'added'>('all');
   // Keys, so a selection survives searching and filtering.
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Bumped after a reconnect to list again.
+  const [listing, setListing] = useState(0);
+  const [signingIn, setSigningIn] = useState(false);
+  const [signInError, setSignInError] = useState<string>();
 
   useEffect(() => {
     let active = true;
@@ -271,7 +279,18 @@ export function SourcePicker({
     return () => {
       active = false;
     };
-  }, [kind]);
+  }, [kind, listing]);
+  const reconnect = async () => {
+    setSigningIn(true);
+    setSignInError(undefined);
+    const failed = await onReconnect();
+    setSigningIn(false);
+    if (failed) setSignInError(failed);
+    else {
+      setReply(undefined);
+      setListing((n) => n + 1);
+    }
+  };
 
   const rows = sourceRows(reply?.ok ? reply.value : [], settings, kind);
   const added = rows.filter((row) => row.added).length;
@@ -315,7 +334,6 @@ export function SourcePicker({
           </p>
         </div>
       </div>
-      {notice}
       {!reply && (
         <p role="status" className="m-0 text-ink-2">
           Loading {unit}s…
@@ -324,11 +342,32 @@ export function SourcePicker({
       {error && (
         <p role="alert" className="m-0 text-ink-2">
           {OPTION_ERRORS[error] ?? error}{' '}
-          {error !== 'zendesk-views-forbidden' && (
-            <button type="button" onClick={onConnections} className={linkClass}>
-              Open Connections
-            </button>
+          {error === 'zendesk-reconnect' ? (
+            <Button
+              kind="secondary"
+              disabled={signingIn}
+              onClick={() => void reconnect()}
+            >
+              {signingIn
+                ? 'Finish sign-in in the browser…'
+                : 'Reconnect Zendesk'}
+            </Button>
+          ) : (
+            error !== 'zendesk-views-forbidden' && (
+              <button
+                type="button"
+                onClick={onConnections}
+                className={linkClass}
+              >
+                Open Connections
+              </button>
+            )
           )}
+        </p>
+      )}
+      {signInError && (
+        <p role="alert" className="m-0 text-bad">
+          {signInError}
         </p>
       )}
       {reply?.ok && !reply.value.length && (
@@ -441,8 +480,15 @@ export function SourcePicker({
         </>
       )}
       <div className="sticky bottom-0 -mb-12 flex flex-wrap items-center gap-2 border-t border-line bg-surface pt-3 pb-4">
-        <span role="status" className="flex-1 text-meta text-ink-3">
-          {full ? limitLine : n ? `${n} selected` : `Showing ${shown.length}`}
+        {/* Save errors sit here, in view however long the list is. */}
+        {notice && <div className="basis-full">{notice}</div>}
+        {full && (
+          <p role="status" className="m-0 basis-full text-meta text-ink-2">
+            {limitLine}
+          </p>
+        )}
+        <span className="flex-1 text-meta text-ink-3">
+          {n ? `${n} selected` : `Showing ${shown.length}`}
         </span>
         <Button kind="secondary" onClick={onBack}>
           Cancel

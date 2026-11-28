@@ -29,7 +29,7 @@ import { ModelPicker } from './Models';
 import type { SettingsPage } from './pages';
 import { Card, Group, PageHeader, Pill, Row, ToolTile } from './parts';
 import { useConnections } from './useConnections';
-import { useZendesk } from './useZendesk';
+import { reconnectZendesk, useZendesk } from './useZendesk';
 
 type View =
   | { page: 'home' }
@@ -157,6 +157,11 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
         onDone={home}
         onSave={(sources) => save({ sources })}
         onConnections={connections}
+        onReconnect={async () =>
+          zendesk
+            ? reconnectZendesk(zendesk)
+            : 'Zendesk connection could not be loaded.'
+        }
       />
     );
 

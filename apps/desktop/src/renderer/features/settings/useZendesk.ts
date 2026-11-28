@@ -37,3 +37,19 @@ export function useZendesk() {
   }, [isCurrent]);
   return { snapshot, error, setError };
 }
+
+// A new Zendesk sign-in for the same site and access (main's connect
+// disconnects first). Resolves an error line, or undefined once connected.
+export async function reconnectZendesk(snapshot: ZendeskSnapshot) {
+  try {
+    const reply = await window.supahelp.connectZendesk({
+      site: snapshot.site ?? '',
+      access: snapshot.access,
+    });
+    if (!reply.ok) return reply.error;
+    if (reply.value.state !== 'connected')
+      return reply.value.message ?? 'Zendesk did not connect. Try again.';
+  } catch {
+    return 'Zendesk could not connect. Try again.';
+  }
+}

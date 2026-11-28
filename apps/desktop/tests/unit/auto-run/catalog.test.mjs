@@ -398,6 +398,8 @@ function ipc(
     flag = true,
     connections,
     views = [{ id: 11, title: 'Billing view' }],
+    cancel = new AbortController(),
+    lookupTimeout,
   } = {},
 ) {
   const context = {
@@ -418,7 +420,7 @@ function ipc(
   const forgotten = [];
   const calls = [];
   const opened = [];
-  const signal = new AbortController().signal;
+  const signal = cancel.signal;
   registerAutoRunIpc(
     { handle: (name, run) => handlers.set(name, run) },
     () => ({ webContents }),
@@ -482,6 +484,7 @@ function ipc(
         },
       },
       openExternal: async (url) => void opened.push(url),
+      lookupTimeout,
       queue: {
         enqueue: (caseId) => void calls.push(['enqueue', caseId]),
         async resume(caseId, op) {
@@ -806,6 +809,47 @@ test('zendesk 403 codes reach the renderer as codes', async (t) => {
       error: code,
     });
   }
+});
+
+// One channel_info that never answers, until its signal aborts.
+const slowSlack = (calls) => ({
+  slackSource: () => ({ team: 'T01ABCDE', channels: ['C1', 'C2', 'C3'] }),
+  readForIntake: (_id, _tool, { channel }, signal) => {
+    calls.push(channel);
+    if (channel === 'C1')
+      return Promise.resolve({
+        content: [{ type: 'text', text: '{"channel":{"name":"support"}}' }],
+      });
+    return new Promise((_, reject) =>
+      signal.addEventListener('abort', () => reject(signal.reason)),
+    );
+  },
+});
+
+test('slack names past the lookup limit fall back to IDs', async (t) => {
+  const calls = [];
+  const { call } = ipc(t, { connections: slowSlack(calls), lookupTimeout: 20 });
+  const reply = await call('source-options', { kind: 'slack-channel' });
+  assert.equal(reply.ok, true, reply.error);
+  assert.deepEqual(
+    reply.value.map((o) => o.source.name),
+    ['support', 'C2', 'C3'],
+  );
+  // No lookups after the limit.
+  assert.deepEqual(calls, ['C1', 'C2']);
+});
+
+test('a cancel still stops the slack listing', async (t) => {
+  const cancel = new AbortController();
+  const calls = [];
+  const { call } = ipc(t, { connections: slowSlack(calls), cancel });
+  const started = Date.now();
+  const pending = call('source-options', { kind: 'slack-channel' });
+  setTimeout(() => cancel.abort(), 10);
+  assert.equal((await pending).ok, false);
+  // The cancel, not the 30 s listing limit.
+  assert.ok(Date.now() - started < 5000);
+  assert.deepEqual(calls, ['C1', 'C2']);
 });
 
 test('slack catalog lists only channels allowed on the connection', async (t) => {

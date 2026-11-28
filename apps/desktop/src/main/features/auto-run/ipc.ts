@@ -43,6 +43,8 @@ type Deps = {
   >;
   queue: Pick<RunQueue, 'enqueue' | 'resume'>;
   openExternal: (url: string) => Promise<void>;
+  // Milliseconds of Slack name lookups before the rest show as IDs (tests).
+  lookupTimeout?: number;
 };
 
 // The request's own page, built only from the validated parts of a stored key.
@@ -138,25 +140,32 @@ export function registerAutoRunIpc(
       }),
     );
   };
+  // ponytail: one channel_info per channel; past the lookup limit the rest
+  // show as IDs. A single conversations.list call would name them all.
   const slackOptions = async (signal: AbortSignal) => {
     const slack = deps.connections.slackSource();
     if (!slack) throw Error('slack-disconnected');
+    const lookup = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(deps.lookupTimeout ?? 25000),
+    ]);
     const options: SourceOption[] = [];
     for (const channel of slack.channels) {
       let info: { name?: unknown; is_private?: unknown } = {};
-      try {
-        const result = await deps.connections.readForIntake(
-          'slack',
-          'channel_info',
-          { channel },
-          signal,
-        );
-        const part = result.content.find((part) => part.type === 'text');
-        if (!result.isError && part?.type === 'text')
-          info = JSON.parse(part.text)?.channel ?? {};
-      } catch {
-        /* No channels:read/groups:read grant: show the ID. */
-      }
+      if (!lookup.aborted)
+        try {
+          const result = await deps.connections.readForIntake(
+            'slack',
+            'channel_info',
+            { channel },
+            lookup,
+          );
+          const part = result.content.find((part) => part.type === 'text');
+          if (!result.isError && part?.type === 'text')
+            info = JSON.parse(part.text)?.channel ?? {};
+        } catch {
+          /* No channels:read/groups:read grant, or out of time: the ID. */
+        }
       signal.throwIfAborted();
       const name =
         typeof info.name === 'string' && info.name ? info.name : channel;
@@ -243,11 +252,14 @@ export function registerAutoRunIpc(
       const { kind } = plain(input, ['kind']);
       if (kind !== 'zendesk-view' && kind !== 'slack-channel')
         throw Error('invalid-input');
-      const signal = AbortSignal.timeout(30000);
+      // A person's click, so a cancel stops it; Slack ends with IDs instead.
+      const cancel = deps.cases.operationSignal();
       const options =
         kind === 'zendesk-view'
-          ? await zendeskOptions(signal)
-          : await slackOptions(signal);
+          ? await zendeskOptions(
+              AbortSignal.any([cancel, AbortSignal.timeout(30000)]),
+            )
+          : await slackOptions(cancel);
       guard();
       return options;
     },

@@ -3,13 +3,16 @@ import { Button } from '../../components/Button';
 import { Select } from '../../components/controls';
 import type { CatalogTool } from '../../fixtures/connections';
 import { Abilities, abilitiesFrom, Card, Group, Note, Row, Tag } from './parts';
-import { useZendesk } from './useZendesk';
+import { reconnectZendesk, useZendesk } from './useZendesk';
 
 // Zendesk's detail page body: workspace sign-in or account, then what it can read and change.
 export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
   const { snapshot, error, setError } = useZendesk();
   const [site, setSite] = useState<string>();
-  const [access, setAccess] = useState('Read only');
+  // Starts at the stored access, so a reconnect keeps write access.
+  const [picked, setAccess] = useState<string>();
+  const access =
+    picked ?? (snapshot?.access === 'write' ? 'Read + changes' : 'Read only');
   const [busy, setBusy] = useState(false);
   const connected = snapshot?.state === 'connected';
   const connecting = snapshot?.state === 'connecting';
@@ -27,6 +30,14 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
     } finally {
       setBusy(false);
     }
+  };
+  const reconnect = async () => {
+    if (!snapshot) return;
+    setBusy(true);
+    setError(undefined);
+    const failed = await reconnectZendesk(snapshot);
+    if (failed) setError(failed);
+    setBusy(false);
   };
   const disconnect = async () => {
     try {
@@ -51,6 +62,9 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
                 <Tag>
                   {snapshot.access === 'read' ? 'Read only' : 'Read + changes'}
                 </Tag>
+                <Button kind="secondary" disabled={busy} onClick={reconnect}>
+                  Reconnect
+                </Button>
                 <Button kind="ghost" onClick={disconnect}>
                   Disconnect Zendesk
                 </Button>
