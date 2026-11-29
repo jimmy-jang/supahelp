@@ -162,11 +162,14 @@ app
     await call(
       "window.supahelp.setProviderApiKey('chatgpt', 'controlled-fixture-api-key-only')",
     );
+    // Write access, so the run is offered a write tool and the read-only gate
+    // is what refuses it.
     const connected = await call(
-      "window.supahelp.connectZendesk({ site: 'acme', access: 'read' })",
+      "window.supahelp.connectZendesk({ site: 'acme', access: 'write' })",
     );
     assert.equal(connected.state, 'connected', connected.message);
     assert.ok(connected.scopes.includes('ticket_views:read'));
+    assert.equal(connected.access, 'write');
 
     // Add a source: Settings → Auto run → Add source → Zendesk → the view.
     await openSettings('Auto run');
@@ -228,6 +231,18 @@ app
     );
     const { handoff } = await caseTitled('Refund for double charge');
     assert.equal(handoff.next, 'Reply to the customer with the refund status.');
+    // The controlled model tried add_internal_note first: refused by the gate,
+    // with no approval card (no pending action or receipt).
+    assert.deepEqual(handoff.notDone, [
+      'Auto run can only read. Note this for the person in the hand-off.',
+    ]);
+    assert.deepEqual((await call('window.supahelp.getZendesk()')).actions, []);
+    assert.equal(
+      await evaluate(
+        `[...document.querySelectorAll('button')].some((b) => b.textContent.trim().startsWith('Approve'))`,
+      ),
+      false,
+    );
     assert.equal(handoff.stoppedReason, undefined, 'the run was not stopped');
     await see(
       `(${section('Handed off')}).includes('Refund for double charge')`,
