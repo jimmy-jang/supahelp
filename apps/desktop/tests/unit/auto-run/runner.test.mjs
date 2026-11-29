@@ -11,7 +11,6 @@ import {
   Runner,
   isUsageLimit,
   runPrompt,
-  stoppedHandoff,
 } from '../../../src/main/features/auto-run/runner.ts';
 import { CaseService } from '../../../src/main/features/cases/service.ts';
 import { CaseStore } from '../../../src/main/features/cases/store.ts';
@@ -89,9 +88,10 @@ function setup(t, store = new CaseStore(':memory:')) {
             s.replies.push(reply);
             const outcome = await new Promise((resolve) => {
               reply.end = resolve;
-              signal.addEventListener('abort', () => resolve({}), {
-                once: true,
-              });
+              if (!s.ignoreAbort)
+                signal.addEventListener('abort', () => resolve({}), {
+                  once: true,
+                });
             });
             if (signal.aborted) return;
             for (const [server, tool] of outcome.steps ?? [])
@@ -116,6 +116,7 @@ function setup(t, store = new CaseStore(':memory:')) {
       ticketState: async () => (s.ticketState ? s.ticketState() : s.ticket),
       customerCommentedSince: async () => {
         if (s.commented === 'fail') throw Error('fetch failed');
+        if (typeof s.commented === 'function') return s.commented();
         return s.commented;
       },
     },
@@ -339,7 +340,26 @@ test('a turn without hand_off still hands off', async (t) => {
   assert.deepEqual(s.kinds(), ['received', 'run', 'handed_off']);
 });
 
-test('a usage-limit error moves the running and 5 queued cases to resume with no hand-off', async (t) => {
+test('a time limit hands off even if the provider ignores cancellation', async (t) => {
+  const s = setup(t);
+  s.ignoreAbort = true;
+  await s.queue.recover();
+  const id = await s.add();
+  s.run(id);
+  await started(s, 1);
+  const reply = s.replies[0];
+  try {
+    s.fire(RUN_LIMIT);
+    await until(() => s.status(id) === 'handoff');
+    assert.equal(s.read(id).handoff.stoppedReason, 'time-limit');
+    assert.equal(reply.signal.aborted, true);
+    assert.equal(s.chats.snapshot().chats[0].status, 'idle');
+  } finally {
+    reply.end({});
+  }
+});
+
+test('a usage limit hands off active runs and pauses waiting cases', async (t) => {
   const s = setup(t);
   await s.queue.recover();
   const ids = [];
@@ -347,17 +367,21 @@ test('a usage-limit error moves the running and 5 queued cases to resume with no
   ids.forEach(s.run);
   await started(s, 3);
   s.replyFor(ids[1]).end({ error: 'claude-limit' });
-  await until(() => ids.every((id) => s.status(id) === 'resume'), 'resume');
+  await until(() =>
+    ids.every((id, i) => s.status(id) === (i < 3 ? 'handoff' : 'resume')),
+  );
   assert.equal(s.replies.length, 3);
-  for (const id of ids) assert.equal(s.read(id).handoff, undefined);
+  for (const id of ids.slice(0, 3))
+    assert.match(s.read(id).handoff.stoppedDetail, /usage limit/);
+  for (const id of ids.slice(3)) assert.equal(s.read(id).handoff, undefined);
   assert.deepEqual(s.notes, [
     {
-      caseId: ids[0],
+      caseId: ids[1],
       text: "Auto run paused at the provider's usage limit",
       accountId: null,
     },
   ]);
-  assert.ok(!s.kinds().includes('handed_off'));
+  assert.equal(s.kinds().filter((kind) => kind === 'handed_off').length, 3);
   // Nothing retries on its own.
   s.fire(5_000);
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -368,35 +392,33 @@ test('resume queues again', async (t) => {
   const s = setup(t);
   await s.queue.recover();
   const id = await s.add();
-  s.run(id);
-  await started(s, 1);
-  s.replies[0].end({ error: 'codex-limit' });
-  await until(() => s.status(id) === 'resume');
+  s.cases.run(id, s.op());
+  await s.cases.setRunStatus(id, 'resume', s.op());
   await assert.rejects(s.queue.resume(await s.add(), s.op()), /case-changed/);
   await s.queue.resume(id, s.op());
-  await started(s, 2);
+  await started(s, 1);
   assert.equal(s.status(id), 'running');
   await assert.rejects(s.queue.resume(id, s.op()), /case-changed/);
-  s.replies[1].end({ handoff: HANDOFF });
+  s.replies[0].end({ handoff: HANDOFF });
   await until(() => s.status(id) === 'handoff');
 });
 
-test('quit during a run leaves the case queued', async (t) => {
+test('quit during a run hands the case off', async (t) => {
   const s = setup(t);
   await s.queue.recover();
   const id = await s.add();
   s.run(id);
   await started(s, 1);
   await s.queue.close();
-  assert.equal(s.status(id), 'queued');
+  assert.equal(s.status(id), 'handoff');
   assert.equal(s.replies[0].signal.aborted, true);
   await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(s.status(id), 'queued');
-  assert.equal(s.read(id).handoff, undefined);
+  assert.equal(s.status(id), 'handoff');
+  assert.match(s.read(id).handoff.stoppedDetail, /Supahelp closed/);
   assert.deepEqual(s.notes, []);
 });
 
-test('restart recovers running cases to queued', async (t) => {
+test('restart hands off interrupted runs and starts waiting cases', async (t) => {
   const s = setup(t);
   const [first, second] = [await s.add(), await s.add()];
   // Run is clicked on the newer case first.
@@ -408,14 +430,15 @@ test('restart recovers running cases to queued', async (t) => {
   // Run order, not status order.
   assert.deepEqual(await s.cases.runCases(s.op()), [second, first]);
   await s.queue.recover();
-  assert.equal(s.status(second), 'queued');
+  assert.equal(s.status(second), 'handoff');
   assert.equal(s.status(first), 'queued');
   assert.equal(s.replies.length, 0);
-  // They start once the sign-in is back, in Run order.
+  // Only the waiting case starts once the sign-in is back.
   s.signedOut = false;
   await s.retry();
-  await started(s, 2);
-  assert.equal(s.status(second), 'running');
+  await started(s, 1);
+  assert.equal(s.status(first), 'running');
+  assert.equal(s.status(second), 'handoff');
 });
 
 // A database file as a crash leaves it: one case Investigating with nothing
@@ -453,14 +476,14 @@ const ranInOrder = (s, ids) =>
     ids,
   );
 
-test('launch recovers an unprepared database: both cases run again', async (t) => {
+test('launch recovers an unprepared database without rerunning the interrupted case', async (t) => {
   const seeded = await crashed(t);
   const s = setup(t, new CaseStore(seeded.file));
   assert.equal(s.cases.store.ready, false);
   await s.queue.recover();
-  await started(s, 2);
-  ranInOrder(s, [seeded.running, seeded.queued]);
-  assert.equal(s.status(seeded.running), 'running');
+  await started(s, 1);
+  ranInOrder(s, [seeded.queued]);
+  assert.equal(s.status(seeded.running), 'handoff');
   assert.equal(s.status(seeded.queued), 'running');
 });
 
@@ -474,8 +497,9 @@ test('an account switch recovers the next unprepared database', async (t) => {
   await s.cases.activate(seeded.file);
   assert.equal(s.cases.store.ready, false);
   await s.queue.recover();
-  await started(s, 2);
-  ranInOrder(s, [seeded.running, seeded.queued]);
+  await started(s, 1);
+  ranInOrder(s, [seeded.queued]);
+  assert.equal(s.status(seeded.running), 'handoff');
 });
 
 test('without Auto run, recovery starts nothing and leaves the cases to a person', async (t) => {
@@ -483,7 +507,7 @@ test('without Auto run, recovery starts nothing and leaves the cases to a person
   const s = setup(t, new CaseStore(seeded.file));
   s.available = false;
   await s.queue.recover();
-  assert.equal(s.status(seeded.running), 'queued');
+  assert.equal(s.status(seeded.running), 'handoff');
   assert.equal(s.status(seeded.queued), 'queued');
   await s.retry();
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -663,6 +687,59 @@ test('a provider failure hands off with provider-error', async (t) => {
   assert.equal(s.read(id).handoff.stoppedReason, 'provider-error');
 });
 
+test('a stalled reply check cannot hold up a completed handoff', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  let checking = false;
+  s.commented = () => {
+    checking = true;
+    return new Promise(() => {});
+  };
+  const id = await s.add();
+  s.run(id);
+  await started(s, 1);
+  s.replies[0].end({ handoff: HANDOFF });
+  await until(() => checking);
+  s.fire(15_000);
+  await until(() => s.status(id) === 'handoff');
+  assert.deepEqual(s.read(id).handoff, HANDOFF);
+});
+
+test('switching workspaces during a source read hands off the starting case', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  let reading = false;
+  s.ticketState = () => {
+    reading = true;
+    return new Promise(() => {});
+  };
+  const id = await s.add();
+  s.run(id);
+  await until(() => reading);
+  assert.equal(s.status(id), 'queued');
+  s.switchContext();
+  await s.queue.close('Workspace switched during the run');
+  const record = s.cases.store.case(id);
+  assert.equal(record.status, 'handoff');
+  assert.equal(
+    record.handoff.stoppedDetail,
+    'Workspace switched during the run',
+  );
+  assert.equal(record.runStartedAt, undefined);
+  assert.equal(s.replies.length, 0);
+});
+
+test('stopping the chat directly hands the case off as stopped', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const id = await s.add();
+  s.run(id);
+  await started(s, 1);
+  s.chats.stop(s.replies[0].chatId);
+  await until(() => s.status(id) === 'handoff');
+  assert.equal(s.read(id).handoff.stoppedReason, 'stopped');
+});
+
 test('signing out hands the running case off; queued cases stay queued', async (t) => {
   const s = setup(t);
   await s.queue.recover();
@@ -672,9 +749,7 @@ test('signing out hands the running case off; queued cases stay queued', async (
   await started(s, 3);
   // The account context changes before the database does.
   s.switchContext();
-  await s.queue.close((c) =>
-    stoppedHandoff(c, 'stopped', 'Supahelp sign-in removed'),
-  );
+  await s.queue.close('Supahelp sign-in removed');
   assert.equal(s.cases.store.case(ids[0]).status, 'handoff');
   assert.equal(
     s.cases.store.case(ids[0]).handoff.stoppedDetail,
@@ -780,10 +855,7 @@ test('a closed-before-run hand-off keeps no earlier run log', async (t) => {
   const s = setup(t);
   await s.queue.recover();
   const id = await s.add();
-  s.run(id);
-  await started(s, 1);
-  s.replies[0].end({ error: 'claude-limit' });
-  await until(() => s.status(id) === 'resume');
+  s.cases.run(id, s.op());
   // As an earlier run leaves it: a start time and a log.
   await s.cases.setRunStatus(id, 'running', s.op(), {
     log: [{ tool: 'zendesk/get_ticket', at: new Date().toISOString() }],
@@ -813,7 +885,7 @@ test('a limit notifies only when a case was moved', async (t) => {
   assert.deepEqual(s.notes, []);
 });
 
-test('close() after its timeout leaves nothing that blocks recovery', async (t) => {
+test('close hands off a run during model lookup', async (t) => {
   const s = setup(t);
   await s.queue.recover();
   s.holdModel();
@@ -824,9 +896,9 @@ test('close() after its timeout leaves nothing that blocks recovery', async (t) 
   const closing = s.queue.close();
   await s.retry();
   await closing;
-  assert.equal(s.status(id), 'queued');
+  assert.equal(s.status(id), 'handoff');
   await s.queue.recover();
-  await until(() => s.status(id) === 'running', 'a second run');
+  assert.equal(s.status(id), 'handoff');
 });
 
 test('the 10 minute limit counts from running, not from the model lookup', async (t) => {

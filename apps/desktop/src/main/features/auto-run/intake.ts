@@ -65,12 +65,13 @@ const slackRequest = (
   source: Channel,
   message: SlackMessage,
   own: string | undefined,
+  allowOwnSlackPosts: boolean,
 ) => {
   if (
     (message.thread_ts && message.thread_ts !== message.ts) ||
     message.bot_id ||
     (message.subtype && message.subtype !== 'file_share') ||
-    message.user === own
+    (!allowOwnSlackPosts && message.user === own)
   )
     return;
   const text =
@@ -100,6 +101,7 @@ type Deps = {
   settings: Pick<AutoRunSettingsStore, 'get'>;
   zendesk: Pick<ZendeskConnector, 'status' | 'snapshot' | 'viewTickets'>;
   connections: Pick<Connections, 'status' | 'slackSource' | 'readForIntake'>;
+  allowOwnSlackPosts?: boolean;
   available: () => boolean;
   now: () => number;
   // Returns the cancel function.
@@ -372,6 +374,7 @@ export class Intake {
         ? saved
         : { latest: undefined, newest: cursor, skipped: 0 };
     const own = this.deps.connections.slackSource()?.user;
+    const allowOwnSlackPosts = this.deps.allowOwnSlackPosts ?? false;
     for (let page = 0; page < SLACK_PAGES; page++) {
       const { messages, more } = await this.history(
         source,
@@ -381,7 +384,7 @@ export class Intake {
       check();
       for (const message of messages) {
         if (message.ts > newest) newest = message.ts;
-        const request = slackRequest(source, message, own);
+        const request = slackRequest(source, message, own, allowOwnSlackPosts);
         if (!request) continue;
         const at = Math.floor(Number(message.ts) * 1000);
         if (at >= now - CATCH_UP)

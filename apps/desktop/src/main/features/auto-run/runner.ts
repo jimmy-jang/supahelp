@@ -11,18 +11,21 @@ import { zendeskSubdomain } from '../../integrations/zendesk.ts';
 import { storedCaseMarkdown } from '../cases/markdown.ts';
 import type { CaseOperation, CaseService } from '../cases/service';
 import { isPublicChatError, type ChatService } from '../chat/service.ts';
-import { readOnlyChats } from '../connections/actions.ts';
 import type { Connections } from '../connections/service';
 import type { ZendeskConnector } from '../zendesk/service';
 import type { AutoRunSettingsStore } from './settings.ts';
 
-export type RunResult =
-  | { kind: 'handoff'; handoff: Handoff; log?: RunLogItem[] }
-  | { kind: 'limit' };
+export type RunResult = {
+  kind: 'handoff' | 'limit';
+  handoff: Handoff;
+  log?: RunLogItem[];
+};
 
 export const RUN_LIMIT = 10 * 60_000;
 // How often a run checks that its source, connection and sign-in are still there.
 export const CHECK_EVERY = 5_000;
+export const USAGE_LIMIT_DETAIL = 'Stopped at the provider’s usage limit';
+const SOURCE_READ_LIMIT = 15_000;
 const TAIL = '\n\nInvestigate with read-only tools. Call hand_off when done.';
 const MAX_PROMPT = 12000;
 const MAX_LOG = 100;
@@ -130,7 +133,7 @@ export class Runner {
   ): Promise<string | undefined> {
     const { deps } = this;
     const running = !!selection;
-    if (!running && !deps.available()) return 'Auto run is not available';
+    if (!deps.available()) return 'Auto run is not available';
     const ref = parseRequestKey(deps.cases.requestKey(caseId, op));
     const sources = deps.settings.get().sources;
     if (ref?.kind === 'zendesk') {
@@ -177,7 +180,7 @@ export class Runner {
       return `${provider(model.provider)} sign-in removed`;
   }
 
-  /** Runs one queued case to a hand-off or a limit. Throws only when aborted. */
+  /** Runs one queued case until it can hand off. */
   async runOne(caseId: string, signal: AbortSignal): Promise<RunResult> {
     const { deps } = this;
     const base = deps.op();
@@ -188,11 +191,12 @@ export class Runner {
       handoff: h,
       ...(log?.length ? { log } : {}),
     });
-    // 1. Closed before it runs: skip the model.
-    const closed = await this.closed(ref, signal);
+    // Closed before it runs: skip the model.
+    const closed = await this.sourceRead(signal, (readSignal) =>
+      this.closed(ref, readSignal),
+    );
     signal.throwIfAborted();
     if (closed) return handoff(stoppedHandoff(undefined, 'closed', closed));
-    // 2.
     const startedAt = deps.now();
     if (!(await deps.cases.setRunStatus(caseId, 'running', op)))
       throw Error('case-changed');
@@ -218,17 +222,16 @@ export class Runner {
       signal.throwIfAborted();
       if (stop || !selection) throw Error('run-stopped');
       const c = deps.cases.read(caseId, op);
-      // 3.
       const run = deps.chats.startBackground({
         text: runPrompt(c, ref),
         options: { selection },
         caseId,
         // Only the first hand-off counts.
         handOff: async (h) => {
-          given ??= h;
+          if (!signal.aborted && !stop) given ??= h;
         },
         step: (server, tool) => {
-          if (log.length < MAX_LOG)
+          if (!signal.aborted && !stop && log.length < MAX_LOG)
             log.push({
               tool: `${server}/${tool}`,
               at: iso(deps.now()),
@@ -236,9 +239,7 @@ export class Runner {
             });
         },
       });
-      // 4. startBackground adds it before any tool exists; kept explicit.
-      readOnlyChats.add(run.id);
-      // 5. The chat may already be gone, for example after a workspace switch.
+      // The chat may already be gone, for example after a workspace switch.
       halt = () => {
         try {
           deps.chats.stop(run.id);
@@ -248,14 +249,15 @@ export class Runner {
       };
       outcome = await new Promise<unknown>((resolve) => {
         const end = (reason: NonNullable<typeof stop>) => {
+          if (finished) return;
           stop ??= reason;
           halt();
         };
-        const cancels: (() => void)[] = [];
+        let cancelCheck = () => {};
         let finished = false;
         const finish = (value: unknown) => {
           finished = true;
-          cancels.forEach((cancel) => cancel());
+          cancelCheck();
           signal.removeEventListener('abort', aborted);
           resolve(value);
         };
@@ -271,17 +273,15 @@ export class Runner {
         signal.addEventListener('abort', aborted, { once: true });
         const check = () => {
           if (finished) return;
-          cancels.push(
-            deps.setTimer(() => {
-              void Promise.resolve()
-                .then(() => this.missing(caseId, deps.op(), selection))
-                .then(
-                  (detail) =>
-                    detail ? end({ reason: 'stopped', detail }) : check(),
-                  () => check(),
-                );
-            }, CHECK_EVERY),
-          );
+          cancelCheck = deps.setTimer(() => {
+            void Promise.resolve()
+              .then(() => this.missing(caseId, op, selection))
+              .then(
+                (detail) =>
+                  detail ? end({ reason: 'stopped', detail }) : check(),
+                () => check(),
+              );
+          }, CHECK_EVERY);
         };
         check();
       });
@@ -294,7 +294,7 @@ export class Runner {
     signal.throwIfAborted();
     const c = (() => {
       try {
-        return deps.cases.read(caseId, deps.op());
+        return deps.cases.read(caseId, op);
       } catch {
         return undefined;
       }
@@ -303,20 +303,49 @@ export class Runner {
     if (given) result = given;
     else if (stop) result = stoppedHandoff(c, stop.reason, stop.detail);
     else if (outcome === undefined) result = stoppedHandoff(c, 'no-detail');
-    else if (isUsageLimit(outcome)) return { kind: 'limit' };
+    else if (isUsageLimit(outcome))
+      return {
+        ...handoff(stoppedHandoff(c, 'stopped', USAGE_LIMIT_DETAIL), log),
+        kind: 'limit',
+      };
     else if (outcome instanceof Error && outcome.message === 'reply-stopped') {
       // Stopped outside this runner, for example a model sign-out.
-      const detail = await Promise.resolve()
-        .then(() => this.missing(caseId, deps.op(), selection))
-        .catch(() => undefined);
-      result = detail
-        ? stoppedHandoff(c, 'stopped', detail)
-        : stoppedHandoff(c, 'provider-error');
+      const detail = await this.sourceRead(signal, () =>
+        this.missing(caseId, op, selection).catch(() => undefined),
+      );
+      result = stoppedHandoff(c, 'stopped', detail);
     } else result = stoppedHandoff(c, 'provider-error');
-    const note = await this.customerReplied(ref, startedAt);
+    const note = await this.sourceRead(signal, (readSignal) =>
+      this.customerReplied(ref, startedAt, readSignal),
+    );
+    signal.throwIfAborted();
     if (note)
       result = { ...result, found: [note, ...result.found].slice(0, 10) };
     return handoff(result, log);
+  }
+
+  // Source lookups can wait on connection setup as well as the request itself.
+  private async sourceRead(
+    signal: AbortSignal,
+    read: (signal: AbortSignal) => Promise<string | undefined>,
+  ): Promise<string | undefined> {
+    const timeout = new AbortController();
+    const reading = AbortSignal.any([signal, timeout.signal]);
+    reading.throwIfAborted();
+    const cancel = this.deps.setTimer(() => timeout.abort(), SOURCE_READ_LIMIT);
+    let interrupted = () => {};
+    try {
+      return await Promise.race([
+        new Promise<undefined>((resolve) => {
+          interrupted = () => resolve(undefined);
+          reading.addEventListener('abort', interrupted, { once: true });
+        }),
+        read(reading),
+      ]);
+    } finally {
+      cancel();
+      reading.removeEventListener('abort', interrupted);
+    }
   }
 
   // The detail line when the request was closed or deleted; a failed read runs.
@@ -372,8 +401,8 @@ export class Runner {
   private async customerReplied(
     ref: RequestRef | undefined,
     startedAt: number,
+    signal: AbortSignal,
   ): Promise<string | undefined> {
-    const signal = AbortSignal.timeout(15_000);
     try {
       if (ref?.kind === 'zendesk') {
         if (

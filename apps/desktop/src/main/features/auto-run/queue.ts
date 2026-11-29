@@ -1,8 +1,10 @@
 import type { ContextStamp } from '../../../contracts/accounts';
-import type { CaseRecord } from '../../../contracts/cases';
-import type { Handoff } from '../../../contracts/auto-run';
 import type { CaseOperation, CaseService } from '../cases/service';
-import type { RunResult } from './runner.ts';
+import {
+  stoppedHandoff,
+  USAGE_LIMIT_DETAIL,
+  type RunResult,
+} from './runner.ts';
 
 export const SLOTS = 3;
 // ponytail: a case waiting for a missing source, connection or sign-in is
@@ -24,7 +26,11 @@ type Deps = {
   setTimer: (run: () => void, ms: number) => () => void;
 };
 
-type Live = { controller: AbortController; settled?: Promise<void> };
+type Live = {
+  controller: AbortController;
+  settled?: Promise<void>;
+  finishing?: boolean;
+};
 
 /** Runs queued cases, 3 at a time, in the order Run was clicked. */
 export class RunQueue {
@@ -72,8 +78,8 @@ export class RunQueue {
   }
 
   /**
-   * Opens the queue in the current personal context. Every `running` case
-   * with no live run, and every `queued` one, is queued again in Run order.
+   * Opens the personal queue. Interrupted runs hand off; waiting cases start
+   * in Run order.
    */
   async recover(): Promise<void> {
     let context = this.deps.context();
@@ -85,7 +91,9 @@ export class RunQueue {
     const ids = await this.deps.cases.runCases(this.op(context));
     if (this.context !== context) return;
     const lost = ids.filter((id) => !this.live.has(id));
-    this.deps.cases.releaseRuns(lost);
+    this.deps.cases.releaseRuns(lost, (c) =>
+      stoppedHandoff(c, 'stopped', 'Supahelp closed during the run'),
+    );
     for (const id of lost)
       if (!this.waiting.includes(id)) this.waiting.push(id);
     this.pump();
@@ -102,38 +110,31 @@ export class RunQueue {
     this.enqueue(caseId);
   }
 
-  /** At a usage limit: running and queued cases go to `resume`. */
-  pauseForLimit(): void {
-    const context = this.context;
-    if (!context) return;
-    const ids = [...this.live.keys(), ...this.waiting];
+  /** Stop active runs and hold the requests that were still waiting. */
+  private async pauseForLimit(context: ContextStamp) {
+    const waiting = this.waiting;
     this.waiting = [];
-    // Their results are dropped; a run aborted here never hands off.
-    for (const live of this.live.values()) live.controller.abort();
-    void (async () => {
-      let moved: string | undefined;
-      for (const id of ids)
-        if (
-          await this.deps.cases
-            .setRunStatus(id, 'resume', this.op(context))
-            .catch(() => false)
-        )
-          moved ??= id;
-      if (moved)
-        this.deps.notify(
-          moved,
-          "Auto run paused at the provider's usage limit",
-          context.accountId,
-        );
-    })();
+    const op = this.op(context);
+    const active = [...this.live].filter(
+      ([, run]) => !run.finishing && !run.controller.signal.aborted,
+    );
+    await Promise.allSettled([
+      ...active.map(async ([id, run]) => {
+        run.controller.abort();
+        const record = this.deps.cases.read(id, op);
+        await this.deps.cases.setRunStatus(id, 'handoff', op, {
+          handoff: stoppedHandoff(record, 'stopped', USAGE_LIMIT_DETAIL),
+        });
+      }),
+      ...waiting.map((id) => this.deps.cases.setRunStatus(id, 'resume', op)),
+    ]);
   }
 
   /**
-   * Quit or an account switch. Stops the runs and puts their cases back in
-   * the queue, or hands them off with `handoff` (the Supahelp sign-in was
-   * removed). Call it before the personal database closes or switches.
+   * Quit or an account switch. Hand off active runs before their personal
+   * database closes or switches. Cases still waiting stay queued.
    */
-  async close(handoff?: (c: CaseRecord) => Handoff): Promise<void> {
+  async close(detail = 'Supahelp closed during the run'): Promise<void> {
     this.context = undefined;
     this.cancelRetry?.();
     this.waiting = [];
@@ -153,7 +154,8 @@ export class RunQueue {
       if (this.live.get(id) === run) this.live.delete(id);
     this.deps.cases.releaseRuns(
       live.map(([id]) => id),
-      handoff,
+      (c) => stoppedHandoff(c, 'stopped', detail),
+      true,
     );
   }
 
@@ -216,17 +218,23 @@ export class RunQueue {
       .runOne(id, signal)
       .then(async (result) => {
         if (!current()) return;
-        if (result.kind === 'limit') return this.pauseForLimit();
+        run.finishing = true;
+        const paused =
+          result.kind === 'limit' ? this.pauseForLimit(context) : undefined;
         const { handoff, log } = result;
-        if (
-          await this.deps.cases.setRunStatus(id, 'handoff', this.op(context), {
-            handoff,
-            log,
-          })
-        )
+        const applied = await this.deps.cases.setRunStatus(
+          id,
+          'handoff',
+          this.op(context),
+          { handoff, log },
+        );
+        await paused;
+        if (applied && current())
           this.deps.notify(
             id,
-            `${this.deps.cases.read(id, this.op(context)).title} is handed off`,
+            result.kind === 'limit'
+              ? "Auto run paused at the provider's usage limit"
+              : `${this.deps.cases.read(id, this.op(context)).title} is handed off`,
             context.accountId,
           );
       })
@@ -237,17 +245,22 @@ export class RunQueue {
             ['case-changed', 'unknown-case'].includes(error.message))
         )
           return;
-        // Never leave a case Investigating with nothing running it.
-        await this.deps.cases
-          .setRunStatus(id, 'handoff', this.op(context), {
-            handoff: {
-              found: [],
-              notDone: [],
-              next: 'The run could not finish. Continue in the case chat.',
-              stoppedReason: 'provider-error',
-            },
-          })
-          .catch(() => {});
+        const op = this.op(context);
+        try {
+          const record = this.deps.cases.read(id, op);
+          if (
+            await this.deps.cases.setRunStatus(id, 'handoff', op, {
+              handoff: stoppedHandoff(record, 'provider-error'),
+            })
+          )
+            this.deps.notify(
+              id,
+              `${record.title} is handed off`,
+              context.accountId,
+            );
+        } catch {
+          // The case or its workspace is no longer writable.
+        }
       })
       .finally(() => {
         if (this.live.get(id) === run) this.live.delete(id);

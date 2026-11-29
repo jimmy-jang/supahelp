@@ -25,7 +25,7 @@ import { AccountService } from '../features/accounts/service';
 import { Intake } from '../features/auto-run/intake';
 import { registerAutoRunIpc } from '../features/auto-run/ipc';
 import { RunQueue } from '../features/auto-run/queue';
-import { Runner, stoppedHandoff } from '../features/auto-run/runner';
+import { Runner } from '../features/auto-run/runner';
 import {
   autoRunAvailable,
   AutoRunSettingsStore,
@@ -162,16 +162,15 @@ export async function startApplication() {
         window.webContents.send('accounts:changed', snapshot);
     },
     invalidate: async (context, keepModelLogin) => {
-      // Before the personal database switches. Signing out ends a run with a
-      // hand-off; any other switch puts it back in the queue.
+      // Hand off active runs before the personal database switches.
       intake.stop();
       const signedOut = context.accountId === null && !!queue.account();
       // A failure here must not stop the switch.
       await queue
         .close(
           signedOut
-            ? (c) => stoppedHandoff(c, 'stopped', 'Supahelp sign-in removed')
-            : undefined,
+            ? 'Supahelp sign-in removed'
+            : 'Workspace switched during the run',
         )
         .catch(() => {});
       for (const n of nativeNotifications.values()) n.close();
@@ -711,6 +710,7 @@ export async function startApplication() {
     settings: autoRunSettings,
     zendesk,
     connections,
+    allowOwnSlackPosts: !app.isPackaged && __SUPAHELP_DEV_SLACK_SELF_INTAKE__,
     available: () => autoRunAvailable(accounts.snapshot()),
     now: Date.now,
     setTimer,
@@ -751,7 +751,7 @@ export async function startApplication() {
     setTimer,
   });
   cases.runLive = (caseId) => queue.holds(caseId);
-  // Personal only. Recovery queues again only cases a person already ran.
+  // Personal only. Recovery hands off interrupted runs and starts waiting cases.
   const startAutoRun = () => {
     if (accounts.snapshot().context.context.kind !== 'personal') return;
     intake.start();
@@ -868,7 +868,7 @@ export async function startApplication() {
         nativeNotifications.clear();
         cases.cancelPending();
         screenshots.clear();
-        // Running cases go back to queued before anything closes.
+        // Hand off active runs before closing the database.
         void queue
           .close()
           .catch(() => {})

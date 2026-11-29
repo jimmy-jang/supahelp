@@ -538,6 +538,7 @@ export class ChatModels {
               ),
             );
           }
+          check();
         } catch (error) {
           connections.forEach((connection) => connection.close());
           throw error;
@@ -598,11 +599,12 @@ export class ChatModels {
           yield* active.reply(text, turn.signal, files);
         } finally {
           turn.controller.abort();
-          if (chatId) catalogConnections?.cancelChat(chatId);
-          if (chatId)
+          if (chatId && !closed) {
+            catalogConnections?.cancelChat(chatId);
             connectors.forEach((connector) =>
               connector.service?.cancelChat(chatId),
             );
+          }
         }
       },
       close() {

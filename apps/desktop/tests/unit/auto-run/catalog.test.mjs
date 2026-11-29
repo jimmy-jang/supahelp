@@ -9,7 +9,12 @@ import {
 } from '../../../src/main/features/auto-run/ipc.ts';
 import { AutoRunSettingsStore } from '../../../src/main/features/auto-run/settings.ts';
 
-const zendesk = (t, respond, scope = 'tickets:read users:read') => {
+const zendesk = (
+  t,
+  respond,
+  scope = 'tickets:read users:read',
+  clientId = 'public-client',
+) => {
   const seen = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     seen.push({ url: String(url), method: init?.method ?? 'GET' });
@@ -20,6 +25,7 @@ const zendesk = (t, respond, scope = 'tickets:read users:read') => {
       access: 'read',
       actions: [],
       site: 'https://acme.zendesk.com',
+      clientId,
       tokens: {
         access_token: 'fixture-token',
         token_type: 'Bearer',
@@ -78,6 +84,19 @@ test('zendesk listViews reads every page', async (t) => {
 test('zendesk 403 on views asks for reconnect', async (t) => {
   const { remote } = zendesk(t, () => new Response('{}', { status: 403 }));
   await assert.rejects(remote.listViews(), /^Error: zendesk-reconnect$/);
+});
+
+test('zendesk 403 on views never asks to reconnect a client without that scope', async (t) => {
+  const { remote } = zendesk(
+    t,
+    () => new Response('{}', { status: 403 }),
+    undefined,
+    'zdg-supahelp',
+  );
+  await assert.rejects(
+    remote.listViews(),
+    /^Error: zendesk-views-unavailable$/,
+  );
 });
 
 test('zendesk 403 on views with the read scope blames the role', async (t) => {
@@ -811,7 +830,11 @@ test('zendesk catalog lists views with the bare subdomain', async (t) => {
 });
 
 test('zendesk 403 codes reach the renderer as codes', async (t) => {
-  for (const code of ['zendesk-reconnect', 'zendesk-views-forbidden']) {
+  for (const code of [
+    'zendesk-reconnect',
+    'zendesk-views-forbidden',
+    'zendesk-views-unavailable',
+  ]) {
     const { call } = ipc(t, { views: Error(code) });
     assert.deepEqual(await call('source-options', { kind: 'zendesk-view' }), {
       ok: false,

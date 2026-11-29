@@ -45,7 +45,7 @@ const message = (at, over = {}) => ({
   ...over,
 });
 
-function setup(t, { sources = [VIEW, CHANNEL] } = {}) {
+function setup(t, { sources = [VIEW, CHANNEL], allowOwnSlackPosts } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'intake-'));
   const { environment, switchContext } = caseEnvironment();
   const s = {
@@ -111,6 +111,7 @@ function setup(t, { sources = [VIEW, CHANNEL] } = {}) {
       settings: { get: () => ({ sources: s.sources }) },
       zendesk: s.zendesk,
       connections: s.connections,
+      allowOwnSlackPosts,
       available: () => s.available,
       now: () => s.now,
       setTimer: (run, ms) => {
@@ -368,6 +369,21 @@ test('slack thread replies, bot posts and own posts are ignored', async (t) => {
       args: { channel: 'C1234567', oldest: ts(NOW) },
     },
   );
+});
+
+test('Slack intake can accept top-level posts from the connected account', async (t) => {
+  const s = setup(t, { sources: [CHANNEL], allowOwnSlackPosts: true });
+  await s.fire();
+  s.channels.C1234567 = [
+    message(NOW + 1000, { user: 'U0CONNECTED', text: 'My test request' }),
+    message(NOW + 2000, {
+      user: 'U0CONNECTED',
+      thread_ts: ts(NOW + 1000),
+    }),
+    message(NOW + 3000, { user: 'U0CONNECTED', bot_id: 'B012345' }),
+  ];
+  await s.poll();
+  assert.deepEqual(s.titles(), ['My test request']);
 });
 
 test('edited slack message keeps the original case text', async (t) => {

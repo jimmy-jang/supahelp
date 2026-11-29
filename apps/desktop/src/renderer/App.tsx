@@ -821,7 +821,9 @@ export function App() {
   const realCard =
     realChat &&
     realCaseRecord?.fromSource &&
-    (latestRunChat(realCaseRecord, live.chats) ?? realChat.id) === realChat.id
+    (realCaseRecord.status === 'handoff' ||
+      (latestRunChat(realCaseRecord, live.chats) ?? realChat.id) ===
+        realChat.id)
       ? {
           before: !realChat.autoRun
             ? 0

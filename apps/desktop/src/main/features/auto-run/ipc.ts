@@ -63,6 +63,7 @@ const CODES = new Set([
   'duplicate-source',
   'zendesk-reconnect',
   'zendesk-views-forbidden',
+  'zendesk-views-unavailable',
 ]);
 const messages: Record<string, string> = {
   context: 'The account or workspace changed. Try again.',

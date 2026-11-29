@@ -256,8 +256,8 @@ export function CasesToolbar({
 
 const HINTS: Partial<Record<string, string>> = {
   new: 'Run a request to investigate it in the background.',
-  handoff: 'Investigation finished. Waiting for its owner.',
-  resume: 'Stopped at the provider’s usage limit.',
+  handoff: 'Waiting for the case owner to review.',
+  resume: 'Paused at the provider’s usage limit.',
 };
 
 // The case list (mockup `casesList`), grouped by status.

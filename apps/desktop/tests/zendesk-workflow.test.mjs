@@ -220,6 +220,31 @@ test('Zendesk sign-in asks for ticket_views:read only when Auto run is available
     5,
   );
 });
+test('Auto run never asks the shared Zendesk client for a scope it does not allow', async (t) => {
+  const fixture = await zendeskFixture();
+  const opened = [];
+  const connector = new ZendeskConnector(
+    { load: async () => undefined, save: async () => {} },
+    (url) => {
+      opened.push(new URL(url).searchParams.get('scope'));
+      return fixture.authorize(url);
+    },
+    () => {},
+    (record, save, open) =>
+      new ZendeskRemote(record, save, open, fixture.origin, 0, () => true),
+    'zdg-supahelp',
+  );
+  t.after(async () => {
+    await connector.close();
+    await fixture.close();
+  });
+  for (const access of ['read', 'write'])
+    await connector.connect({ site: 'acme', access });
+  assert.deepEqual(opened, [
+    'tickets:read users:read',
+    'tickets:read users:read tickets:write',
+  ]);
+});
 test('a failed Zendesk reconnect keeps the stored site and access for a retry', async (t) => {
   const fixture = await zendeskFixture();
   const opened = [];

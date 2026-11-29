@@ -199,6 +199,7 @@ app
     for (const [id, subject] of [
       [124, 'Refund for double charge'],
       [125, 'Password reset loop'],
+      [126, 'Closed before investigation'],
     ])
       zendesk.queued.push({
         id,
@@ -212,8 +213,8 @@ app
     await waitFor(
       async () =>
         (await cases()).filter((c) => c.fromSource && c.status === 'new')
-          .length === 2,
-      'two New cases',
+          .length === 3,
+      'three New cases',
     );
 
     // Open Cases and run one New case to Handed off.
@@ -263,6 +264,29 @@ app
       `!document.querySelector('main').textContent.includes('Password reset loop')`,
     );
     await shot('cases-handoff');
+
+    // Stop before the chat exists, then open the case for human review.
+    zendesk.queued.find((ticket) => ticket.id === 126).status = 'closed';
+    await press(labelled('Run Closed before investigation'));
+    await waitFor(async () => {
+      const record = await caseTitled('Closed before investigation');
+      return (
+        record?.status === 'handoff' &&
+        record.handoff?.stoppedReason === 'closed'
+      );
+    }, 'closed ticket handed off');
+    await see(
+      `(${section('Handed off')}).includes('Closed before investigation')`,
+    );
+    await press(button('Closed before investigation'));
+    await see(
+      `document.querySelector('section[aria-label="Stopped early: Closed in Zendesk"] > div:first-child > span')?.innerText === 'Handed off'`,
+    );
+    await see(
+      `document.querySelector('button[title="Look up status"]')?.innerText === 'Handed off'`,
+    );
+    await see('!!document.querySelector("main textarea:not([disabled])")');
+    await shot('stopped-early-handoff');
 
     // A Slack channel shows with "#" in the Cases sidebar (no Slack connection,
     // so intake reads nothing from it).
@@ -352,7 +376,7 @@ app
     assert.equal(failures, 0);
     app.once('quit', () => {
       console.log(
-        `Auto run packaged smoke passed on darwin/${process.arch}: add source, intake, Run to Handed off, Dismiss, Cases, Insights, remove source.`,
+        `Auto run packaged smoke passed on darwin/${process.arch}: intake, normal and early handoffs, human review, Dismiss, Cases, Insights, add and remove source.`,
       );
     });
     app.quit();

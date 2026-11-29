@@ -514,7 +514,14 @@ export class CaseService {
     const at = this.now();
     const applied = this.store.transaction(() => {
       const current = this.store.case(caseId)!.status;
-      if (!['queued', 'running', 'resume'].includes(current)) return false;
+      if (
+        status === 'queued'
+          ? current !== 'resume'
+          : status === 'running'
+            ? current !== 'queued'
+            : current !== 'queued' && current !== 'running'
+      )
+        return false;
       this.store.setStatus(
         caseId,
         status,
@@ -560,37 +567,44 @@ export class CaseService {
   /**
    * For the runner only, and only before the personal database switches: the
    * account context may already be the next one, so it is not checked.
-   * Interrupted runs go back to `queued`, or hand off when `handoff` is given.
+   * Hand off interrupted runs. On an orderly close the queue also knows
+   * which cases were starting and had yet to reach `running`.
    */
-  releaseRuns(caseIds: string[], handoff?: (c: CaseRecord) => Handoff) {
+  releaseRuns(
+    caseIds: string[],
+    handoff: (c: CaseRecord) => Handoff,
+    includeStarting = false,
+  ) {
     if (!caseIds.length || !this.store.ready) return;
     this.store.preparePlaybooks();
     const at = this.now();
     for (const id of caseIds) {
       const c = this.store.case(id);
-      if (c?.status !== 'running') continue;
-      const value = handoff && checkedHandoff(handoff(c));
+      if (
+        !c ||
+        (c.status !== 'running' && !(includeStarting && c.status === 'queued'))
+      )
+        continue;
+      const value = checkedHandoff(handoff(c));
       const mask = (text: string, max: number) =>
         maskCasePatterns(text).slice(0, max);
       this.store.transaction(() => {
-        this.store.setStatus(
-          id,
-          value ? 'handoff' : 'queued',
-          at,
-          value ? { kind: 'handed_off' } : undefined,
-        );
-        if (value)
-          this.store.setRun(id, {
-            handoff: {
-              ...value,
-              found: value.found.map((line) => mask(line, 500)),
-              notDone: value.notDone.map((line) => mask(line, 500)),
-              next: mask(value.next, 1000),
-              ...(value.stoppedDetail === undefined
-                ? {}
-                : { stoppedDetail: mask(value.stoppedDetail, 500) }),
-            },
-          });
+        this.store.setStatus(id, 'handoff', at, { kind: 'handed_off' });
+        this.store.setRun(id, {
+          ...(c.status === 'queued' ? { startedAt: null, log: null } : {}),
+          handoff: {
+            ...value,
+            found: value.found.map((line) => mask(line, 500)),
+            notDone: value.notDone.map((line) => mask(line, 500)),
+            next: mask(value.next, 1000),
+            ...(value.draftReply === undefined
+              ? {}
+              : { draftReply: mask(value.draftReply, 4000) }),
+            ...(value.stoppedDetail === undefined
+              ? {}
+              : { stoppedDetail: mask(value.stoppedDetail, 500) }),
+          },
+        });
       });
     }
     this.emit();
