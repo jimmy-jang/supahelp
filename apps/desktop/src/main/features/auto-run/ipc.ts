@@ -222,8 +222,12 @@ export function registerAutoRunIpc(
     },
     // The renderer names a case, never a URL.
     'open-source': async (input, _guard, context) => {
+      if (context.context.kind !== 'personal') throw Error('unavailable');
       const { caseId, op } = caseInput(input, context);
-      const url = sourceUrl(deps.cases.requestKey(caseId, op));
+      const key = deps.cases.requestKey(caseId, op);
+      if (!available() && parseRequestKey(key)?.kind !== 'zendesk')
+        throw Error('unavailable');
+      const url = sourceUrl(key);
       if (!url) throw Error('invalid-input');
       await deps.openExternal(url);
     },
@@ -279,7 +283,12 @@ export function registerAutoRunIpc(
           }
         };
         guard();
-        if (name !== 'get' && name !== 'insights' && !available())
+        if (
+          name !== 'get' &&
+          name !== 'insights' &&
+          name !== 'open-source' &&
+          !available()
+        )
           throw Error('unavailable');
         const value = await run(
           envelope.input,

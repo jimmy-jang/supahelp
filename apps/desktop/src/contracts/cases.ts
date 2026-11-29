@@ -1,16 +1,17 @@
 import type {
-  CaseRecord,
+  CaseRecord as StoredCaseRecord,
   EntryValue,
   SectionKey,
 } from '@supahelp/contracts/cases';
 export type {
   CaseChange,
   CaseEntry,
-  CaseRecord,
   CaseStatus,
   EntryValue,
   SectionKey,
 } from '@supahelp/contracts/cases';
+
+export type CaseRecord = StoredCaseRecord & { zendeskTicketAvailable?: true };
 
 const INVESTIGATING =
   'Supahelp is investigating. The chat opens when it hands off.';

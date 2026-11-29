@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { parseRequestKey } from '@supahelp/contracts/auto-run';
 import type {
   CaseEventKind,
   Handoff,
@@ -881,6 +882,9 @@ export class CaseStore {
         status: c.status as CaseRecord['status'],
         // Absent, not undefined, on other cases and before schema 6.
         ...(c.from_source ? { fromSource: true as const } : {}),
+        ...(parseRequestKey(c.request_key)?.kind === 'zendesk'
+          ? { zendeskTicketAvailable: true as const }
+          : {}),
         ...(c.run_started_at ? { runStartedAt: String(c.run_started_at) } : {}),
         ...(c.handoff
           ? { handoff: JSON.parse(String(c.handoff)) as Handoff }

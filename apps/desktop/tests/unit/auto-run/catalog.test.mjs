@@ -773,6 +773,13 @@ test('open-source takes {caseId} and never a URL', async (t) => {
   assert.deepEqual(opened, ['https://acme.zendesk.com/agent/tickets/48213']);
 });
 
+test('a stored Zendesk ticket opens with Auto run off', async (t) => {
+  const { call, opened } = ipc(t, { flag: false });
+  assert.equal((await call('get')).value.available, false);
+  assert.equal((await call('open-source', { caseId: 'c1' })).ok, true);
+  assert.deepEqual(opened, ['https://acme.zendesk.com/agent/tickets/48213']);
+});
+
 test('auto run run is Personal only', async (t) => {
   const { call, calls } = ipc(t, { kind: 'team' });
   assert.equal((await call('run', { caseId: 'c1' })).ok, false);

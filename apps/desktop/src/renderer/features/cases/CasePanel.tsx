@@ -133,6 +133,14 @@ export function CasePanel({
         : undefined));
   const handOff = shared ? (id: string) => assign('handoff', id) : onHandOff;
   const [copied, setCopied] = useState<string>();
+  const [ticketError, setTicketError] = useState<string>();
+  const openZendeskTicket = async (caseId: string) => {
+    setTicketError(undefined);
+    const reply = await window.supahelp
+      .openAutoRunSource(caseId)
+      .catch(() => undefined);
+    if (!reply?.ok) setTicketError('Could not open Zendesk ticket. Try again.');
+  };
   // Sections added with "+ Add section" (preview only; not saved).
   const [added, setAdded] = useState<SectionKey[]>([]);
   const [editor, setEditor] = useState<{
@@ -466,6 +474,22 @@ export function CasePanel({
               })}
             empty="No ticket references in this workspace."
           />
+          {record?.zendeskTicketAvailable && !shared && (
+            <button
+              type="button"
+              aria-label={`Open Zendesk ticket ${kase.ticket.replace(/^ZD\s+/, '')}`}
+              title="Open in Zendesk"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-item text-ink-2 hover:bg-hover"
+              onClick={() => void openZendeskTicket(record.id)}
+            >
+              <Icon name="ext" size={14} />
+            </button>
+          )}
+          {ticketError && (
+            <span role="alert" className="basis-full text-meta text-bad">
+              {ticketError}
+            </span>
+          )}
         </Field>
         <Field label="Playbook">
           <CaseLookup
