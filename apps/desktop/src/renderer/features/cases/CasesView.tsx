@@ -9,6 +9,7 @@ import { hasCommandKey, shortcutLabel } from '../../components/shortcuts';
 import { useItemActions } from '../../layout/Sidebar';
 import { useAccount } from '../accounts/AccountProvider';
 import { stepLabel } from '../chat/step-label';
+import { sourceName as watchedName } from '../settings/autoRunModel';
 import { CaseRow } from './CaseRow';
 import {
   FILTER_LABELS,
@@ -155,7 +156,7 @@ export function CasesSidebar({
                 id={s.kind === 'zendesk-view' ? 'zendesk' : 'slack'}
                 className="size-3.5 rounded-[3px]"
               />
-              <span className="min-w-0 truncate">{s.name}</span>
+              <span className="min-w-0 truncate">{watchedName(s)}</span>
               <span className="ml-auto text-meta text-ink-3">
                 {s.kind === 'zendesk-view' ? 'Zendesk' : 'Slack'}
               </span>
