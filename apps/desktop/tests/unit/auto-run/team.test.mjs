@@ -526,3 +526,108 @@ test('onlineFor sends nothing once its context is gone', async (t) => {
   await assert.rejects(sending, /case-context/);
   assert.deepEqual(api.calls, []);
 });
+
+test('a cut never splits an emoji in what is sent', async (t) => {
+  const api = server();
+  const m = mac(t, api);
+  await m.ready();
+  await m.poll();
+  const emoji = '\u{1F600}';
+  m.tickets = [
+    ticket(11, {
+      subject: 'a'.repeat(119) + emoji + 'tail',
+      description: 'b'.repeat(3999) + emoji + 'tail',
+    }),
+  ];
+  const ts = ((Date.now() + 1000) / 1000).toFixed(6);
+  m.messages = [
+    {
+      type: 'message',
+      user: 'U0CUSTOM',
+      text: 'c'.repeat(79) + emoji + 'tail',
+      ts,
+    },
+  ];
+  await m.poll();
+  const creates = createsOf(api);
+  assert.equal(creates.length, 2);
+  for (const op of creates)
+    for (const field of ['title', 'ticket', 'requestText'])
+      assert.equal(op[field].isWellFormed(), true, `${op.requestKey} ${field}`);
+});
+
+test('a refused save reloads the team settings', async (t) => {
+  const api = server();
+  const admin = mac(t, api, { role: 'admin' });
+  const other = mac(t, api, { role: 'admin', id: '2' });
+  const member = mac(t, api, { id: '3' });
+  for (const m of [admin, other, member]) await m.state.refresh();
+  await other.settings.save({ model, sources: [VIEW] }, 1);
+  await assert.rejects(
+    admin.settings.save({ model, sources: [] }, 1),
+    /^Error: settings-changed$/,
+  );
+  assert.equal(admin.settings.get().version, 2);
+  await assert.rejects(
+    member.settings.save({ model, sources: [] }, 1),
+    /^Error: forbidden$/,
+  );
+  assert.deepEqual(member.settings.get().sources, [VIEW]);
+});
+
+test('a team with no server answer yet cannot edit', (t) => {
+  const m = mac(t, server(), { role: 'admin' });
+  assert.equal(m.settings.canEdit(), false);
+});
+
+test('an older answer never replaces a newer one', async (t) => {
+  const api = server();
+  const m = mac(t, api, { role: 'admin' });
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const read = m.sync.options.transport.autoRun;
+  let first = true;
+  m.sync.options.transport.autoRun = async (w, s) => {
+    const answer = structuredClone(await read(w, s));
+    if (first) {
+      first = false;
+      await held;
+    }
+    return answer;
+  };
+  const slow = m.state.refresh();
+  await tick();
+  api.settings = { ...api.settings, sources: [VIEW], version: 2 };
+  await m.state.refresh();
+  release();
+  await slow;
+  assert.equal(m.settings.get().version, 2);
+});
+
+test('account polling refreshes team Auto run without a focused window', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { startAccountPolling } =
+    await import('../../../src/main/app/account-polling.ts');
+  let kind = 'team';
+  let refreshes = 0;
+  let accountRefreshes = 0;
+  const stop = startAccountPolling({
+    accounts: {
+      principal: () => undefined,
+      snapshot: () => ({ context: { context: { kind } } }),
+      refresh: async () => void accountRefreshes++,
+      featureFlagsNeedRefresh: () => false,
+    },
+    sync: { checkExpiry() {}, sweep: async () => {}, sync: async () => {} },
+    notifications: {},
+    autoRun: { refresh: async () => void refreshes++ },
+    getWindow: () => undefined,
+  });
+  t.after(stop);
+  t.mock.timers.tick(60_000);
+  assert.equal(refreshes, 1);
+  assert.equal(accountRefreshes, 0);
+  kind = 'personal';
+  t.mock.timers.tick(60_000);
+  assert.equal(refreshes, 1);
+});

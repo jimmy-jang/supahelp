@@ -56,6 +56,8 @@ export class AutoRunState {
     changed(): void;
   };
   private cached?: { context: ContextStamp; value: TeamAutoRun | null };
+  // Bumped by each refresh and save; only the latest one's answer is kept.
+  private latest = 0;
   constructor(deps: AutoRunState['deps']) {
     this.deps = deps;
   }
@@ -80,6 +82,7 @@ export class AutoRunState {
   async refresh() {
     const { context } = this.deps.snapshot();
     if (context.context.kind !== 'team') return;
+    const request = ++this.latest;
     let value: TeamAutoRun | null;
     try {
       value = checkedTeamAutoRun(await this.deps.read(context));
@@ -89,22 +92,25 @@ export class AutoRunState {
       if (status !== 404 && status !== 401 && status !== 403) return;
       value = null;
     }
-    this.store(context, value);
+    if (request === this.latest) this.store(context, value);
   }
   /** PUT; the server checks the role and the version. */
   async save(settings: AutoRunSettings) {
     const { context } = this.deps.snapshot();
     if (!this.team()) throw Error('unavailable');
+    const request = ++this.latest;
     let value: TeamAutoRun;
     try {
       value = checkedTeamAutoRun(await this.deps.write(context, settings));
     } catch (error) {
       const { status, code } = error as { status?: unknown; code?: unknown };
       if (status === 404) this.store(context, null);
+      // The page says the settings were reloaded; make it so.
+      else await this.refresh();
       // AccountApiError's message is a sentence; callers map the code.
       throw typeof code === 'string' ? Error(code) : error;
     }
-    this.store(context, value);
+    if (request === this.latest) this.store(context, value);
     return value;
   }
   private store(context: ContextStamp, value: TeamAutoRun | null) {
@@ -142,7 +148,8 @@ export class AutoRunSettingsStore {
   }
   /** False only when a team's server says this person cannot change them. */
   canEdit() {
-    return this.state?.team()?.canEdit ?? true;
+    if (!this.state?.inTeam()) return true;
+    return this.state.team()?.canEdit ?? false;
   }
   get(): AutoRunSettings {
     // A team never reads the personal store, even before its server answers.

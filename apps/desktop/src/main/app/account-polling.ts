@@ -56,13 +56,11 @@ export function startAccountPolling({
           checkingNotifications = false;
         });
     }
+    const team = accounts.snapshot().context.context.kind === 'team';
+    // Intake keeps polling without a window, so its team answer must too.
+    if (team) void autoRun?.refresh().catch(() => {});
     if (getWindow()?.isFocused()) {
-      if (accounts.snapshot().context.context.kind === 'team')
-        void accounts
-          .refresh()
-          .then(() => sync.sync())
-          .then(() => autoRun?.refresh())
-          .catch(() => {});
+      if (team) void accounts.refresh().then(() => sync.sync());
       else if (accounts.featureFlagsNeedRefresh()) void accounts.refresh();
     }
     sync.checkExpiry();

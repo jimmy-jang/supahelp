@@ -431,11 +431,15 @@ export class CaseService {
       return team.sync.sendNow(op.context, 'create-case', randomUUID(), {
         requestKey: request.requestKey,
         // Cut after masking, so no half of a private value is kept.
+        // A cut can split an emoji; the server cannot store half of one.
         title:
-          fields.title.replace(/\s+/g, ' ').trim().slice(0, 120) ||
-          'Untitled case',
-        ticket: ticket.text.slice(0, 200),
-        requestText: fields.requestText.slice(0, 4000),
+          fields.title
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 120)
+            .toWellFormed() || 'Untitled case',
+        ticket: ticket.text.slice(0, 200).toWellFormed(),
+        requestText: fields.requestText.slice(0, 4000).toWellFormed(),
         receivedAt: new Date(request.receivedAt).toISOString(),
         base: 0,
         generation: 1,

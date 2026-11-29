@@ -83,7 +83,11 @@ const slackRequest = (
   return {
     requestKey: `sl:${source.team}:${source.id}:${message.ts}` as RequestKey,
     // Masked before the cut, so no half of a private value is kept.
-    title: maskCasePatterns(text).replace(/\s+/g, ' ').trim().slice(0, 80),
+    title: maskCasePatterns(text)
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80)
+      .toWellFormed(),
     ticket: `#${source.name}`,
     text,
   };
