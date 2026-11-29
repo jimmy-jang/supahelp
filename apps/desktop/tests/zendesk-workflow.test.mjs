@@ -127,7 +127,6 @@ test('Zendesk setup reads identity and grants, then sends and independently veri
   const { connector, fixture, agent, store } = await setup(t);
   assert.equal(connector.snapshot().account, 'Test Agent');
   assert.deepEqual(connector.snapshot().scopes, [
-    'read',
     'tickets:read',
     'users:read',
     'tickets:write',
@@ -164,9 +163,10 @@ test('Zendesk setup reads identity and grants, then sends and independently veri
     /disconnected/,
   );
 });
-test('Zendesk reconnect starts a new authorization with the read scope', async (t) => {
+test('Zendesk sign-in asks for ticket_views:read only when Auto run is available', async (t) => {
   const fixture = await zendeskFixture();
   const opened = [];
+  let autoRun = () => false;
   const connector = new ZendeskConnector(
     { load: async () => undefined, save: async () => {} },
     (url) => {
@@ -175,36 +175,50 @@ test('Zendesk reconnect starts a new authorization with the read scope', async (
     },
     () => {},
     (record, save, open) =>
-      new ZendeskRemote(record, save, open, fixture.origin, 0),
+      new ZendeskRemote(record, save, open, fixture.origin, 0, () => autoRun()),
     'public-client',
   );
   t.after(async () => {
     await connector.close();
     await fixture.close();
   });
-  for (let i = 0; i < 2; i++)
+  const connect = async (access) =>
     assert.equal(
-      (await connector.connect({ site: 'acme', access: 'read' })).state,
+      (await connector.connect({ site: 'acme', access })).state,
       'connected',
     );
-  // Views need `read`; a second connect is a new sign-in, not the stored token.
-  assert.deepEqual(opened, [
-    'read tickets:read users:read',
-    'read tickets:read users:read',
+  // Without Auto run: exactly the scopes from before views were needed.
+  await connect('read');
+  await connect('write');
+  autoRun = () => true;
+  await connect('read');
+  assert.deepEqual(connector.snapshot().scopes, [
+    'tickets:read',
+    'users:read',
+    'ticket_views:read',
   ]);
+  await connect('write');
+  // A flag that cannot be read never blocks the sign-in.
+  autoRun = () => {
+    throw Error('signed out');
+  };
+  await connect('read');
+  assert.deepEqual(opened, [
+    'tickets:read users:read',
+    'tickets:read users:read tickets:write',
+    'tickets:read users:read ticket_views:read',
+    'tickets:read users:read tickets:write ticket_views:read',
+    'tickets:read users:read',
+  ]);
+  // Every connect is a new sign-in, not the stored token.
   assert.equal(
     fixture.requests.filter(
       (r) =>
         r.path === '/oauth/tokens' &&
         r.body.grant_type === 'authorization_code',
     ).length,
-    2,
+    5,
   );
-  assert.deepEqual(connector.snapshot().scopes, [
-    'read',
-    'tickets:read',
-    'users:read',
-  ]);
 });
 test('a failed Zendesk reconnect keeps the stored site and access for a retry', async (t) => {
   const fixture = await zendeskFixture();
@@ -241,7 +255,7 @@ test('a failed Zendesk reconnect keeps the stored site and access for a retry', 
   assert.equal(failed.setupBy, 'acct-a');
   fail = false;
   assert.equal((await connector.reconnect()).state, 'connected');
-  const write = 'read tickets:read users:read tickets:write';
+  const write = 'tickets:read users:read tickets:write';
   assert.deepEqual(opened, [write, write, write]);
 });
 
@@ -312,7 +326,7 @@ test('a Zendesk connection saved before setupBy belongs to the account that rest
   });
   assert.equal((await connector.status()).setupBy, 'acct-a');
   assert.equal((await connector.reconnect()).state, 'connected');
-  assert.deepEqual(opened, ['read tickets:read users:read tickets:write']);
+  assert.deepEqual(opened, ['tickets:read users:read tickets:write']);
 });
 const legacyRecord = () => ({
   access: 'write',

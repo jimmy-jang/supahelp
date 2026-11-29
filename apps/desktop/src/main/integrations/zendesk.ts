@@ -216,6 +216,7 @@ export class ZendeskRemote {
   private open: (url: string) => Promise<void>;
   private endpoint: string;
   private callbackPort: number;
+  private autoRun: () => boolean;
   private stop = new AbortController();
   private cancelLogin?: () => void;
   private refreshing?: Promise<void>;
@@ -226,12 +227,14 @@ export class ZendeskRemote {
     open: (url: string) => Promise<void>,
     endpoint?: string,
     callbackPort = 49153,
+    autoRun = () => false,
   ) {
     this.record = record;
     this.save = save;
     this.open = open;
     this.endpoint = endpoint ?? zendeskSite(record.site ?? '');
     this.callbackPort = callbackPort;
+    this.autoRun = autoRun;
   }
   private scopes() {
     return this.record.tokens?.scope?.split(/\s+/).filter(Boolean) ?? [];
@@ -298,8 +301,15 @@ export class ZendeskRemote {
       if (!address || typeof address === 'string')
         throw Error('Zendesk callback unavailable.');
       const redirect = `http://127.0.0.1:${address.port}/oauth/zendesk/callback`;
-      // `read` covers views, which have no scope of their own (Auto run).
-      const scopes = `read tickets:read users:read${this.record.access === 'write' ? ' tickets:write' : ''}`;
+      // Views (Auto run only) need ticket_views:read. The OAuth client does
+      // not allow `read`. An unreadable flag never blocks the sign-in.
+      let views = false;
+      try {
+        views = this.autoRun();
+      } catch {
+        /* Signed out or not ready: sign in without views. */
+      }
+      const scopes = `tickets:read users:read${this.record.access === 'write' ? ' tickets:write' : ''}${views ? ' ticket_views:read' : ''}`;
       const url = new URL('/oauth/authorizations/new', this.endpoint);
       url.search = new URLSearchParams({
         response_type: 'code',
@@ -418,8 +428,9 @@ export class ZendeskRemote {
       );
     return response.json() as Promise<T>;
   }
-  // Intake reads (not model tools). Views need the `read` scope: a 403
-  // without it asks for a reconnect, with it the Zendesk role is the cause.
+  // Intake reads (not model tools). Views need ticket_views:read (or the
+  // older broad `read`): a 403 without it asks for a reconnect, with it the
+  // Zendesk role is the cause.
   // ponytail: 10 pages of 100, so views past 1000 are not listed.
   async listViews(signal?: AbortSignal) {
     const data: { views: { id?: unknown; title?: unknown }[] } = { views: [] };
@@ -436,7 +447,7 @@ export class ZendeskRemote {
     } catch (error) {
       if (error instanceof ZendeskHttpError && error.status === 403)
         throw Error(
-          this.scopes().includes('read')
+          this.scopes().some((s) => s === 'ticket_views:read' || s === 'read')
             ? 'zendesk-views-forbidden'
             : 'zendesk-reconnect',
         );

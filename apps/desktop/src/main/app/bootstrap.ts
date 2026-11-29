@@ -58,7 +58,11 @@ import type { CatalogRecord } from '../integrations/connection-oauth';
 import { oauthApp } from '../integrations/oauth-apps';
 import { OAuthBroker } from '../integrations/oauth-broker';
 import { teamApi } from '../integrations/team-api';
-import { zendeskSubdomain, type ZendeskRecord } from '../integrations/zendesk';
+import {
+  ZendeskRemote,
+  zendeskSubdomain,
+  type ZendeskRecord,
+} from '../integrations/zendesk';
 import { AccountCache } from '../platform/account-cache';
 import { AuthStore } from '../platform/auth-store';
 import { ChatResources } from '../platform/chat-resources';
@@ -251,7 +255,11 @@ export async function startApplication() {
     ),
     (url) => shell.openExternal(url),
     (snapshot) => publish('zendesk:changed', snapshot),
-    undefined,
+    // Same rule as the auto-run IPC's `available`.
+    (record, save, open) =>
+      new ZendeskRemote(record, save, open, undefined, undefined, () =>
+        autoRunAvailable(accounts.snapshot()),
+      ),
     (() => {
       try {
         return oauthApp('zendesk').clientId;

@@ -89,6 +89,15 @@ test('zendesk 403 on views with the read scope blames the role', async (t) => {
   await assert.rejects(remote.listViews(), /^Error: zendesk-views-forbidden$/);
 });
 
+test('zendesk 403 on views with ticket_views:read blames the role', async (t) => {
+  const { remote } = zendesk(
+    t,
+    () => new Response('{}', { status: 403 }),
+    'tickets:read users:read ticket_views:read',
+  );
+  await assert.rejects(remote.listViews(), /^Error: zendesk-views-forbidden$/);
+});
+
 test('zendesk keeps its public error text and the status', async (t) => {
   const { remote } = zendesk(t, () => new Response('{}', { status: 429 }));
   await assert.rejects(remote.viewTickets(5), (error) => {
