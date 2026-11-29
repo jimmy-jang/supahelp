@@ -547,10 +547,14 @@ export class CaseService {
     return this.store.requestKey(caseId);
   }
   /** Queued and running cases, in the order Run was clicked. */
-  runCases(op: CaseOperation) {
+  async runCases(op: CaseOperation) {
     this.personalOnly(op);
     this.guard(op);
-    // An unprepared store holds no source case: intake prepares it first.
+    // A legacy database holds no run, and its upgrade is the person's to start.
+    if (this.store.legacy) return [];
+    // Launch and account switches reach this before any IPC prepares the store.
+    await this.prepare(op);
+    this.guard(op);
     return this.store.runCases();
   }
   /**

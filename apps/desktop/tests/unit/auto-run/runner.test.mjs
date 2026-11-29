@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { RunQueue } from '../../../src/main/features/auto-run/queue.ts';
 import {
@@ -41,7 +45,7 @@ async function until(check, what = 'condition') {
 }
 
 // A controlled provider: each reply waits until the test ends it.
-function setup(t) {
+function setup(t, store = new CaseStore(':memory:')) {
   const { environment, switchContext } = caseEnvironment();
   const s = {
     replies: [],
@@ -61,7 +65,7 @@ function setup(t) {
     ],
     switchContext,
   };
-  s.cases = new CaseService(new CaseStore(':memory:'), () => {}, environment);
+  s.cases = new CaseService(store, () => {}, environment);
   s.op = () => caseOperation(environment.context());
   s.setTimer = (run, ms) => {
     const timer = { run, ms, live: true };
@@ -412,6 +416,79 @@ test('restart recovers running cases to queued', async (t) => {
   await s.retry();
   await started(s, 2);
   assert.equal(s.status(second), 'running');
+});
+
+// A database file as a crash leaves it: one case Investigating with nothing
+// running it, one queued behind it. Nothing has prepared the store that opens it.
+async function crashed(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'auto-run-restart-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'cases.db');
+  const { environment } = caseEnvironment();
+  const cases = new CaseService(new CaseStore(file), () => {}, environment);
+  const op = caseOperation(environment.context());
+  const add = async (n) =>
+    (
+      await cases.intake(
+        {
+          requestKey: `zd:acme:${n}`,
+          title: `Charged twice ${n}`,
+          ticket: `ZD #${n}`,
+          text: 'I was charged twice.',
+          receivedAt: '2026-11-27T09:00:00Z',
+        },
+        op,
+      )
+    ).caseId;
+  const [running, queued] = [await add(1), await add(2)];
+  cases.run(running, op);
+  cases.run(queued, op);
+  await cases.setRunStatus(running, 'running', op);
+  cases.close();
+  return { dir, file, running, queued };
+}
+const ranInOrder = (s, ids) =>
+  assert.deepEqual(
+    s.replies.map((reply) => s.cases.caseForChat(reply.chatId)),
+    ids,
+  );
+
+test('launch recovers an unprepared database: both cases run again', async (t) => {
+  const seeded = await crashed(t);
+  const s = setup(t, new CaseStore(seeded.file));
+  assert.equal(s.cases.store.ready, false);
+  await s.queue.recover();
+  await started(s, 2);
+  ranInOrder(s, [seeded.running, seeded.queued]);
+  assert.equal(s.status(seeded.running), 'running');
+  assert.equal(s.status(seeded.queued), 'running');
+});
+
+test('an account switch recovers the next unprepared database', async (t) => {
+  const seeded = await crashed(t);
+  const s = setup(t, new CaseStore(join(seeded.dir, 'other.db')));
+  await s.queue.recover();
+  // As bootstrap's invalidate: close the queue, switch, activate, recover.
+  await s.queue.close();
+  s.switchContext();
+  await s.cases.activate(seeded.file);
+  assert.equal(s.cases.store.ready, false);
+  await s.queue.recover();
+  await started(s, 2);
+  ranInOrder(s, [seeded.running, seeded.queued]);
+});
+
+test('recovery does not migrate a database from before Auto run', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'auto-run-restart-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'cases.db');
+  const s = setup(t, new CaseStore(file));
+  await s.queue.recover();
+  assert.equal(s.cases.store.ready, true);
+  assert.deepEqual(await s.cases.runCases(s.op()), []);
+  const db = new DatabaseSync(file);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  db.close();
 });
 
 test('recovering again keeps the live runs', async (t) => {

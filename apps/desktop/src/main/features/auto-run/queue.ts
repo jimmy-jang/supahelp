@@ -82,7 +82,7 @@ export class RunQueue {
     if (JSON.stringify(this.context) === JSON.stringify(context))
       context = this.context!;
     this.context = context;
-    const ids = this.deps.cases.runCases(this.op(context));
+    const ids = await this.deps.cases.runCases(this.op(context));
     if (this.context !== context) return;
     const lost = ids.filter((id) => !this.live.has(id));
     this.deps.cases.releaseRuns(lost);
