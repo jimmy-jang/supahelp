@@ -144,7 +144,7 @@ function setup(t, store = new CaseStore(':memory:')) {
         version: 1,
       }),
     },
-    available: () => true,
+    available: () => s.available !== false,
     model: () => {
       s.modelCalls = (s.modelCalls ?? 0) + 1;
       return s.model();
@@ -476,6 +476,23 @@ test('an account switch recovers the next unprepared database', async (t) => {
   await s.queue.recover();
   await started(s, 2);
   ranInOrder(s, [seeded.running, seeded.queued]);
+});
+
+test('without Auto run, recovery starts nothing and leaves the cases to a person', async (t) => {
+  const seeded = await crashed(t);
+  const s = setup(t, new CaseStore(seeded.file));
+  s.available = false;
+  await s.queue.recover();
+  assert.equal(s.status(seeded.running), 'queued');
+  assert.equal(s.status(seeded.queued), 'queued');
+  await s.retry();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(s.replies.length, 0);
+  for (const id of [seeded.running, seeded.queued])
+    assert.deepEqual(s.cases.setStatus(id, 'inv', s.op()), {
+      status: 'inv',
+      pendingSync: false,
+    });
 });
 
 test('recovery does not migrate a database from before Auto run', async (t) => {
