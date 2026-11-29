@@ -47,6 +47,46 @@ export type CaseEventKind =
   | 'reopened'
   | 'dismissed';
 
+// Times are in milliseconds.
+export type InsightsResult = {
+  resolved: number;
+  medianToRun?: number;
+  medianToHandoff?: number;
+  // All cases, then those where Run was clicked and where it never was.
+  medianToResolve?: number;
+  medianToResolveAutoRun?: number;
+  medianToResolveManual?: number;
+  reopened: number;
+  perWeek: { week: string; resolved: number }[];
+};
+export type PersonInsights = {
+  accountId: string;
+  name: string;
+  runs: number;
+  resolved: number;
+  medianToRun?: number;
+  medianToHandoff?: number;
+  medianToResolve?: number;
+  reopened: number;
+};
+// GET /v1/workspaces/:id/insights?from&to
+export type TeamInsights = InsightsResult & { perPerson: PersonInsights[] };
+
+// GET and PUT /v1/workspaces/:id/auto-run. 404 while Auto run is off.
+export type TeamAutoRun = {
+  settings: AutoRunSettings;
+  canEdit: boolean;
+  ownerName: string;
+};
+// GET /v1/workspaces/:id/auto-run/cursors?source=<source key>. The source key
+// is `zd:<site>:view:<id>` or `sl:<team>:<channel>`.
+export type AutoRunProgress = {
+  source: string;
+  // Null until a first poll stores one. For a Zendesk view it is a server time.
+  cursor: string | null;
+  seen: number[];
+};
+
 // Throws Error('invalid-input') when the parts do not make a valid key.
 export function formatRequestKey(request: RequestRef): RequestKey;
 export function parseRequestKey(key: unknown): RequestRef | undefined;

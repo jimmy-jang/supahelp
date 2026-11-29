@@ -1,6 +1,7 @@
 import type {
   AutoRunSettings,
   AutoRunSource,
+  InsightsResult,
 } from '@supahelp/contracts/auto-run';
 import type { Reply } from './chat.ts';
 export type {
@@ -8,6 +9,7 @@ export type {
   AutoRunSource,
   CaseEventKind,
   Handoff,
+  InsightsResult,
   RequestKey,
   RequestRef,
   RunLogItem,
@@ -30,19 +32,6 @@ export type AutoRunSnapshot = {
 export type SourceOption = {
   source: AutoRunSource;
   detail: string;
-};
-
-// Times are in milliseconds.
-export type InsightsResult = {
-  resolved: number;
-  medianToRun?: number;
-  medianToHandoff?: number;
-  // All cases, then those where Run was clicked and where it never was.
-  medianToResolve?: number;
-  medianToResolveAutoRun?: number;
-  medianToResolveManual?: number;
-  reopened: number;
-  perWeek: { week: string; resolved: number }[];
 };
 
 // Preload bridge. Errors are text, except the codes the settings page maps:
