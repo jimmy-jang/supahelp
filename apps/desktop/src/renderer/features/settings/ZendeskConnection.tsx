@@ -2,12 +2,15 @@ import { useState } from 'react';
 import { Button } from '../../components/Button';
 import { Select } from '../../components/controls';
 import type { CatalogTool } from '../../fixtures/connections';
+import { useAutoRun } from '../cases/CasesView';
 import { Abilities, abilitiesFrom, Card, Group, Note, Row, Tag } from './parts';
 import { reconnectZendesk, useZendesk } from './useZendesk';
 
 // Zendesk's detail page body: workspace sign-in or account, then what it can read and change.
 export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
   const { snapshot, error, setError } = useZendesk();
+  // Reconnect adds the scope Auto run reads views with; nothing else needs it.
+  const autoRun = useAutoRun(0)?.available;
   const [site, setSite] = useState<string>();
   // Starts at the stored access, so a reconnect keeps write access.
   const [picked, setAccess] = useState<string>();
@@ -63,9 +66,11 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
                 <Tag>
                   {snapshot.access === 'read' ? 'Read only' : 'Read + changes'}
                 </Tag>
-                <Button kind="secondary" disabled={busy} onClick={reconnect}>
-                  Reconnect
-                </Button>
+                {autoRun && (
+                  <Button kind="secondary" disabled={busy} onClick={reconnect}>
+                    Reconnect
+                  </Button>
+                )}
                 <Button kind="ghost" onClick={disconnect}>
                   Disconnect Zendesk
                 </Button>
