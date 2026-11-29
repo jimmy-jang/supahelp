@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import type { AutoRunSnapshot } from '../../../contracts/auto-run';
+import { localName } from '../accounts/snapshots';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { sourceKey, type AutoRunSnapshot } from '../../../contracts/auto-run';
 import type { CaseRecord } from '../../../contracts/cases';
 import type { Conversation } from '../../../contracts/chat';
 import { ConnectionLogo } from '../../components/ConnectionLogo';
@@ -9,7 +10,7 @@ import { hasCommandKey, shortcutLabel } from '../../components/shortcuts';
 import { useItemActions } from '../../layout/Sidebar';
 import { useAccount } from '../accounts/AccountProvider';
 import { stepLabel } from '../chat/step-label';
-import { sourceName as watchedName } from '../settings/autoRunModel';
+import { sourceName as watchedName, toolOf } from '../settings/autoRunModel';
 import { CaseRow } from './CaseRow';
 import {
   FILTER_LABELS,
@@ -83,6 +84,7 @@ export function CasesSidebar({
   filter,
   onFilter,
   onCollapse,
+  notifications,
   sources,
 }: {
   records: CaseRecord[];
@@ -90,6 +92,7 @@ export function CasesSidebar({
   filter?: CaseFilter;
   onFilter: (filter: CaseFilter) => void;
   onCollapse: () => void;
+  notifications?: ReactNode;
   // Undefined when Auto run is not available.
   sources?: AutoRunSnapshot['settings']['sources'];
 }) {
@@ -107,7 +110,8 @@ export function CasesSidebar({
       aria-label="Filter by status"
       className="relative flex w-[248px] flex-none flex-col gap-px overflow-y-auto bg-sidebar px-2 pb-2.5"
     >
-      <div className="drag flex h-[52px] flex-none items-center justify-end px-0.5">
+      <div className="drag flex h-[52px] flex-none items-center justify-end gap-0.5 px-0.5">
+        {notifications}
         <IconButton
           name="panel"
           label={`Hide sidebar (${shortcutLabel('\\')})`}
@@ -150,18 +154,32 @@ export function CasesSidebar({
           <h3 className="m-0 px-2 pt-3 pb-1 text-meta font-normal text-ink-3">
             Sources
           </h3>
-          {sources.map((s) => (
-            <div key={`${s.kind}:${s.id}`} className={item}>
-              <ConnectionLogo
-                id={s.kind === 'zendesk-view' ? 'zendesk' : 'slack'}
-                className="size-3.5 rounded-[3px]"
-              />
-              <span className="min-w-0 truncate">{watchedName(s)}</span>
-              <span className="ml-auto text-meta text-ink-3">
-                {s.kind === 'zendesk-view' ? 'Zendesk' : 'Slack'}
-              </span>
-            </div>
-          ))}
+          {[...new Set(sources.map((s) => s.kind))].map((kind) => {
+            const tool = toolOf(kind);
+            const watched = sources.filter((s) => s.kind === kind);
+            return (
+              <div key={kind} role="group" aria-label={tool.name}>
+                <div className={item}>
+                  <ConnectionLogo
+                    id={tool.id}
+                    className="size-3.5 rounded-[3px]"
+                  />
+                  {tool.name}
+                  <span className="ml-auto text-meta text-ink-3">
+                    {watched.length}
+                  </span>
+                </div>
+                {watched.map((s) => (
+                  <div
+                    key={sourceKey(s)}
+                    className="truncate py-0.5 pr-2 pl-[30px] text-meta text-ink-2"
+                  >
+                    {watchedName(s)}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
           {!sources.length && (
             <p className="m-0 px-2 text-meta text-ink-3">No sources yet.</p>
           )}
@@ -274,7 +292,7 @@ export function CasesView({
   const personal = account.context.context.kind === 'personal';
   const personId = personal ? 'local' : account.context.accountId;
   // D16: never "You".
-  const me = account.view?.account.name || 'This Mac';
+  const me = localName(account);
   const byId = new Map(cases.map((c) => [c.id, c]));
   // Owner filter and search (title, customer, ref, owner and contributor names).
   const allowed = new Set(

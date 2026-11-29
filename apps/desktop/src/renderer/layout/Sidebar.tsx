@@ -181,7 +181,6 @@ export function Sidebar({
   onNewPlaybook,
   onNewCase,
   creatingCase,
-  newCaseHint,
   syncStatus,
   notifications,
   creatingPlaybook,
@@ -203,10 +202,9 @@ export function Sidebar({
   openPlaybook?: string;
   onOpenPlaybook: (id: string) => void;
   onNewPlaybook?: () => void;
-  // Team: a shared case. Personal: a case from the open chat (hint explains when unavailable).
+  // Team only: a new shared case.
   onNewCase?: () => void;
   creatingCase?: boolean;
-  newCaseHint?: string;
   syncStatus?: ReactNode;
   // The notification bell, shown beside the collapse button.
   notifications?: ReactNode;
@@ -255,17 +253,12 @@ export function Sidebar({
             type="button"
             className={`${row} ${rowState(false)} cursor-pointer active:bg-hover disabled:cursor-default disabled:opacity-60`}
             onClick={onNewCase}
-            disabled={creatingCase || !!newCaseHint}
-            title={newCaseHint}
+            disabled={creatingCase}
           >
             <span className="text-ink-2">
               <Icon name="plus" />
             </span>
-            {creatingCase
-              ? 'Creating case…'
-              : team
-                ? 'New shared case'
-                : 'New case'}
+            {creatingCase ? 'Creating case…' : 'New shared case'}
           </button>
         )}
         <div className={showAllChats ? 'max-h-48 overflow-y-auto' : undefined}>

@@ -425,13 +425,11 @@ app.whenReady().then(async () => {
       await evaluate(
         `[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Investigate duplicate invoices')).click()`,
       );
-      await click('New case');
+      await click('Create case');
       await wait(async () => (await cases()).length === 1);
       await api('removeCase', { caseId: (await cases())[0].id });
       await wait(async () => (await cases()).length === 0);
-      console.log(
-        'PASS: invoice chat without ticket keywords creates a case through the UI.',
-      );
+      console.log('PASS: invoice chat without ticket keywords creates a case.');
       const resolutionChat = await send('Duplicate invoice resolution fixture');
       const resolutionCase = await api('createCase', {
         chatId: resolutionChat,
@@ -675,7 +673,7 @@ app.whenReady().then(async () => {
       );
       assert.equal(
         await evaluate(
-          `[...document.querySelectorAll('aside button')].some(b => b.textContent.trim() === 'New case' && !b.disabled)`,
+          `[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Create case')`,
         ),
         false,
         'Playbook chats must not offer to create another case',

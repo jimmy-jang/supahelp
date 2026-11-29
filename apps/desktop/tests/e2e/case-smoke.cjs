@@ -224,10 +224,10 @@ app.whenReady().then(async () => {
       );
       assert.equal(
         await evaluate(
-          "[...document.querySelectorAll('aside button')].some(button => button.textContent.trim() === 'New case' && !button.disabled && button.getBoundingClientRect().width > 0)",
+          "[...document.querySelectorAll('aside button')].some(button => button.textContent.trim() === 'New case')",
         ),
-        true,
-        'New case in the sidebar is available alongside the chat suggestion',
+        false,
+        'The Home sidebar offers no New case button',
       );
       await click('Create case');
       await waitFor(async () => (await state()).cases.length === 1);

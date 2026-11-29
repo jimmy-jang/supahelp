@@ -1,3 +1,4 @@
+import { localName } from './features/accounts/snapshots';
 import { useEffect, useRef, useState } from 'react';
 import {
   composerState,
@@ -18,7 +19,6 @@ import { ResolutionReview } from './features/cases/ResolutionReview';
 import { ResolveControls } from './features/cases/ResolveControls';
 import { RunCards } from './features/cases/RunCards';
 import { SeenBefore } from './features/cases/SeenBefore';
-import { looksLikeTicket } from './features/cases/caseDoc';
 import {
   CasesSidebar,
   CasesToolbar,
@@ -607,9 +607,10 @@ export function App() {
     !team &&
     !!realChat &&
     !realCase &&
+    !realChat.playbookId &&
     realChat.status === 'idle' &&
     !kept.has(realChat.id) &&
-    realChat.messages.some((m) => m.role === 'user' && looksLikeTicket(m.text));
+    realChat.messages.some((m) => m.role === 'user');
 
   const panelCase =
     panel?.kind === 'case' ? cases.find((c) => c.id === panel.id) : undefined;
@@ -806,7 +807,7 @@ export function App() {
                 : i === 0 && realChat.autoRun && realCaseRecord
                   ? {
                       kind: 'created',
-                      text: `${account.view?.account.name || 'This Mac'} ran this · from ${sourceName(realCaseRecord)}`,
+                      text: `${localName(account)} ran this · from ${sourceName(realCaseRecord)}`,
                     }
                   : {
                       kind: message.role === 'user' ? 'you' : 'ai',
@@ -869,19 +870,8 @@ export function App() {
           playbookBusy={documents.busy}
           createPlaybookError={createPlaybookError}
           onNewPlaybook={newPlaybook}
-          onNewCase={team ? newSharedCase : createRealCase}
-          creatingCase={team ? creatingSharedCase : stored.creating}
-          newCaseHint={
-            team
-              ? undefined
-              : !realChat || realChat.playbookId
-                ? 'Open a chat to create a case from it.'
-                : realCase
-                  ? 'This chat already has a case.'
-                  : realChat.status !== 'idle'
-                    ? 'Wait for the reply to finish.'
-                    : undefined
-          }
+          onNewCase={team ? newSharedCase : undefined}
+          creatingCase={creatingSharedCase}
           notifications={bell}
           syncStatus={
             team && (
@@ -907,6 +897,7 @@ export function App() {
 
       {sidebar && railItem === 'cases' && (
         <CasesSidebar
+          notifications={bell}
           records={stored.records}
           filter={view.kind === 'cases' ? view.filter : undefined}
           onFilter={(f) => void openCasesView(f)}
@@ -946,7 +937,7 @@ export function App() {
                   />
                 </>
               )}
-              {!homeSide && bell}
+              {!(sidebar && hasSide) && bell}
               {view.kind === 'settings' ? (
                 <>
                   <IconButton
