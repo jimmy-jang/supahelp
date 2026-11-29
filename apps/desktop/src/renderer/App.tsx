@@ -1015,6 +1015,14 @@ export function App() {
                   'Could not create Playbook. Please try again.'}
               </p>
             )}
+            {/* A case that could not open from a Cases row says why. */}
+            {view.kind === 'cases' &&
+              documents.error &&
+              !(!sidebar && createPlaybookError) && (
+                <p role="alert" className="mx-6 text-meta text-bad">
+                  {documents.error}
+                </p>
+              )}
             {accountError && (
               <p role="alert" className="mx-6 text-meta text-bad">
                 {accountError}

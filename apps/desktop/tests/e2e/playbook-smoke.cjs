@@ -130,6 +130,9 @@ app.whenReady().then(async () => {
     // Cases rows for a title. A resolved case is under the Resolved filter only.
     const showCases = async (title) => {
       await rail('Cases');
+      // The rail switches after the panel leaves. Until then the case chat is
+      // still shown, and its title button would match caseRow.
+      await wait(() => evaluate(`!document.querySelector('main textarea')`));
       const done = (await cases()).some(
         (c) => c.title.includes(title) && c.status === 'done',
       );
@@ -572,8 +575,7 @@ app.whenReady().then(async () => {
           `!!document.querySelector('[aria-label="Playbook Markdown"]')`,
         ),
       );
-      // Confirmed: the resolved case's row is no longer greyed. Checked here,
-      // after the confirm has settled, so the row click is not dropped.
+      // Confirmed: the resolved case's row is no longer greyed.
       assert.deepEqual(await caseDraft('Ticket #123'), [false, false]);
       await openCreatedPlaybook(p);
       await evaluate(
