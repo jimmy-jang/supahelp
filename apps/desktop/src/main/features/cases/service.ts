@@ -6,6 +6,7 @@ import {
   type Handoff,
   type RequestKey,
   type RequestRef,
+  type RunDevice,
   type RunLogItem,
 } from '@supahelp/contracts/auto-run';
 import type { ContextStamp } from '../../../contracts/accounts';
@@ -69,6 +70,18 @@ export type CaseEnvironment = {
     signal: AbortSignal,
   ) => string | undefined | Promise<string | undefined>;
 };
+
+// A claim the server refused or never answered, as a code IPC can word.
+function claimError(error: unknown) {
+  const code = (error as { code?: unknown }).code;
+  // The server's Auto run gate: off for this workspace.
+  if (code === 'forbidden') return Error('unavailable');
+  // No answer (fetch failed, or the server was unavailable): the claim may
+  // or may not have landed.
+  if (error instanceof TypeError || code === 'unavailable')
+    return Error('claim-unconfirmed');
+  return error;
+}
 
 export function checkedCaseEntry(input: unknown): EntryValue {
   if (
@@ -571,12 +584,105 @@ export class CaseService {
   }
 
   run(caseId: string, op: CaseOperation) {
+    if (op.context.context.kind === 'team')
+      return this.teamClaim(caseId, 'run', op);
     this.claim(caseId, 'queued', 'run', op);
     return { status: 'queued' as const };
   }
 
   dismiss(caseId: string, op: CaseOperation) {
+    if (op.context.context.kind === 'team')
+      return this.teamClaim(caseId, 'dismiss', op);
     this.claim(caseId, 'dismissed', 'dismissed', op);
+  }
+
+  /** This install, as a team run names it. Set at launch. */
+  device?: RunDevice;
+
+  /**
+   * A team claim: sent now, never queued or shown before the server answers.
+   * The server alone decides who wins; a loser syncs and names the winner.
+   */
+  private async teamClaim(
+    caseId: string,
+    type: 'run' | 'dismiss',
+    op: CaseOperation,
+  ) {
+    const team = this.team!;
+    const device = this.device;
+    if (!device) throw Error('device-unavailable');
+    // Won: this person holds it, and a run is on this install.
+    const outcome = (c: CaseRecord, accountId: string) => {
+      if (
+        c.ownerId === accountId &&
+        (type === 'run'
+          ? c.runDevice?.id === device.id
+          : c.status === 'dismissed')
+      )
+        return type === 'run' ? { status: 'queued' as const } : undefined;
+      if (c.ownerId === null || !c.ownerName) throw Error('case-changed');
+      return { takenBy: c.ownerName };
+    };
+    const lease = team.guard(op, true);
+    const c = this.read(caseId, op);
+    if (!c.fromSource) throw Error('case-changed');
+    // Already taken, as far as this Mac has synced.
+    if (c.status !== 'new' || c.ownerId !== null)
+      return outcome(c, lease.accountId);
+    try {
+      await team.sync.sendNow(op.context, type, caseId, {
+        ownerRevision: c.ownerRevision ?? 0,
+        ...(type === 'run' ? { device } : {}),
+      });
+    } catch (error) {
+      const code = (error as { code?: unknown }).code;
+      if (code !== 'case-taken') throw claimError(error);
+      await team.sync.sync().catch((e) => {
+        throw claimError(e);
+      });
+      return outcome(this.read(caseId, op), lease.accountId);
+    }
+    await team.sync.sync().catch(() => {});
+    return type === 'run' ? { status: 'queued' as const } : undefined;
+  }
+
+  /**
+   * Team Resume: a person's click that moves the run to this install. Sent
+   * now; the case is queued here only once the server accepted.
+   */
+  async resume(caseId: string, op: CaseOperation) {
+    if (op.context.context.kind !== 'team')
+      throw Error('sync-unavailable-operation');
+    const team = this.team!;
+    const device = this.device;
+    if (!device) throw Error('device-unavailable');
+    const lease = team.guard(op, true);
+    // Already moved here: a lost reply, or a second click.
+    const moved = (r: CaseRecord) =>
+      r.status === 'queued' &&
+      r.ownerId === lease.accountId &&
+      r.runDevice?.id === device.id;
+    const c = this.read(caseId, op);
+    if (moved(c)) return;
+    if (c.status !== 'resume' || c.ownerId !== lease.accountId)
+      throw Error('case-changed');
+    try {
+      await team.sync.sendNow(op.context, 'run-status', caseId, {
+        status: 'queued',
+        expectedStatus: 'resume',
+        ownerRevision: c.ownerRevision ?? 0,
+        device,
+      });
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== 'case-changed')
+        throw claimError(error);
+      await team.sync.sync().catch((e) => {
+        throw claimError(e);
+      });
+      if (!moved(this.read(caseId, op))) throw Error('case-changed');
+      return;
+    }
+    await team.sync.sync().catch(() => {});
   }
 
   /** Every recorded event of the cases not removed, oldest first. */
@@ -669,7 +775,8 @@ export class CaseService {
   }
 
   requestKey(caseId: string, op: CaseOperation) {
-    this.personalOnly(op);
+    if (op.context.context.kind === 'team')
+      return this.read(caseId, op).requestKey;
     this.authorize(caseId, op);
     return this.store.requestKey(caseId);
   }

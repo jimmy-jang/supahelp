@@ -360,6 +360,7 @@ test('live status keeps every Auto run status', () => {
 });
 
 // Team intake is covered in team.test.mjs; runs and dismissals are Task 4b.
+// Team Run, Dismiss and Resume are claims (team.test.mjs); the run itself is not yet.
 test('team workspaces have no Auto run runs yet', async (t) => {
   const s = setup(t);
   const op = {
@@ -371,8 +372,6 @@ test('team workspaces have no Auto run runs yet', async (t) => {
     },
   };
   const unavailable = /sync-unavailable-operation/;
-  assert.throws(() => s.cases.run('a', op), unavailable);
-  assert.throws(() => s.cases.dismiss('a', op), unavailable);
   assert.throws(() => s.cases.markInProgress('a', op), unavailable);
   await assert.rejects(s.cases.setRunStatus('a', 'queued', op), unavailable);
 });

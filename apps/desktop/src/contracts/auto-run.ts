@@ -47,9 +47,14 @@ export type AutoRunApi = {
   getAutoRunSourceOptions(
     kind: AutoRunSource['kind'],
   ): Promise<Reply<SourceOption[]>>;
-  // A New source case: Run queues it; Dismiss closes it without a run.
-  runAutoRunCase(caseId: string): Promise<Reply<{ status: 'queued' }>>;
-  dismissAutoRunCase(caseId: string): Promise<Reply<void>>;
+  // A New source case: Run queues it; Dismiss closes it without a run. In a
+  // team the server decides; `takenBy` names the person whose claim won.
+  runAutoRunCase(
+    caseId: string,
+  ): Promise<Reply<{ status: 'queued' } | { takenBy: string }>>;
+  dismissAutoRunCase(
+    caseId: string,
+  ): Promise<Reply<void | { takenBy: string }>>;
   // Resume required -> Queued.
   resumeAutoRunCase(caseId: string): Promise<Reply<{ status: 'queued' }>>;
   // Opens the case's Zendesk ticket or Slack message in the browser.

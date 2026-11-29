@@ -14,7 +14,7 @@ export const RETRY_EVERY = 5_000;
 type Deps = {
   cases: Pick<
     CaseService,
-    'read' | 'setRunStatus' | 'runCases' | 'releaseRuns'
+    'read' | 'setRunStatus' | 'runCases' | 'releaseRuns' | 'resume'
   >;
   runOne: (caseId: string, signal: AbortSignal) => Promise<RunResult>;
   // Why a queued case cannot start yet; undefined when it can.
@@ -99,8 +99,17 @@ export class RunQueue {
     this.pump();
   }
 
-  /** Resume: `resume` goes back to `queued`. */
+  /**
+   * Resume: `resume` goes back to `queued`. A team case is queued here only
+   * after its server moved the run to this install.
+   */
   async resume(caseId: string, op: CaseOperation) {
+    if (op.context.context.kind === 'team') {
+      if (this.live.has(caseId)) throw Error('case-changed');
+      await this.deps.cases.resume(caseId, op);
+      this.enqueue(caseId);
+      return;
+    }
     if (
       this.live.has(caseId) ||
       this.deps.cases.read(caseId, op).status !== 'resume' ||

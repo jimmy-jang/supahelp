@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  deviceName,
+  installDevice,
+} from '../../../src/main/features/auto-run/device.ts';
 import { Intake } from '../../../src/main/features/auto-run/intake.ts';
+import { registerAutoRunIpc } from '../../../src/main/features/auto-run/ipc.ts';
+import { RunQueue } from '../../../src/main/features/auto-run/queue.ts';
 import {
   AutoRunSettingsStore,
   AutoRunState,
@@ -41,6 +50,60 @@ function server() {
     // Return an error to refuse one create.
     refuse: () => undefined,
     sequence: 0,
+    // Shared case records by id, as the server stores them.
+    records: new Map(),
+    // Return true to apply one operation and then lose its reply.
+    lose: () => false,
+  };
+  // An unowned source case, waiting for Run.
+  s.add = (id, over = {}) =>
+    s.records.set(id, {
+      id,
+      title: `Case ${id}`,
+      status: 'new',
+      fromSource: true,
+      ownerId: null,
+      ownerRevision: 0,
+      requestKey: 'zd:acme:5',
+      entries: [],
+      changes: [],
+      chatIds: [],
+      ...over,
+    });
+  // run, dismiss and run-status as services/api sync/service.ts applies them.
+  s.claim = (mac, op) => {
+    const r = s.records.get(op.documentId);
+    if (!r) throw apiError(404, 'sync-deleted');
+    if (op.type === 'run-status') {
+      const moving = r.status === 'resume' && op.status === 'queued';
+      if (
+        r.ownerId !== mac.lease.accountId ||
+        r.status !== op.expectedStatus ||
+        r.ownerRevision !== op.ownerRevision ||
+        (!moving && r.runDevice?.id !== op.device.id)
+      )
+        throw apiError(409, 'case-changed');
+      r.status = op.status;
+      if (moving) r.runDevice = op.device;
+    } else {
+      if (
+        !r.fromSource ||
+        r.status !== 'new' ||
+        r.ownerId !== null ||
+        r.ownerRevision !== op.ownerRevision
+      )
+        throw apiError(409, 'case-taken');
+      r.ownerId = mac.lease.accountId;
+      r.ownerName = mac.name;
+      r.ownerRevision++;
+      if (op.type === 'run') {
+        r.status = 'queued';
+        r.runDevice = op.device;
+      } else r.status = 'dismissed';
+    }
+    s.sequence++;
+    if (s.lose(op)) throw new TypeError('fetch failed');
+    return { id: op.id, version: 2, sequence: s.sequence };
   };
   s.transport = (mac) => ({
     authorize: async () => mac.lease,
@@ -57,6 +120,8 @@ function server() {
       s.calls.push([w, 'operation', op]);
       const refused = s.refuse(op);
       if (refused) throw refused;
+      if (['run', 'dismiss', 'run-status'].includes(op.type))
+        return s.claim(mac, op);
       if (op.type !== 'create-case') throw apiError(400, 'invalid-input');
       // A taken key is a plain success that changes nothing (T8).
       if (s.keys.has(op.requestKey))
@@ -111,10 +176,22 @@ function server() {
 }
 
 // One Mac signed in to the team workspace.
-function mac(t, api, { role = 'member', slack = true, id = '1' } = {}) {
+function mac(
+  t,
+  api,
+  {
+    role = 'member',
+    slack = true,
+    id = '1',
+    person = id,
+    name = `Person ${id}`,
+  } = {},
+) {
   const now = Date.now();
-  const accountId = `${id.repeat(8)}-1111-1111-1111-111111111111`;
+  const accountId = `${person.repeat(8)}-1111-1111-1111-111111111111`;
   const m = {
+    name,
+    device: { id: `device-${id}`, name: `Mac ${id}` },
     tickets: [],
     messages: [],
     timers: [],
@@ -163,8 +240,15 @@ function mac(t, api, { role = 'member', slack = true, id = '1' } = {}) {
   m.sync.context = m.context;
   m.sync.status = { state: 'synced', pending: 0 };
   // The page pull is not under test; this fake store cannot run a full pass.
+  // A pull copies the server's records; until then this Mac sees the old ones.
   m.pulls = 0;
-  m.sync.sync = async () => void m.pulls++;
+  m.pulled = new Map();
+  m.sync.sync = async () => {
+    m.pulls++;
+    m.pulled = structuredClone(api.records);
+  };
+  m.sync.caseRecord = (id) => structuredClone(m.pulled.get(id));
+  m.sync.cases = () => structuredClone([...m.pulled.values()]);
   // Another workspace of the same account.
   m.switch = () => {
     m.context = {
@@ -187,6 +271,11 @@ function mac(t, api, { role = 'member', slack = true, id = '1' } = {}) {
   };
   m.cases = new CaseService({}, () => {}, environment);
   m.cases.team = new TeamDocuments(m.sync, m.cases);
+  m.cases.device = m.device;
+  m.op = () => ({
+    context: structuredClone(m.context),
+    signal: m.cases.operationSignal(),
+  });
   m.changed = 0;
   m.state = new AutoRunState({
     snapshot: () => ({ context: m.context, view: {} }),
@@ -727,4 +816,323 @@ test('a 404 still turns Auto run off whatever the stored version', async () => {
   o.reads[1].open(Promise.reject(Object.assign(Error('x'), { status: 404 })));
   await refreshing;
   assert.equal(o.state.available(), false);
+});
+
+// Claims: Run, Dismiss and Resume. The server alone decides who wins.
+const outbox = (m) => [...m.rows.keys()].filter((k) => k.startsWith('q/'));
+const claims = (api) =>
+  api.calls
+    .filter(([, what, op]) => what === 'operation' && op.type !== 'create-case')
+    .map(([, , op]) => op);
+
+test('run race shows takenBy for the loser', async (t) => {
+  const api = server();
+  api.add('c1');
+  const a = mac(t, api, { id: '1', name: 'Ana Lee' });
+  const b = mac(t, api, { id: '2', name: 'Ben Ode' });
+  for (const m of [a, b]) {
+    await m.ready();
+    await m.sync.sync();
+  }
+  const [ra, rb] = await Promise.all([
+    a.cases.run('c1', a.op()),
+    b.cases.run('c1', b.op()),
+  ]);
+  assert.deepEqual(ra, { status: 'queued' });
+  assert.deepEqual(rb, { takenBy: 'Ana Lee' });
+  const record = api.records.get('c1');
+  assert.equal(record.ownerId, a.lease.accountId);
+  assert.deepEqual(record.runDevice, a.device);
+  // Both sent the same claim; nothing waits in an outbox.
+  for (const op of claims(api)) {
+    assert.equal(op.type, 'run');
+    assert.equal(op.ownerRevision, 0);
+  }
+  assert.deepEqual(claims(api)[1].device, b.device);
+  assert.deepEqual([...outbox(a), ...outbox(b)], []);
+  // The loser synced and now sees the winner's case.
+  assert.equal(b.cases.read('c1', b.op()).ownerName, 'Ana Lee');
+});
+
+test('a case already taken locally is answered without a send', async (t) => {
+  const api = server();
+  api.add('c1');
+  const a = mac(t, api, { id: '1', name: 'Ana Lee' });
+  const b = mac(t, api, { id: '2', name: 'Ben Ode' });
+  for (const m of [a, b]) await m.ready();
+  await a.sync.sync();
+  await a.cases.run('c1', a.op());
+  await b.sync.sync();
+  const sent = claims(api).length;
+  assert.deepEqual(await b.cases.dismiss('c1', b.op()), { takenBy: 'Ana Lee' });
+  // A second click on the winning Mac is still its own run.
+  assert.deepEqual(await a.cases.run('c1', a.op()), { status: 'queued' });
+  assert.equal(claims(api).length, sent);
+});
+
+test('dismiss race shows takenBy for the Mac that ran', async (t) => {
+  const api = server();
+  api.add('c1');
+  const a = mac(t, api, { id: '1', name: 'Ana Lee' });
+  const b = mac(t, api, { id: '2', name: 'Ben Ode' });
+  for (const m of [a, b]) {
+    await m.ready();
+    await m.sync.sync();
+  }
+  const [ra, rb] = await Promise.all([
+    a.cases.dismiss('c1', a.op()),
+    b.cases.run('c1', b.op()),
+  ]);
+  assert.equal(ra, undefined);
+  assert.deepEqual(rb, { takenBy: 'Ana Lee' });
+  assert.equal(api.records.get('c1').status, 'dismissed');
+  assert.equal(a.cases.read('c1', a.op()).status, 'dismissed');
+});
+
+test('a lost reply counts as this Mac winning', async (t) => {
+  const api = server();
+  api.add('c1');
+  const a = mac(t, api, { id: '1', name: 'Ana Lee' });
+  await a.ready();
+  await a.sync.sync();
+  let lost = false;
+  api.lose = () => !lost && (lost = true);
+  await assert.rejects(a.cases.run('c1', a.op()), /^Error: claim-unconfirmed$/);
+  // Applied on the server; the retry answers case-taken with this Mac's run.
+  assert.deepEqual(await a.cases.run('c1', a.op()), { status: 'queued' });
+});
+
+test('the same person on a second Mac sees the case as taken', async (t) => {
+  const api = server();
+  api.add('c1');
+  const one = mac(t, api, { id: '1', person: '1', name: 'Ana Lee' });
+  const two = mac(t, api, { id: '2', person: '1', name: 'Ana Lee' });
+  for (const m of [one, two]) {
+    await m.ready();
+    await m.sync.sync();
+  }
+  await one.cases.run('c1', one.op());
+  assert.deepEqual(await two.cases.run('c1', two.op()), { takenBy: 'Ana Lee' });
+  assert.deepEqual(api.records.get('c1').runDevice, one.device);
+});
+
+test('Run offline sends nothing and changes nothing here', async (t) => {
+  const api = server();
+  api.add('c1');
+  const a = mac(t, api, { id: '1' });
+  await a.ready();
+  await a.sync.sync();
+  a.sync.options.transport.authorize = async () => {
+    throw new TypeError('fetch failed');
+  };
+  await assert.rejects(a.cases.run('c1', a.op()), /^Error: claim-unconfirmed$/);
+  await assert.rejects(
+    a.cases.dismiss('c1', a.op()),
+    /^Error: claim-unconfirmed$/,
+  );
+  assert.deepEqual(claims(api), []);
+  assert.deepEqual(outbox(a), []);
+  const record = a.cases.read('c1', a.op());
+  assert.equal(record.status, 'new');
+  assert.equal(record.ownerId, null);
+});
+
+test('Run with Auto run off on the server says it is unavailable', async (t) => {
+  const api = server();
+  api.add('c1');
+  const a = mac(t, api, { id: '1' });
+  await a.ready();
+  await a.sync.sync();
+  api.refuse = (op) => op.type === 'run' && apiError(403, 'forbidden');
+  await assert.rejects(a.cases.run('c1', a.op()), /^Error: unavailable$/);
+});
+
+test('a viewer cannot claim and a manual case is not a claim', async (t) => {
+  const api = server();
+  api.add('c1');
+  api.add('c2', { fromSource: false, ownerId: null });
+  const viewer = mac(t, api, { id: '1', role: 'viewer' });
+  await viewer.sync.sync();
+  await assert.rejects(viewer.cases.run('c1', viewer.op()), /sync-read-only/);
+  const a = mac(t, api, { id: '2' });
+  await a.sync.sync();
+  await assert.rejects(a.cases.run('c2', a.op()), /case-changed/);
+  assert.deepEqual(claims(api), []);
+});
+
+test('Resume moves the run to the clicking Mac, only after the server accepted', async (t) => {
+  const api = server();
+  const a = mac(t, api, { id: '1', name: 'Ana Lee' });
+  const elsewhere = { id: 'device-9', name: 'Old Mac' };
+  api.add('c1', {
+    status: 'resume',
+    ownerId: a.lease.accountId,
+    ownerName: 'Ana Lee',
+    ownerRevision: 1,
+    runDevice: elsewhere,
+  });
+  await a.ready();
+  await a.sync.sync();
+  const enqueued = [];
+  const queue = new RunQueue({
+    cases: a.cases,
+    runOne: async () => {
+      throw Error('no run in 4b-1');
+    },
+    missing: async () => undefined,
+    context: () => a.context,
+    notify() {},
+    setTimer: () => () => {},
+  });
+  queue.enqueue = (id) => enqueued.push(id);
+
+  // Offline: nothing sent, nothing queued.
+  const authorize = a.sync.options.transport.authorize;
+  a.sync.options.transport.authorize = async () => {
+    throw new TypeError('fetch failed');
+  };
+  await assert.rejects(queue.resume('c1', a.op()), /claim-unconfirmed/);
+  assert.deepEqual(enqueued, []);
+  a.sync.options.transport.authorize = authorize;
+
+  await queue.resume('c1', a.op());
+  const [op] = claims(api);
+  assert.equal(op.type, 'run-status');
+  assert.equal(op.status, 'queued');
+  assert.equal(op.expectedStatus, 'resume');
+  assert.equal(op.ownerRevision, 1);
+  assert.deepEqual(op.device, a.device);
+  assert.deepEqual(api.records.get('c1').runDevice, a.device);
+  assert.deepEqual(enqueued, ['c1']);
+  assert.equal(a.cases.read('c1', a.op()).status, 'queued');
+  assert.deepEqual(outbox(a), []);
+  // A second click once synced is the same claim, sent once.
+  await queue.resume('c1', a.op());
+  assert.equal(claims(api).length, 1);
+});
+
+test('a lost Resume reply counts once the server shows the run here', async (t) => {
+  const api = server();
+  const a = mac(t, api, { id: '1' });
+  api.add('c1', {
+    status: 'resume',
+    ownerId: a.lease.accountId,
+    ownerName: 'Person 1',
+    ownerRevision: 1,
+    runDevice: { id: 'device-9', name: 'Old Mac' },
+  });
+  await a.ready();
+  await a.sync.sync();
+  let lost = false;
+  api.lose = () => !lost && (lost = true);
+  await assert.rejects(a.cases.resume('c1', a.op()), /claim-unconfirmed/);
+  // Not synced yet: the retry is refused by the server, then the pull shows it.
+  await a.cases.resume('c1', a.op());
+  assert.deepEqual(api.records.get('c1').runDevice, a.device);
+});
+
+test("Resume of a case that is no longer this person's is refused", async (t) => {
+  const api = server();
+  const a = mac(t, api, { id: '1' });
+  api.add('c1', {
+    status: 'resume',
+    ownerId: a.lease.accountId,
+    ownerRevision: 1,
+    runDevice: a.device,
+  });
+  await a.ready();
+  await a.sync.sync();
+  // Handed to someone else meanwhile.
+  Object.assign(api.records.get('c1'), {
+    ownerId: '99999999-1111-1111-1111-111111111111',
+    ownerRevision: 2,
+  });
+  await assert.rejects(a.cases.resume('c1', a.op()), /case-changed/);
+  assert.equal(a.pulls >= 2, true);
+});
+
+test('requestKey reads a team case record', async (t) => {
+  const api = server();
+  api.add('c1');
+  const a = mac(t, api);
+  await a.sync.sync();
+  assert.equal(a.cases.requestKey('c1', a.op()), 'zd:acme:5');
+});
+
+test('the install keeps one random device id; the name is the host name', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'device-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'device-id');
+  const first = await installDevice(file, 'Studio');
+  assert.match(first.id, /^[a-zA-Z0-9-]{1,64}$/);
+  assert.equal(first.name, 'Studio');
+  assert.equal((await installDevice(file, 'Studio')).id, first.id);
+  await writeFile(file, 'not a valid id!');
+  const replaced = await installDevice(file, 'Studio');
+  assert.notEqual(replaced.id, first.id);
+  assert.equal((await readFile(file, 'utf8')).trim(), replaced.id);
+  assert.equal(deviceName('Anas-MacBook.local'), 'Anas-MacBook');
+  assert.equal(deviceName(' '), 'Computer');
+});
+
+test('auto-run IPC claims in a team and queues only a won run', async (t) => {
+  const api = server();
+  api.add('c1');
+  api.add('c2', { requestKey: 'zd:acme:6' });
+  api.add('c3', { requestKey: 'zd:acme:7' });
+  const a = mac(t, api, { id: '1', name: 'Ana Lee' });
+  const b = mac(t, api, { id: '2', name: 'Ben Ode' });
+  for (const m of [a, b]) {
+    await m.ready();
+    await m.sync.sync();
+  }
+  await a.cases.run('c2', a.op());
+  const handlers = new Map();
+  const webContents = { mainFrame: {}, getURL: () => 'file:///app/index.html' };
+  const enqueued = [];
+  registerAutoRunIpc(
+    { handle: (name, run) => handlers.set(name, run) },
+    () => ({ webContents }),
+    'file:///app/index.html',
+    {
+      accounts: {
+        snapshot: () => ({ context: b.context, view: {} }),
+        assertCurrentContext: (stamp) => b.cases.assertContext(stamp),
+      },
+      settings: b.settings,
+      available: () => b.state.available(),
+      chatDefault: async () => model,
+      skipped: () => ({}),
+      forget: async () => {},
+      zendesk: {},
+      connections: {},
+      cases: b.cases,
+      queue: { enqueue: (id) => enqueued.push(id), resume: async () => {} },
+      openExternal: async () => {},
+    },
+  );
+  const call = (name, caseId) =>
+    handlers.get(`auto-run:${name}`)(
+      { sender: webContents, senderFrame: webContents.mainFrame },
+      { context: b.context, input: { caseId } },
+    );
+  assert.deepEqual(await call('run', 'c2'), {
+    ok: true,
+    value: { takenBy: 'Ana Lee' },
+  });
+  assert.deepEqual(enqueued, []);
+  assert.deepEqual(await call('run', 'c1'), {
+    ok: true,
+    value: { status: 'queued' },
+  });
+  assert.deepEqual(enqueued, ['c1']);
+  // Open source stays Personal only.
+  assert.equal((await call('open-source', 'c1')).ok, false);
+  b.sync.options.transport.authorize = async () => {
+    throw new TypeError('fetch failed');
+  };
+  const offline = await call('dismiss', 'c3');
+  assert.equal(offline.ok, false);
+  assert.doesNotMatch(offline.error, /\byou\b/i);
+  assert.equal(api.records.get('c3').status, 'new');
 });

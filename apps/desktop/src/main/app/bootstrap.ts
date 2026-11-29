@@ -14,7 +14,6 @@ import {
 } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { hostname } from 'node:os';
 import path from 'node:path';
 import {
   registerAccountsIpc,
@@ -23,6 +22,7 @@ import {
 import { parseAppLink } from '../features/accounts/links';
 import { AccountService } from '../features/accounts/service';
 import { Intake } from '../features/auto-run/intake';
+import { deviceName, installDevice } from '../features/auto-run/device';
 import { registerAutoRunIpc } from '../features/auto-run/ipc';
 import { RunQueue } from '../features/auto-run/queue';
 import { Runner } from '../features/auto-run/runner';
@@ -749,6 +749,12 @@ export async function startApplication() {
     const value = autoRunSettings.get();
     return value.version ? value.model : (await models.settings()).selected;
   };
+  // One random id per install: only this install may write its team runs.
+  // Personal still launches if it cannot be saved; team claims then refuse.
+  const device = await installDevice(
+    path.join(app.getPath('userData'), 'device-id'),
+  ).catch(() => undefined);
+  cases.device = device;
   const runner: Runner = new Runner({
     cases,
     chats,
@@ -761,7 +767,7 @@ export async function startApplication() {
       (await modelCredentials.get(id)).mode === 'disconnected',
     op: () => queue.operation(),
     now: Date.now,
-    device: hostname().replace(/\.local$/, ''),
+    device: device?.name ?? deviceName(),
     setTimer,
   });
   const queue: RunQueue = new RunQueue({

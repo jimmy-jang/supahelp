@@ -70,6 +70,10 @@ const messages: Record<string, string> = {
   'slack-disconnected': 'Connect Slack to list channels.',
   'insights-personal': 'Insights is available in your Personal workspace.',
   forbidden: 'Only workspace owners and admins change Auto run settings.',
+  'device-unavailable':
+    "Supahelp could not save this computer's id. Check that its data folder is writable, then restart Supahelp.",
+  'claim-unconfirmed':
+    'The server did not confirm this. Check the case, then try again.',
 };
 // A case code ('case-changed', 'unknown-case' …) keeps its public message.
 const caseMessage = (error: unknown) => {
@@ -207,13 +211,14 @@ export function registerAutoRunIpc(
   > = {
     run: async (input, _guard, context) => {
       const { caseId, op } = caseInput(input, context);
-      const result = deps.cases.run(caseId, op);
-      deps.queue.enqueue(caseId);
+      const result = await deps.cases.run(caseId, op);
+      // A team case another Mac won is not this Mac's to run.
+      if (result && 'status' in result) deps.queue.enqueue(caseId);
       return result;
     },
     dismiss: async (input, _guard, context) => {
       const { caseId, op } = caseInput(input, context);
-      deps.cases.dismiss(caseId, op);
+      return await deps.cases.dismiss(caseId, op);
     },
     resume: async (input, _guard, context) => {
       const { caseId, op } = caseInput(input, context);
