@@ -1,5 +1,6 @@
 import { localName } from './features/accounts/snapshots';
 import { useEffect, useRef, useState } from 'react';
+import appIcon from '../../assets/supahelp.png';
 import {
   composerState,
   latestRunChat,
@@ -779,9 +780,17 @@ export function App() {
   const title =
     view.kind === 'cases'
       ? FILTER_LABELS[view.filter]
-      : view.kind === 'insights'
-        ? 'Insights'
-        : (kase?.title ?? chat?.title ?? realChat?.title ?? caseRecord?.title);
+      : (kase?.title ?? chat?.title ?? realChat?.title ?? caseRecord?.title);
+  const pageTitle =
+    view.kind === 'notifications'
+      ? 'Notifications'
+      : railItem === 'cases'
+        ? 'Cases'
+        : railItem === 'insights'
+          ? 'Insights'
+          : 'Home';
+  const showPaneHeader =
+    title || realChat || kase || chat?.attached.caseId || (!sidebar && hasSide);
 
   // The run chat's turn comes first, so the card goes before the person's first
   // follow-up. A source case with no run chat shows it above any chat. A run
@@ -837,7 +846,45 @@ export function App() {
   if (onboarding) return <Onboarding onDone={() => setOnboarding(false)} />;
 
   return (
-    <div className="flex h-full">
+    <div className="grid h-full grid-cols-[auto_auto_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]">
+      <header
+        aria-label="Window toolbar"
+        className="drag col-span-full flex h-[52px] items-center gap-2 border-b border-line bg-surface pr-[calc(14px+var(--bar-right))] pl-[var(--bar-left)] select-none"
+      >
+        <span className="flex shrink-0 items-center gap-1.5 font-semibold">
+          <img className="size-[18px]" src={appIcon} alt="" draggable={false} />
+          Supahelp
+        </span>
+        <span aria-hidden="true" className="mx-1 h-4 w-px bg-line" />
+        {hasSide ? (
+          <IconButton
+            name="panel"
+            label={`${sidebar ? 'Hide' : 'Show'} sidebar (${shortcutLabel('\\')})`}
+            onClick={() => setSidebar(!sidebar)}
+          />
+        ) : view.kind !== 'settings' ? (
+          <span aria-hidden="true" className="size-7 shrink-0" />
+        ) : null}
+        {view.kind === 'settings' ? (
+          <>
+            <IconButton
+              name="back"
+              label="Back (Esc)"
+              onClick={closeSettings}
+            />
+            <span className="truncate text-ink-3">
+              Settings ›{' '}
+              <span className="font-medium text-ink">
+                {settingsTitle(view.page)}
+              </span>
+            </span>
+          </>
+        ) : (
+          <span className="truncate font-medium">{pageTitle}</span>
+        )}
+        <span className="flex-1" />
+        {bell}
+      </header>
       <Rail
         active={railItem}
         newCases={
@@ -874,7 +921,6 @@ export function App() {
           onNewPlaybook={newPlaybook}
           onNewCase={team ? newSharedCase : undefined}
           creatingCase={creatingSharedCase}
-          notifications={bell}
           syncStatus={
             team && (
               <SyncStatus
@@ -892,25 +938,22 @@ export function App() {
           team={team}
           onOpenChat={openChat}
           onOpenCase={openCase}
-          onCollapse={() => setSidebar(false)}
           onOpenSettings={openSettings}
         />
       )}
 
       {sidebar && railItem === 'cases' && (
         <CasesSidebar
-          notifications={bell}
           records={stored.records}
           filter={view.kind === 'cases' ? view.filter : undefined}
           onFilter={(f) => void openCasesView(f)}
-          onCollapse={() => setSidebar(false)}
           sources={
             autoRun?.available && !team ? autoRun.settings.sources : undefined
           }
         />
       )}
 
-      <main className="relative flex min-w-0 flex-1 bg-canvas">
+      <main className="relative col-start-3 row-start-2 flex min-h-0 min-w-0 bg-canvas">
         {!(expanded && panelNode) && (
           <section
             className="relative flex min-w-0 flex-1 flex-col"
@@ -923,55 +966,30 @@ export function App() {
             }
           >
             <header
-              className={`drag flex h-[52px] flex-none items-center gap-1.5 ${panelNode && view.kind !== 'settings' ? 'pr-3.5' : 'pr-[calc(14px+var(--bar-right))]'} ${sidebar && hasSide ? 'pl-3.5' : 'pl-[max(14px,calc(var(--bar-left)-64px))]'}`}
+              hidden={!showPaneHeader}
+              className="flex h-10 flex-none items-center gap-1.5 px-3.5"
             >
               {!sidebar && hasSide && (
-                <>
-                  <IconButton
-                    name="panel"
-                    label={`Show sidebar (${shortcutLabel('\\')})`}
-                    onClick={() => setSidebar(true)}
-                  />
-                  <IconButton
-                    name="edit"
-                    label={`${team ? 'New personal chat' : 'New chat'} (${shortcutLabel('N')})`}
-                    onClick={newChat}
-                  />
-                </>
+                <IconButton
+                  name="edit"
+                  label={`${team ? 'New personal chat' : 'New chat'} (${shortcutLabel('N')})`}
+                  onClick={newChat}
+                />
               )}
-              {!(sidebar && hasSide) && bell}
-              {view.kind === 'settings' ? (
-                <>
-                  <IconButton
-                    name="back"
-                    label="Back (Esc)"
-                    onClick={closeSettings}
+              <span className="ml-1 min-w-0 truncate font-medium">
+                {realChat ? (
+                  <InlineTitle
+                    key={`${account.context.generation}:${realChat.id}`}
+                    label="Chat title"
+                    value={realChat.title}
+                    onSave={(title, expectedTitle) =>
+                      live.rename(realChat.id, title, expectedTitle)
+                    }
                   />
-                  <span className="truncate text-ink-3">
-                    Settings ›{' '}
-                    <span className="font-medium text-ink">
-                      {settingsTitle(view.page)}
-                    </span>
-                  </span>
-                </>
-              ) : (
-                <span
-                  className={`ml-1 min-w-0 ${title ? 'font-medium text-ink' : 'text-ink-3'}`}
-                >
-                  {realChat ? (
-                    <InlineTitle
-                      key={`${account.context.generation}:${realChat.id}`}
-                      label="Chat title"
-                      value={realChat.title}
-                      onSave={(title, expectedTitle) =>
-                        live.rename(realChat.id, title, expectedTitle)
-                      }
-                    />
-                  ) : (
-                    title
-                  )}
-                </span>
-              )}
+                ) : (
+                  title
+                )}
+              </span>
               <span className="flex-1" />
               {view.kind === 'cases' && (
                 <CasesToolbar

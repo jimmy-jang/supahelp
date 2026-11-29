@@ -137,7 +137,7 @@ app.whenReady().then(async () => {
     await waitFor(
       () =>
         evaluate(
-          `document.querySelector('main header')?.textContent.includes('Models')`,
+          `document.querySelector('header[aria-label="Window toolbar"]')?.textContent.includes('Models')`,
         ),
       'Models settings',
     );

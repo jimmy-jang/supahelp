@@ -61,10 +61,8 @@ export function Rail({
   return (
     <nav
       aria-label="Workspace"
-      className="drag relative flex w-16 flex-none flex-col items-center gap-1 bg-rail pb-3"
+      className="relative flex w-16 flex-none flex-col items-center gap-1 bg-rail pt-3 pb-3"
     >
-      {/* Room for the window controls. */}
-      <div className="h-[52px] flex-none" />
       <WorkspaceSwitcher
         onContextChange={onContextChange}
         onBilling={onBilling}

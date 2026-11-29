@@ -1,9 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useConfirmation } from '../components/ConfirmationProvider';
-import { Icon, IconButton } from '../components/Icon';
+import { Icon } from '../components/Icon';
 import { InlineTitle } from '../components/InlineTitle';
 import { Popover, menuRow } from '../components/Popover';
-import { shortcutLabel } from '../components/shortcuts';
 import { useAccount } from '../features/accounts/AccountProvider';
 import type { CaseFilter } from '../features/cases/casesModel';
 import type { Case } from '../features/cases/types';
@@ -182,11 +181,9 @@ export function Sidebar({
   onNewCase,
   creatingCase,
   syncStatus,
-  notifications,
   creatingPlaybook,
   playbookBusy,
   createPlaybookError,
-  onCollapse,
   onOpenSettings,
   onRenameItem,
   onRemoveItem,
@@ -206,8 +203,6 @@ export function Sidebar({
   onNewCase?: () => void;
   creatingCase?: boolean;
   syncStatus?: ReactNode;
-  // The notification bell, shown beside the collapse button.
-  notifications?: ReactNode;
   creatingPlaybook?: boolean;
   playbookBusy?: boolean;
   createPlaybookError?: boolean;
@@ -215,7 +210,6 @@ export function Sidebar({
   team: boolean;
   onOpenChat: (id: string) => void;
   onOpenCase: (id: string) => void;
-  onCollapse: () => void;
   onOpenSettings: (page: SettingsPage) => void;
 } & ItemActions) {
   const updateReady = useUpdateState()?.status === 'ready';
@@ -224,16 +218,7 @@ export function Sidebar({
   const itemActions = useItemActions({ onRenameItem, onRemoveItem });
 
   return (
-    <aside className="relative flex w-[248px] flex-none flex-col bg-sidebar">
-      <div className="drag flex h-[52px] flex-none items-center justify-end gap-0.5 px-2.5">
-        {notifications}
-        <IconButton
-          name="panel"
-          label={`Hide sidebar (${shortcutLabel('\\')})`}
-          onClick={onCollapse}
-        />
-      </div>
-
+    <aside className="relative flex w-[248px] flex-none flex-col bg-sidebar pt-2">
       <section className="flex flex-col px-2 pt-1 pb-2.5" aria-label="Chats">
         <h2 className="flex h-[26px] items-center px-2 text-meta font-normal text-ink-3">
           Chats

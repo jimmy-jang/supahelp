@@ -1,10 +1,10 @@
 import { localName } from '../accounts/snapshots';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { sourceKey, type AutoRunSnapshot } from '../../../contracts/auto-run';
 import type { CaseRecord } from '../../../contracts/cases';
 import type { Conversation } from '../../../contracts/chat';
 import { ConnectionLogo } from '../../components/ConnectionLogo';
-import { Icon, IconButton } from '../../components/Icon';
+import { Icon } from '../../components/Icon';
 import { Popover, menuRow } from '../../components/Popover';
 import { hasCommandKey, shortcutLabel } from '../../components/shortcuts';
 import { useItemActions } from '../../layout/Sidebar';
@@ -83,16 +83,12 @@ export function CasesSidebar({
   records,
   filter,
   onFilter,
-  onCollapse,
-  notifications,
   sources,
 }: {
   records: CaseRecord[];
   // Undefined while a case is open.
   filter?: CaseFilter;
   onFilter: (filter: CaseFilter) => void;
-  onCollapse: () => void;
-  notifications?: ReactNode;
   // Undefined when Auto run is not available.
   sources?: AutoRunSnapshot['settings']['sources'];
 }) {
@@ -108,16 +104,8 @@ export function CasesSidebar({
     <aside
       // Not "Case…": e2e smokes find the case panel by aria-label^="Case".
       aria-label="Filter by status"
-      className="relative flex w-[248px] flex-none flex-col gap-px overflow-y-auto bg-sidebar px-2 pb-2.5"
+      className="relative flex w-[248px] flex-none flex-col gap-px overflow-y-auto bg-sidebar px-2 pt-3 pb-2.5"
     >
-      <div className="drag flex h-[52px] flex-none items-center justify-end gap-0.5 px-0.5">
-        {notifications}
-        <IconButton
-          name="panel"
-          label={`Hide sidebar (${shortcutLabel('\\')})`}
-          onClick={onCollapse}
-        />
-      </div>
       <div className="flex items-center justify-between px-2 pb-2">
         <h2 className="m-0 text-title font-semibold">Cases</h2>
         <span className="text-meta text-ink-3">{workspace}</span>

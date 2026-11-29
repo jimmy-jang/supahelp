@@ -164,6 +164,79 @@ app.whenReady().then(async () => {
         '[...document.querySelectorAll("button")].some(button=>button.textContent.includes("Ask first"))',
       ),
     );
+    const toolbar = 'header[aria-label="Window toolbar"]';
+    const bell = 'button[aria-label^="Notifications"]';
+    const rail = (name) =>
+      evaluate(
+        `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find((button) => button.textContent.startsWith(${JSON.stringify(name)})).click()`,
+      );
+    const bellPosition = () =>
+      evaluate(`(() => {
+        const bar = document.querySelector('${toolbar}');
+        const buttons = document.querySelectorAll('${bell}');
+        const rail = document.querySelector('nav[aria-label="Workspace"]');
+        if (!bar || buttons.length !== 1 || !bar.contains(buttons[0])) return null;
+        const overlay = navigator.windowControlsOverlay;
+        const bounds = bar.getBoundingClientRect();
+        const button = buttons[0].getBoundingClientRect();
+        return {
+          x: button.x,
+          y: button.y,
+          separated: bounds.top === 0 && bounds.left === 0 &&
+            bounds.width === innerWidth && bounds.bottom <= rail.getBoundingClientRect().top,
+          outsideCaption: navigator.platform.startsWith('Win')
+            ? !!overlay?.visible && button.right <= overlay.getTitlebarAreaRect().right
+            : true,
+        };
+      })()`);
+    const homeBell = await bellPosition();
+    assert.ok(homeBell?.separated, 'the shared title bar sits above the rail');
+    assert.ok(
+      homeBell.outsideCaption,
+      'the bell leaves the native caption area clear',
+    );
+    await evaluate(
+      `document.querySelector('button[aria-label^="Hide sidebar"]').click()`,
+    );
+    await waitFor(() =>
+      evaluate(`!document.querySelector('section[aria-label="Chats"]')`),
+    );
+    assert.deepEqual(await bellPosition(), homeBell);
+    await evaluate(
+      `document.querySelector('button[aria-label^="Show sidebar"]').click()`,
+    );
+    for (const page of ['Cases', 'Insights', 'Settings', 'Home']) {
+      await rail(page);
+      await waitFor(() =>
+        evaluate(
+          `document.querySelector('nav[aria-label="Workspace"] button[aria-current="page"]')?.textContent.startsWith('${page}')`,
+        ),
+      );
+      assert.deepEqual(
+        await bellPosition(),
+        homeBell,
+        `bell position on ${page}`,
+      );
+    }
+    await evaluate(`document.querySelector('${bell}').click()`);
+    await waitFor(() =>
+      evaluate(
+        `document.querySelector('dialog[open] h2')?.textContent === 'Notifications'`,
+      ),
+    );
+    await evaluate(
+      `document.querySelector('dialog[open] button[aria-label="Close notifications"]').click()`,
+    );
+    const originalSize = window.getContentSize();
+    window.setContentSize(960, 640);
+    await waitFor(() => evaluate('innerWidth === 960'));
+    const compactBell = await bellPosition();
+    assert.ok(compactBell?.separated && compactBell.outsideCaption);
+    window.setContentSize(...originalSize);
+    await waitFor(() => evaluate(`innerWidth === ${originalSize[0]}`));
+    console.log(
+      'Shared title bar smoke passed across Home, Cases, Insights, and Settings.',
+    );
     const verifySavedWork = async () => {
       const search = (text) =>
         evaluate(
@@ -206,6 +279,24 @@ app.whenReady().then(async () => {
         evaluate(
           `document.querySelector('aside[aria-label^="Case"]')?.textContent.includes('Resolved database timeout')`,
         ),
+      );
+      assert.deepEqual(
+        await bellPosition(),
+        homeBell,
+        'bell beside a case panel',
+      );
+      await evaluate(
+        `document.querySelector('button[aria-label="Expand to full width"]').click()`,
+      );
+      await waitFor(() =>
+        evaluate(
+          `!!document.querySelector('button[aria-label="Back to side panel"]')`,
+        ),
+      );
+      assert.deepEqual(
+        await bellPosition(),
+        homeBell,
+        'bell above an expanded case',
       );
     };
     if (process.argv.includes('--saved-work-only')) {
