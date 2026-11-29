@@ -8,36 +8,6 @@ const WEEKS = 4;
 const card = 'rounded-card bg-surface shadow-1';
 const heading = 'm-0 mt-8 mb-3 text-title font-semibold text-ink';
 
-const DEFINITIONS = [
-  [
-    'Cases resolved',
-    'Cases whose status changed to Resolved in this period. A case resolved twice counts once.',
-  ],
-  ['Time to Run', 'From the request arriving to someone clicking Run.'],
-  ['Time to hand off', 'From Run to the hand-off.'],
-  [
-    'Time to resolve',
-    'From the request arriving to Resolved. Includes time waiting for the customer. A case created by hand arrives when it is created.',
-  ],
-  [
-    'Auto run and By hand',
-    'Time to resolve, split into cases where Run was clicked and cases where it never was.',
-  ],
-  ['Reopened', 'Cases resolved in this period that were reopened afterwards.'],
-  [
-    'Resolved per week',
-    'Seven-day spans ending now, labelled by their first day. A case counts once, at its first Resolved in this period.',
-  ],
-  [
-    'Medians',
-    'The middle value of the times that ended in this period. "—" means there is none.',
-  ],
-  [
-    'Not counted',
-    'Dismissed cases, removed cases and anything Supahelp did not record.',
-  ],
-];
-
 function Stat({
   label,
   value,
@@ -135,15 +105,6 @@ function Numbers({ value }: { value: InsightsResult }) {
           </li>
         ))}
       </ol>
-
-      <dl className="mt-8 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-meta">
-        {DEFINITIONS.map(([term, meaning]) => (
-          <div key={term} className="contents">
-            <dt className="font-medium text-ink">{term}</dt>
-            <dd className="m-0 text-ink-2">{meaning}</dd>
-          </div>
-        ))}
-      </dl>
     </>
   );
 }
