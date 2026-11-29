@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process';
+import { userInfo } from 'node:os';
+import { promisify } from 'node:util';
 import { encryption } from '../platform/os-encryption.ts';
 import {
   app,
@@ -89,6 +92,21 @@ import { closeBeforeQuit } from '../window-close';
 import { startAccountPolling } from './account-polling.ts';
 import { connectLinks, routeLink } from './links.ts';
 
+// macOS knows the full name; elsewhere the login name is the best there is.
+async function deviceUserName() {
+  try {
+    if (process.platform === 'darwin') {
+      const { stdout } = await promisify(execFile)('/usr/bin/id', ['-F']);
+      if (stdout.trim()) return stdout.trim();
+    }
+  } catch {}
+  try {
+    return userInfo().username;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function startApplication() {
   let window: BrowserWindow | undefined;
   const profile = app.getPath('userData');
@@ -131,6 +149,7 @@ export async function startApplication() {
     accountApi = undefined;
   }
   const accounts = new AccountService({
+    deviceName: await deviceUserName(),
     auth,
     cache: new AccountCache(
       path.join(app.getPath('userData'), 'account-view.enc'),

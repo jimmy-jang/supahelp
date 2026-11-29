@@ -249,6 +249,9 @@ app
     );
     assert.ok(guard.spawned.length > 0, 'the controlled model ran');
 
+    // Signed out, the owner is the OS user.
+    await see(`(${section('Handed off')}).includes('Fixture Person')`);
+
     // Dismiss the other one.
     await press(labelled('Dismiss Password reset loop'));
     await waitFor(

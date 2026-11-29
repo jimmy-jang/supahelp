@@ -1,3 +1,4 @@
+import { localName } from '../accounts/snapshots';
 import { MANUAL_CASE_STATUSES } from '@supahelp/contracts/cases';
 import { useEffect, useState, type ReactNode } from 'react';
 import { sharedCaseLink } from '../../../contracts/case-links';
@@ -95,9 +96,11 @@ export function CasePanel({
         ownerRevision: record.ownerRevision ?? 0,
       });
   };
-  const accountName = useAccount().snapshot.view?.account.name;
+  const { snapshot } = useAccount();
   // D16: a source case never says "You"; its intake row is the customer's text.
-  const myName = accountName || (record?.fromSource ? 'This Mac' : undefined);
+  const myName =
+    snapshot.view?.account.name ||
+    (record?.fromSource ? localName(snapshot) : undefined);
   const author = (e: CaseEntry, fallback: string) =>
     e.onBehalfOf
       ? 'AI'

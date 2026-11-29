@@ -27,6 +27,10 @@ export function sameContext(
   );
 }
 
+// D16: the person's name for work in Auto run, never "You".
+export const localName = (snapshot: AccountSnapshot) =>
+  snapshot.view?.account.name || snapshot.deviceName || 'This Mac';
+
 // Main rejects calls stamped before a sign-in/switch finished. The fresh
 // snapshot is already on its way, so this is not a failure to show.
 export const isContextChanged = (message: string | undefined) =>

@@ -37,9 +37,12 @@ module.exports = ({ codex, origins = {}, openExternal } = {}) => {
   };
   const execFile = (command) => refuse(`execFile ${command}`);
   // An installed Claude only has its version answered here; it is never run.
+  // The OS full name gets a fixture answer.
   execFile[promisify.custom] = async (command, args) => {
     if (basename(command) === 'claude' && args?.[0] === '--version')
       return { stdout: '2.1.318 (Claude Code)\n', stderr: '' };
+    if (command === '/usr/bin/id' && args?.[0] === '-F')
+      return { stdout: 'Fixture Person\n', stderr: '' };
     return refuse(`execFile ${command}`);
   };
   childProcess.execFile = execFile;

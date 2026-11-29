@@ -63,7 +63,9 @@ export class AccountService {
     changed: (snapshot: AccountSnapshot) => void;
     invalidate: AccountService['invalidate'];
     saveExport?: (data: string) => Promise<boolean>;
+    deviceName?: string;
   }) {
+    this.state.deviceName = options.deviceName;
     this.auth = options.auth;
     this.cache = options.cache;
     this.api = options.api;

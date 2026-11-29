@@ -141,7 +141,7 @@ export function toCase(
   r: CaseRecord,
   time = clock,
   people: readonly { id: string; name: string }[] = [],
-  // D16: a source case names the local person ("This Mac" when signed out), never "You".
+  // D16: a source case names the local person (the OS user when signed out), never "You".
   localName = 'You',
 ): Case {
   const who = (id: string) =>
