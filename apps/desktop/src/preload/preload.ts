@@ -100,6 +100,11 @@ const api: SupahelpApi = {
   dismissAutoRunCase: (caseId) => invoke('auto-run:dismiss', { caseId }),
   resumeAutoRunCase: (caseId) => invoke('auto-run:resume', { caseId }),
   openAutoRunSource: (caseId) => invoke('auto-run:open-source', { caseId }),
+  onAutoRunChanged: (listener) => {
+    const receive = () => listener();
+    ipcRenderer.on('auto-run:changed', receive);
+    return () => ipcRenderer.removeListener('auto-run:changed', receive);
+  },
   getInsights: (range) => invoke('auto-run:insights', range),
   getPilotMetrics: (input) => call('pilot-metrics:get', input),
   startPilotMetrics: (input) => call('pilot-metrics:start', input),

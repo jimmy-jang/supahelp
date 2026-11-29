@@ -24,6 +24,9 @@ export const sourceKey = (source: AutoRunSource) =>
 
 export type AutoRunSnapshot = {
   available: boolean;
+  // From a team's server: false for members, who see the settings read-only.
+  // Always true in Personal.
+  canEdit: boolean;
   settings: AutoRunSettings;
   // Source key to the number of items older than the catch-up window.
   skipped: Record<string, number>;
@@ -51,6 +54,8 @@ export type AutoRunApi = {
   resumeAutoRunCase(caseId: string): Promise<Reply<{ status: 'queued' }>>;
   // Opens the case's Zendesk ticket or Slack message in the browser.
   openAutoRunSource(caseId: string): Promise<Reply<void>>;
+  // Availability or a team's settings changed: call getAutoRun again.
+  onAutoRunChanged(listener: () => void): () => void;
   // ISO timestamps. Personal workspace only, with or without Auto run.
   getInsights(range: {
     from: string;

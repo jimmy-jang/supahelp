@@ -8,12 +8,14 @@ export function startAccountPolling({
   sync,
   teamTransport,
   notifications,
+  autoRun,
   getWindow,
 }: {
   accounts: AccountService;
   sync: SyncService;
   teamTransport?: SyncTransport;
   notifications: NotificationDelivery;
+  autoRun?: { refresh(): Promise<void> };
   getWindow(): BrowserWindow | undefined;
 }) {
   let checkingNotifications = false;
@@ -56,7 +58,11 @@ export function startAccountPolling({
     }
     if (getWindow()?.isFocused()) {
       if (accounts.snapshot().context.context.kind === 'team')
-        void accounts.refresh().then(() => sync.sync());
+        void accounts
+          .refresh()
+          .then(() => sync.sync())
+          .then(() => autoRun?.refresh())
+          .catch(() => {});
       else if (accounts.featureFlagsNeedRefresh()) void accounts.refresh();
     }
     sync.checkExpiry();

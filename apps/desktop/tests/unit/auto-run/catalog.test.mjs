@@ -7,7 +7,10 @@ import {
   registerAutoRunIpc,
   sourceUrl,
 } from '../../../src/main/features/auto-run/ipc.ts';
-import { AutoRunSettingsStore } from '../../../src/main/features/auto-run/settings.ts';
+import {
+  AutoRunSettingsStore,
+  AutoRunState,
+} from '../../../src/main/features/auto-run/settings.ts';
 
 const zendesk = (t, respond, scope = 'tickets:read users:read') => {
   const seen = [];
@@ -420,10 +423,28 @@ function ipc(
         : { kind, organizationId: 'org', workspaceId: 'ws' },
   };
   const rows = new Map();
-  const settings = new AutoRunSettingsStore(() => ({
-    get: (id) => structuredClone(rows.get(id)),
-    put: (id, value) => rows.set(id, structuredClone(value)),
-  }));
+  const snapshot = () => ({
+    context,
+    view: { featureFlags: { 'release.auto-run': flag } },
+  });
+  // A team whose server has not said Auto run is on.
+  const state = new AutoRunState({
+    snapshot,
+    read: async () => {
+      throw Object.assign(Error('not found'), { status: 404 });
+    },
+    write: async () => {
+      throw Error('unused');
+    },
+    changed() {},
+  });
+  const settings = new AutoRunSettingsStore(
+    () => ({
+      get: (id) => structuredClone(rows.get(id)),
+      put: (id, value) => rows.set(id, structuredClone(value)),
+    }),
+    state,
+  );
   const handlers = new Map();
   const listed = [];
   const forgotten = [];
@@ -435,11 +456,9 @@ function ipc(
     () => ({ webContents }),
     'file:///app/index.html',
     {
+      available: () => state.available(),
       accounts: {
-        snapshot: () => ({
-          context,
-          view: { featureFlags: { 'release.auto-run': flag } },
-        }),
+        snapshot,
         assertCurrentContext(stamp) {
           if (JSON.stringify(stamp) !== JSON.stringify(context))
             throw Error('case-context');
@@ -563,6 +582,7 @@ test('auto run get shows the chat default until settings are saved', async (t) =
     ok: true,
     value: {
       available: true,
+      canEdit: true,
       settings: {
         model: { provider: 'chatgpt', model: 'gpt-5.5' },
         sources: [],
@@ -583,7 +603,7 @@ test('auto run get shows the chat default until settings are saved', async (t) =
     assert.equal((await call('save', bad)).error, 'invalid-input');
 });
 
-test('auto run is Personal only: a team context sees available false and cannot save', async (t) => {
+test('a team whose server has not turned Auto run on sees available false and cannot save', async (t) => {
   const { call, rows } = ipc(t, { kind: 'team' });
   const got = await call('get');
   assert.equal(got.ok, true);

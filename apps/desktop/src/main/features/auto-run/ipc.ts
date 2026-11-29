@@ -17,11 +17,7 @@ import type { Connections } from '../connections/service.ts';
 import type { ZendeskConnector } from '../zendesk/service.ts';
 import { insights } from './insights.ts';
 import type { RunQueue } from './queue.ts';
-import {
-  autoRunAvailable,
-  sourceKey,
-  type AutoRunSettingsStore,
-} from './settings.ts';
+import { sourceKey, type AutoRunSettingsStore } from './settings.ts';
 
 type Deps = {
   accounts: {
@@ -29,6 +25,8 @@ type Deps = {
     assertCurrentContext(stamp: unknown): void;
   };
   settings: AutoRunSettingsStore;
+  // AutoRunState.available: the one availability rule.
+  available: () => boolean;
   // The chat's default model, shown until the settings are first saved.
   chatDefault: () => Promise<ModelSelection>;
   // Source key to items older than the catch-up window (from intake).
@@ -70,6 +68,7 @@ const messages: Record<string, string> = {
   'zendesk-disconnected': 'Connect Zendesk to list views.',
   'slack-disconnected': 'Connect Slack to list channels.',
   'insights-personal': 'Insights is available in your Personal workspace.',
+  forbidden: 'Only workspace owners and admins change Auto run settings.',
 };
 // A case code ('case-changed', 'unknown-case' …) keeps its public message.
 const caseMessage = (error: unknown) => {
@@ -113,11 +112,12 @@ export function registerAutoRunIpc(
   deps: Deps,
 ) {
   const { accounts, settings } = deps;
-  const available = () => autoRunAvailable(accounts.snapshot());
+  const { available } = deps;
   const snapshot = async (): Promise<AutoRunSnapshot> => {
     const value = settings.get();
     return {
       available: available(),
+      canEdit: settings.canEdit(),
       settings: value.version
         ? value
         : { ...value, model: await deps.chatDefault() },
@@ -242,7 +242,9 @@ export function registerAutoRunIpc(
       const next = plain(input, ['model', 'sources', 'version']);
       const before = settings.get().sources.map(sourceKey);
       const kept = new Set(
-        settings.save(next, next.version as number).sources.map(sourceKey),
+        (await settings.save(next, next.version as number)).sources.map(
+          sourceKey,
+        ),
       );
       const removed = before.filter((key) => !kept.has(key));
       if (removed.length) await deps.forget(removed);

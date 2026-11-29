@@ -1,3 +1,9 @@
+import type {
+  AutoRunProgress,
+  AutoRunSettings,
+  TeamAutoRun,
+  TeamInsights,
+} from '@supahelp/contracts/auto-run';
 import type { SyncLease, SyncPage, SyncReceipt } from '../../contracts/sync';
 import type { SyncTransport } from '../features/sync/service';
 import { AccountApiError } from './account-api.ts';
@@ -138,6 +144,30 @@ export function teamApi(
         version: number;
         generation: number;
       },
+    autoRun: async (w, s) =>
+      (await call(root(w) + '/auto-run', 'GET', undefined, s)) as TeamAutoRun,
+    saveAutoRun: async (w, v: AutoRunSettings, s) =>
+      (await call(root(w) + '/auto-run', 'PUT', v, s)) as TeamAutoRun,
+    progress: async (w, source, s) =>
+      (await call(
+        root(w) + `/auto-run/cursors?source=${encodeURIComponent(source)}`,
+        'GET',
+        undefined,
+        s,
+      )) as AutoRunProgress,
+    saveProgress: async (w, v, s) =>
+      (await call(root(w) + '/auto-run/cursors', 'POST', v, s)) as {
+        source: string;
+        cursor: string | null;
+      },
+    insights: async (w, from, to, s) =>
+      (await call(
+        root(w) +
+          `/insights?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+        'GET',
+        undefined,
+        s,
+      )) as TeamInsights,
     authorize: async (w, s) =>
       (await call(
         root(w) + '/sync/authorize',

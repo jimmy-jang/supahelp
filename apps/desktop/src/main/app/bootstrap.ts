@@ -27,8 +27,8 @@ import { registerAutoRunIpc } from '../features/auto-run/ipc';
 import { RunQueue } from '../features/auto-run/queue';
 import { Runner, stoppedHandoff } from '../features/auto-run/runner';
 import {
-  autoRunAvailable,
   AutoRunSettingsStore,
+  AutoRunState,
 } from '../features/auto-run/settings';
 import { registerCasesIpc } from '../features/cases/ipc';
 import { ResolveService } from '../features/cases/resolve';
@@ -277,7 +277,7 @@ export async function startApplication() {
     // Same rule as the auto-run IPC's `available`.
     (record, save, open) =>
       new ZendeskRemote(record, save, open, undefined, undefined, () =>
-        autoRunAvailable(accounts.snapshot()),
+        autoRun.available(),
       ),
     (() => {
       try {
@@ -539,6 +539,24 @@ export async function startApplication() {
     },
   });
   cases.team = new TeamDocuments(sync, cases);
+  // Auto run availability: Personal's account flag, or a team server's answer.
+  const autoRun = new AutoRunState({
+    snapshot: () => accounts.snapshot(),
+    read: (context) =>
+      sync.onlineFor(context, (t, w, s) => {
+        if (!t.autoRun) throw Error('sync-disabled');
+        return t.autoRun(w, s);
+      }),
+    write: (context, settings) =>
+      sync.onlineFor(context, (t, w, s) => {
+        if (!t.saveAutoRun) throw Error('sync-disabled');
+        return t.saveAutoRun(w, settings, s);
+      }),
+    changed: () => {
+      if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
+        window.webContents.send('auto-run:changed');
+    },
+  });
   cases.teamChats = {
     get: (chatId) => chats.teamCase(chatId),
     link: (chatId, caseId) => chats.linkTeamCase(chatId, caseId),
@@ -677,7 +695,7 @@ export async function startApplication() {
       openLink: (url) => shell.openExternal(url),
       copyMarkdown: (markdown) => clipboard.writeText(markdown),
     },
-    () => autoRunAvailable(accounts.snapshot()),
+    () => autoRun.available(),
   );
   registerLinearIpc(
     featureIpc,
@@ -700,7 +718,10 @@ export async function startApplication() {
     connections,
     chats,
   );
-  const autoRunSettings = new AutoRunSettingsStore(() => personal.chatStore);
+  const autoRunSettings = new AutoRunSettingsStore(
+    () => personal.chatStore,
+    autoRun,
+  );
   // Started by startAutoRun; stopped before a switch and on quit.
   const setTimer = (run: () => void, ms: number) => {
     const timer = setTimeout(run, ms);
@@ -711,7 +732,8 @@ export async function startApplication() {
     settings: autoRunSettings,
     zendesk,
     connections,
-    available: () => autoRunAvailable(accounts.snapshot()),
+    available: () => autoRun.available(),
+    stale: () => void autoRun.refresh(),
     now: Date.now,
     setTimer,
     op: () => ({
@@ -730,7 +752,7 @@ export async function startApplication() {
     zendesk,
     connections,
     settings: autoRunSettings,
-    available: () => autoRunAvailable(accounts.snapshot()),
+    available: () => autoRun.available(),
     model: autoRunModel,
     signedOut: async (id) =>
       (await modelCredentials.get(id)).mode === 'disconnected',
@@ -751,10 +773,12 @@ export async function startApplication() {
     setTimer,
   });
   cases.runLive = (caseId) => queue.holds(caseId);
-  // Personal only. Recovery queues again only cases a person already ran.
+  // Intake polls only while Auto run is available; a team asks its server
+  // first. Recovery queues again only Personal cases a person already ran.
   const startAutoRun = () => {
-    if (accounts.snapshot().context.context.kind !== 'personal') return;
+    void autoRun.refresh();
     intake.start();
+    if (accounts.snapshot().context.context.kind !== 'personal') return;
     void queue.recover().catch(() => {});
   };
   // Registered beside featureIpc, not through it: auto-run:get must answer
@@ -762,6 +786,7 @@ export async function startApplication() {
   registerAutoRunIpc(ipcMain, () => window, rendererLocation(), {
     accounts,
     settings: autoRunSettings,
+    available: () => autoRun.available(),
     chatDefault: async () => (await models.settings()).selected,
     skipped: () => intake.skipped(),
     forget: (sources) => intake.forget(sources),
@@ -841,6 +866,7 @@ export async function startApplication() {
     sync,
     teamTransport,
     notifications,
+    autoRun,
     getWindow: () => window,
   });
   app.on('second-instance', (_event, argv) => {

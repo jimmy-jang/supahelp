@@ -28,6 +28,8 @@ import { PERSONAL, type CaseRows, type CaseStore } from './store.ts';
 // Personal records belong to this computer; signing in never relabels their owner.
 export const LOCAL_PERSON = 'local';
 export const CHANGED_SINCE = 'Changed since. Edit it instead.';
+// A source item the server would not store as it was.
+const UNSTORED = 'This request could not be stored. Open it in the source.';
 const KIND: Record<SectionKey, EntryValue['kind']> = {
   summary: 'text',
   customer: 'row',
@@ -363,11 +365,11 @@ export class CaseService {
       receivedAt: string;
     },
     op: CaseOperation,
-  ): Promise<{ caseId: string; created: boolean }> {
-    this.personalOnly(op);
+  ): Promise<{ caseId?: string; created: boolean }> {
     const { requestKey } = request;
     if (!parseRequestKey(requestKey)) throw Error('invalid-entry');
     const at = new Date(request.receivedAt).toISOString();
+    if (op.context.context.kind === 'team') return this.teamIntake(request, op);
     await this.prepare(op);
     const [title, ticket, text] = await this.mask(
       [
@@ -398,36 +400,144 @@ export class CaseService {
     return { caseId: id, created: true };
   }
 
+  /**
+   * A team source case, created on the server now and never left in the
+   * outbox. A key the workspace already holds is a plain success that changes
+   * nothing, so two Macs polling one source make one case.
+   */
+  private async teamIntake(
+    request: {
+      requestKey: RequestKey;
+      title: string;
+      ticket: string;
+      text: string;
+      receivedAt: string;
+    },
+    op: CaseOperation,
+  ) {
+    this.guard(op);
+    const team = this.team!;
+    team.guard(op, true);
+    const [title, ticket, text] = await this.mask(
+      [
+        { id: 'title', text: request.title },
+        { id: 'ticket', text: request.ticket },
+        { id: 'text', text: request.text },
+      ],
+      op,
+    );
+    const send = (fields: { title: string; requestText: string }) => {
+      team.guard(op, true);
+      return team.sync.sendNow(op.context, 'create-case', randomUUID(), {
+        requestKey: request.requestKey,
+        // Cut after masking, so no half of a private value is kept.
+        title:
+          fields.title.replace(/\s+/g, ' ').trim().slice(0, 120) ||
+          'Untitled case',
+        ticket: ticket.text.slice(0, 200),
+        requestText: fields.requestText.slice(0, 4000),
+        receivedAt: new Date(request.receivedAt).toISOString(),
+        base: 0,
+        generation: 1,
+      });
+    };
+    let receipt;
+    try {
+      receipt = await send({ title: title.text, requestText: text.text });
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== 'invalid-input') throw error;
+      // Something masking missed; this placeholder keeps the source moving.
+      receipt = await send({ title: UNSTORED, requestText: UNSTORED });
+    }
+    void team.sync.sync().catch(() => {});
+    return { caseId: undefined, created: receipt.version > 0 };
+  }
+
+  // A team's cursor and seen ids, read once per source per poll. Seen ids
+  // wait here until the poll's last step posts them with the cursor.
+  private progress = new Map<
+    string,
+    { context: string; seen: Set<number>; accepted: number[] }
+  >();
+  private teamProgress(source: string, op: CaseOperation) {
+    const entry = this.progress.get(source);
+    if (!entry || entry.context !== JSON.stringify(op.context))
+      throw Error('case-context');
+    return entry;
+  }
+
   // Intake's bookkeeping. Each checks the context in the same tick as its
   // database access, which an account switch replaces.
   async cursor(source: string, op: CaseOperation) {
-    this.personalOnly(op);
+    if (op.context.context.kind === 'team') {
+      this.guard(op);
+      // Writers only: a viewer's Mac never polls.
+      this.team!.guard(op, true);
+      this.progress.delete(source);
+      const value = await this.team!.sync.onlineFor(op.context, (t, w, s) =>
+        t.progress!(w, source, AbortSignal.any([s, op.signal])),
+      );
+      this.guard(op);
+      this.progress.set(source, {
+        context: JSON.stringify(op.context),
+        seen: new Set(value.seen),
+        accepted: [],
+      });
+      return value.cursor ?? undefined;
+    }
     await this.prepare(op);
     this.guard(op);
     return this.store.cursor(source);
   }
-  setCursor(source: string, at: string, op: CaseOperation) {
-    this.personalOnly(op);
+  async setCursor(source: string, at: string, op: CaseOperation) {
+    if (op.context.context.kind === 'team') {
+      this.guard(op);
+      const { accepted } = this.teamProgress(source, op);
+      this.progress.delete(source);
+      // Within the server's 1,000 per request; the cursor goes with the last.
+      for (let i = 0; i === 0 || i < accepted.length; i += 1000) {
+        const last = i + 1000 >= accepted.length;
+        const body = {
+          source,
+          seen: accepted.slice(i, i + 1000),
+          ...(last ? { cursor: at } : {}),
+        };
+        await this.team!.sync.onlineFor(op.context, (t, w, s) =>
+          t.saveProgress!(w, body, AbortSignal.any([s, op.signal])),
+        );
+      }
+      return;
+    }
     this.guard(op);
     this.store.setCursor(source, at);
   }
   hasRequest(requestKey: RequestKey, op: CaseOperation) {
-    this.personalOnly(op);
     this.guard(op);
+    if (op.context.context.kind === 'team')
+      return this.team!.sync.cases().some((c) => c.requestKey === requestKey);
     return this.store.caseIdForRequest(requestKey) !== undefined;
   }
   seen(source: string, op: CaseOperation) {
-    this.personalOnly(op);
     this.guard(op);
+    if (op.context.context.kind === 'team')
+      return new Set(this.teamProgress(source, op).seen);
     return this.store.seen(source);
   }
   markSeen(source: string, ticketIds: number[], op: CaseOperation) {
-    this.personalOnly(op);
     this.guard(op);
+    if (op.context.context.kind === 'team') {
+      this.teamProgress(source, op).accepted.push(...ticketIds);
+      return;
+    }
     this.store.markSeen(source, ticketIds);
   }
   async forgetSources(sources: string[], op: CaseOperation) {
-    this.personalOnly(op);
+    // A team's server drops them when the settings are saved.
+    if (op.context.context.kind === 'team') {
+      this.guard(op);
+      for (const source of sources) this.progress.delete(source);
+      return;
+    }
     await this.prepare(op);
     this.guard(op);
     this.store.forgetSources(sources);

@@ -15,6 +15,12 @@ import type {
   SyncReceipt,
   SyncStatus,
 } from '../../../contracts/sync';
+import type {
+  AutoRunProgress,
+  AutoRunSettings,
+  TeamAutoRun,
+  TeamInsights,
+} from '@supahelp/contracts/auto-run';
 import type { Encryption } from '../../platform/auth-store';
 import { TeamStore } from '../../platform/team-store.ts';
 import { TeamProjection } from './projection.ts';
@@ -69,6 +75,29 @@ export type SyncTransport = {
     version: number;
     generation: number;
   }>;
+  // Auto run (Team). GET /auto-run answers 404 while Auto run is off.
+  autoRun?(workspace: string, signal: AbortSignal): Promise<TeamAutoRun>;
+  saveAutoRun?(
+    workspace: string,
+    settings: AutoRunSettings,
+    signal: AbortSignal,
+  ): Promise<TeamAutoRun>;
+  progress?(
+    workspace: string,
+    source: string,
+    signal: AbortSignal,
+  ): Promise<AutoRunProgress>;
+  saveProgress?(
+    workspace: string,
+    value: { source: string; cursor?: string; seen?: number[] },
+    signal: AbortSignal,
+  ): Promise<{ source: string; cursor: string | null }>;
+  insights?(
+    workspace: string,
+    from: string,
+    to: string,
+    signal: AbortSignal,
+  ): Promise<TeamInsights>;
   authorize(workspace: string, signal: AbortSignal): Promise<SyncLease>;
   page(
     workspace: string,
@@ -1041,6 +1070,46 @@ export class SyncService {
         await this.revoke();
       throw error;
     }
+  }
+  /**
+   * `online` for one context: throws, sending nothing, once `context` is no
+   * longer the active one (online itself reads the context after it waits).
+   */
+  onlineFor<T>(
+    context: ContextStamp,
+    work: (
+      transport: SyncTransport,
+      workspace: string,
+      signal: AbortSignal,
+    ) => Promise<T>,
+  ): Promise<T> {
+    this.assertContext(context);
+    return this.online((t, w, s) => {
+      this.assertContext(context);
+      return work(t, w, s);
+    });
+  }
+  /** Sends one operation now; it is never left in the outbox. */
+  sendNow(
+    context: ContextStamp,
+    type: SyncOperation['type'],
+    documentId: string,
+    fields: Partial<SyncOperation> = {},
+  ): Promise<SyncReceipt> {
+    this.assertContext(context);
+    const lease = this.guard(true),
+      doc = this.store!.get<SyncDocument>(`d/${documentId}`);
+    const op: SyncOperation = {
+      ...fields,
+      id: randomUUID(),
+      type,
+      documentId,
+      enrollment: lease.enrollment,
+      epoch: lease.epoch,
+      generation: fields.generation ?? doc?.generation ?? 1,
+      base: fields.base ?? doc?.version ?? 0,
+    };
+    return this.onlineFor(context, (t, w, s) => t.operation(w, op, s));
   }
   async collaborate(input: {
     id: string;

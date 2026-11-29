@@ -1,5 +1,11 @@
-import { checkedAutoRunSettings } from '@supahelp/contracts/auto-run';
-import type { AccountSnapshot } from '../../../contracts/accounts';
+import {
+  checkedAutoRunSettings,
+  type TeamAutoRun,
+} from '@supahelp/contracts/auto-run';
+import type {
+  AccountSnapshot,
+  ContextStamp,
+} from '../../../contracts/accounts';
 import {
   sourceKey,
   type AutoRunSettings,
@@ -22,7 +28,7 @@ export const autoRunBuild = () =>
     ? process.env.SUPAHELP_AUTO_RUN === '1'
     : __SUPAHELP_AUTO_RUN__;
 
-// Personal only: a team workspace never sees Auto run (R2).
+// The Personal rule. A team asks its server instead (AutoRunState).
 export const autoRunAvailable = ({
   context,
   view,
@@ -30,13 +36,122 @@ export const autoRunAvailable = ({
   context.context.kind === 'personal' &&
   (view?.featureFlags?.['release.auto-run'] === true || autoRunBuild());
 
-// Personal settings, kept in the current personal workspace's encrypted store.
+const sameContext = (a: ContextStamp, b: ContextStamp) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Whether Auto run is on here, and a team's settings. Personal applies the
+ * account flag; a team keeps its server's last answer to GET /auto-run (200
+ * on, 404 off) for the context that asked. Nothing here decides access.
+ */
+export class AutoRunState {
+  private deps: {
+    snapshot(): Pick<AccountSnapshot, 'context' | 'view'>;
+    // GET and PUT /auto-run for `context`; they throw once it is not current.
+    read(context: ContextStamp): Promise<TeamAutoRun>;
+    write(
+      context: ContextStamp,
+      settings: AutoRunSettings,
+    ): Promise<TeamAutoRun>;
+    changed(): void;
+  };
+  private cached?: { context: ContextStamp; value: TeamAutoRun | null };
+  constructor(deps: AutoRunState['deps']) {
+    this.deps = deps;
+  }
+  /** The one synchronous availability rule. */
+  available() {
+    const snapshot = this.deps.snapshot();
+    return snapshot.context.context.kind === 'personal'
+      ? autoRunAvailable(snapshot)
+      : !!this.team();
+  }
+  inTeam() {
+    return this.deps.snapshot().context.context.kind === 'team';
+  }
+  /** The current team context's last answer; undefined when off or unknown. */
+  team(): TeamAutoRun | undefined {
+    const { context } = this.deps.snapshot();
+    if (context.context.kind !== 'team' || !this.cached) return;
+    if (!sameContext(this.cached.context, context)) return;
+    return this.cached.value ?? undefined;
+  }
+  /** Asks the server again; a failure other than an answer keeps the last one. */
+  async refresh() {
+    const { context } = this.deps.snapshot();
+    if (context.context.kind !== 'team') return;
+    let value: TeamAutoRun | null;
+    try {
+      value = checkedTeamAutoRun(await this.deps.read(context));
+    } catch (error) {
+      const status = (error as { status?: unknown }).status;
+      // 404: Auto run is off. 401/403: not a member here any more.
+      if (status !== 404 && status !== 401 && status !== 403) return;
+      value = null;
+    }
+    this.store(context, value);
+  }
+  /** PUT; the server checks the role and the version. */
+  async save(settings: AutoRunSettings) {
+    const { context } = this.deps.snapshot();
+    if (!this.team()) throw Error('unavailable');
+    let value: TeamAutoRun;
+    try {
+      value = checkedTeamAutoRun(await this.deps.write(context, settings));
+    } catch (error) {
+      const { status, code } = error as { status?: unknown; code?: unknown };
+      if (status === 404) this.store(context, null);
+      // AccountApiError's message is a sentence; callers map the code.
+      throw typeof code === 'string' ? Error(code) : error;
+    }
+    this.store(context, value);
+    return value;
+  }
+  private store(context: ContextStamp, value: TeamAutoRun | null) {
+    if (!sameContext(context, this.deps.snapshot().context)) return;
+    const before = JSON.stringify(this.cached);
+    this.cached = { context, value };
+    if (JSON.stringify(this.cached) !== before) this.deps.changed();
+  }
+}
+
+function checkedTeamAutoRun(input: TeamAutoRun): TeamAutoRun {
+  if (
+    !input ||
+    typeof input.canEdit !== 'boolean' ||
+    typeof input.ownerName !== 'string'
+  )
+    throw Error('invalid-input');
+  return {
+    settings: checkedAutoRunSettings(input.settings),
+    canEdit: input.canEdit,
+    ownerName: input.ownerName,
+  };
+}
+
+/**
+ * Personal settings live in the current personal workspace's encrypted store;
+ * a team's are its server's (through AutoRunState).
+ */
 export class AutoRunSettingsStore {
   private store: () => Store;
-  constructor(store: () => Store) {
+  private state?: AutoRunState;
+  constructor(store: () => Store, state?: AutoRunState) {
     this.store = store;
+    this.state = state;
+  }
+  /** False only when a team's server says this person cannot change them. */
+  canEdit() {
+    return this.state?.team()?.canEdit ?? true;
   }
   get(): AutoRunSettings {
+    // A team never reads the personal store, even before its server answers.
+    if (this.state?.inTeam()) {
+      const team = this.state.team();
+      return team
+        ? structuredClone(team.settings)
+        : { model: { ...FALLBACK_MODEL }, sources: [], version: 0 };
+    }
     const saved = this.store().get<unknown>(KEY);
     if (saved !== undefined)
       try {
@@ -46,7 +161,11 @@ export class AutoRunSettingsStore {
       }
     return { model: { ...FALLBACK_MODEL }, sources: [], version: 0 };
   }
-  save(next: unknown, expectedVersion: number): AutoRunSettings {
+  /** Personal saves at once; a team's save is the server's answer. */
+  save(
+    next: unknown,
+    expectedVersion: number,
+  ): AutoRunSettings | Promise<AutoRunSettings> {
     if (
       !next ||
       typeof next !== 'object' ||
@@ -61,6 +180,11 @@ export class AutoRunSettingsStore {
     });
     if (new Set(value.sources.map(sourceKey)).size !== value.sources.length)
       throw Error('duplicate-source');
+    // The server stores version + 1 when `version` is the one it holds.
+    if (this.state?.inTeam())
+      return this.state!.save({ ...value, version: expectedVersion }).then(
+        (saved) => saved.settings,
+      );
     if (this.get().version !== expectedVersion) throw Error('settings-changed');
     this.store().put(KEY, value);
     return value;

@@ -1,3 +1,4 @@
+import type { ContextStamp } from '../../../contracts/accounts';
 import type { AutoRunSource, RequestKey } from '../../../contracts/auto-run';
 import {
   ZendeskHttpError,
@@ -52,6 +53,9 @@ const transient = (error: unknown) => {
     !!message?.includes('(HTTP 429)')
   );
 };
+// One workspace: Personal, or a team. Remembered state never crosses them.
+const scopeOf = ({ accountId, context }: ContextStamp) =>
+  `${accountId}:${context.kind === 'team' ? context.workspaceId : 'personal'}`;
 // Slack writes links as `<target|label>`, and masking misses an address after `|`.
 const readable = (text: string) =>
   text
@@ -101,6 +105,8 @@ type Deps = {
   zendesk: Pick<ZendeskConnector, 'status' | 'snapshot' | 'viewTickets'>;
   connections: Pick<Connections, 'status' | 'slackSource' | 'readForIntake'>;
   available: () => boolean;
+  // A team's server no longer knows a source: read its settings again.
+  stale?: () => void;
   now: () => number;
   // Returns the cancel function.
   setTimer: (run: () => Promise<void>, ms: number) => () => void;
@@ -118,7 +124,7 @@ export class Intake {
   ];
   // ponytail: skipped counts live in memory and start over after a restart.
   private counts: Record<string, number> = {};
-  private owner?: string | null;
+  private owner?: string;
   // In memory: after a restart the channel is read again from its cursor.
   private backlog = new Map<string, Backlog>();
   // Bumped by forget(), so a read started before it writes nothing.
@@ -145,8 +151,7 @@ export class Intake {
 
   skipped(): Record<string, number> {
     const { context } = this.deps.op();
-    if (context.context.kind !== 'personal' || context.accountId !== this.owner)
-      return {};
+    if (scopeOf(context) !== this.owner) return {};
     const saved = new Set(this.deps.settings.get().sources.map(sourceKey));
     return Object.fromEntries(
       Object.entries(this.counts).filter(([key]) => saved.has(key)),
@@ -162,13 +167,13 @@ export class Intake {
     await this.deps.cases.forgetSources(keys, op);
     for (const key of keys) {
       delete this.counts[key];
-      this.backlog.delete(`${op.context.accountId}:${key}`);
+      this.backlog.delete(`${scopeOf(op.context)}:${key}`);
     }
   }
 
-  private count(key: string, skipped: number, accountId: string | null) {
-    if (this.owner !== accountId) {
-      this.owner = accountId;
+  private count(key: string, skipped: number, context: ContextStamp) {
+    if (this.owner !== scopeOf(context)) {
+      this.owner = scopeOf(context);
       this.counts = {};
     }
     this.counts[key] = (this.counts[key] ?? 0) + skipped;
@@ -210,8 +215,7 @@ export class Intake {
     const saved = () => {
       op.signal.throwIfAborted();
       this.deps.cases.assertContext(op.context);
-      if (op.context.context.kind !== 'personal' || !this.deps.available())
-        throw Error('auto-run-unavailable');
+      if (!this.deps.available()) throw Error('auto-run-unavailable');
       return this.deps.settings
         .get()
         .sources.filter((source) => source.kind === loop.kind);
@@ -246,6 +250,11 @@ export class Intake {
         await this.read(source, { ...op, guard: watching }, watching);
       } catch (error) {
         if (op.signal.aborted) return;
+        const { code, status } = (error ?? {}) as {
+          code?: unknown;
+          status?: unknown;
+        };
+        if (code === 'settings-changed' || status === 404) this.deps.stale?.();
         // Not connected, or one broken source: the others are still read.
         if (!transient(error)) continue;
         loop.from = key;
@@ -305,7 +314,7 @@ export class Intake {
         tickets.map((ticket) => ticket.id),
         op,
       );
-      return cases.setCursor(key, checkedAt, op);
+      return await cases.setCursor(key, checkedAt, op);
     }
     const catchingUp = Date.parse(cursor) < now - CATCH_UP;
     const seen = cases.seen(key, op);
@@ -329,7 +338,7 @@ export class Intake {
       if (catchingUp && ticket.at < now - CATCH_UP) {
         const imported = cases.hasRequest(requestKey, op);
         cases.markSeen(key, [ticket.id], op);
-        if (!imported) this.count(key, 1, op.context.accountId);
+        if (!imported) this.count(key, 1, op.context);
         continue;
       }
       await cases.intake(
@@ -345,7 +354,7 @@ export class Intake {
       // Recorded only once its case is stored.
       cases.markSeen(key, [ticket.id], op);
     }
-    cases.setCursor(key, checkedAt, op);
+    await cases.setCursor(key, checkedAt, op);
   }
 
   // The cursor is a message's own ts: exact, and free of this Mac's clock. It
@@ -363,9 +372,9 @@ export class Intake {
       const { messages } = await this.history(source, {}, op.signal);
       check();
       const newest = messages.at(-1)?.ts ?? slackTs(now);
-      return cases.setCursor(key, newest, op);
+      return await cases.setCursor(key, newest, op);
     }
-    const id = `${op.context.accountId}:${key}`;
+    const id = `${scopeOf(op.context)}:${key}`;
     const saved = this.backlog.get(id);
     let { latest, newest, skipped } =
       saved?.cursor === cursor
@@ -394,9 +403,13 @@ export class Intake {
       if (!more) {
         const since = slackTs(now - CATCH_UP);
         // Past `since` after skipping, so nothing is counted twice.
-        cases.setCursor(key, skipped && newest < since ? since : newest, op);
+        await cases.setCursor(
+          key,
+          skipped && newest < since ? since : newest,
+          op,
+        );
         this.backlog.delete(id);
-        if (skipped) this.count(key, skipped, op.context.accountId);
+        if (skipped) this.count(key, skipped, op.context);
         return;
       }
       latest = messages[0]?.ts;

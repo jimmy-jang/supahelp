@@ -26,6 +26,12 @@ import type { Case } from './types';
 export function useAutoRun(refresh: unknown) {
   const { snapshot, isCurrent } = useAccount();
   const [state, setState] = useState<AutoRunSnapshot>();
+  // Bumped when main says availability or a team's settings changed.
+  const [changed, setChanged] = useState(0);
+  useEffect(
+    () => window.supahelp.onAutoRunChanged(() => setChanged((n) => n + 1)),
+    [],
+  );
   useEffect(() => {
     const context = snapshot.context;
     let active = true;
@@ -38,7 +44,7 @@ export function useAutoRun(refresh: unknown) {
     return () => {
       active = false;
     };
-  }, [snapshot.context.generation, refresh]);
+  }, [snapshot.context.generation, refresh, changed]);
   return state;
 }
 

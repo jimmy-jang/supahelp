@@ -1,0 +1,528 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Intake } from '../../../src/main/features/auto-run/intake.ts';
+import {
+  AutoRunSettingsStore,
+  AutoRunState,
+} from '../../../src/main/features/auto-run/settings.ts';
+import { CaseService } from '../../../src/main/features/cases/service.ts';
+import { TeamDocuments } from '../../../src/main/features/sync/documents.ts';
+import { SyncService } from '../../../src/main/features/sync/service.ts';
+import { encryption } from '../../support/case-environment.mjs';
+
+// Team Auto run against a fake server that two simulated Macs share.
+const day = 86_400_000;
+const ORG = '22222222-2222-2222-2222-222222222222';
+const WORKSPACE = '33333333-3333-3333-3333-333333333333';
+const OTHER = '55555555-5555-5555-5555-555555555555';
+const VIEW = { kind: 'zendesk-view', site: 'acme', id: 7, name: 'Billing' };
+const CHANNEL = {
+  kind: 'slack-channel',
+  team: 'T01ABCDE',
+  id: 'C1234567',
+  name: 'support',
+};
+const ZD = 'zd:acme:view:7';
+const SL = 'sl:T01ABCDE:C1234567';
+const model = { provider: 'claude', model: 'opus' };
+const apiError = (status, code) => Object.assign(Error(code), { status, code });
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function server() {
+  const s = {
+    on: true,
+    settings: { model, sources: [VIEW, CHANNEL], version: 1 },
+    keys: new Set(),
+    cases: [],
+    cursors: new Map(),
+    seen: new Map(),
+    // Every request, as [workspace, what, body].
+    calls: [],
+    // Return an error to refuse one create.
+    refuse: () => undefined,
+    sequence: 0,
+  };
+  s.transport = (mac) => ({
+    authorize: async () => mac.lease,
+    page: async () => ({
+      lease: mac.lease,
+      sequence: s.sequence,
+      after: 0,
+      done: true,
+      documents: [],
+      deleted: [],
+      quarantined: [],
+    }),
+    operation: async (w, op) => {
+      s.calls.push([w, 'operation', op]);
+      const refused = s.refuse(op);
+      if (refused) throw refused;
+      if (op.type !== 'create-case') throw apiError(400, 'invalid-input');
+      // A taken key is a plain success that changes nothing (T8).
+      if (s.keys.has(op.requestKey))
+        return { id: op.id, version: 0, sequence: s.sequence };
+      s.keys.add(op.requestKey);
+      s.cases.push(op);
+      return { id: op.id, version: 1, sequence: ++s.sequence };
+    },
+    autoRun: async (w) => {
+      s.calls.push([w, 'auto-run']);
+      if (!s.on) throw apiError(404, 'not-found');
+      return {
+        settings: s.settings,
+        canEdit: mac.lease.role === 'admin',
+        ownerName: 'Ana Owner',
+      };
+    },
+    saveAutoRun: async (w, value) => {
+      s.calls.push([w, 'save-auto-run', value]);
+      if (mac.lease.role !== 'admin') throw apiError(403, 'forbidden');
+      if (value.version !== s.settings.version)
+        throw apiError(409, 'settings-changed');
+      s.settings = { ...value, version: value.version + 1 };
+      return { settings: s.settings, canEdit: true, ownerName: 'Ana Owner' };
+    },
+    progress: async (w, source) => {
+      s.calls.push([w, 'progress', source]);
+      return {
+        source,
+        cursor: s.cursors.get(source) ?? null,
+        seen: [...(s.seen.get(source) ?? [])],
+      };
+    },
+    saveProgress: async (w, value) => {
+      s.calls.push([w, 'save-progress', value]);
+      const seen = s.seen.get(value.source) ?? new Set();
+      for (const id of value.seen ?? []) seen.add(id);
+      s.seen.set(value.source, seen);
+      // A view's cursor is the server's own time.
+      if (value.cursor !== undefined)
+        s.cursors.set(
+          value.source,
+          value.source.startsWith('zd:')
+            ? new Date().toISOString()
+            : value.cursor,
+        );
+      return { source: value.source, cursor: s.cursors.get(value.source) };
+    },
+  });
+  s.creates = () => s.calls.filter(([, what]) => what === 'operation');
+  return s;
+}
+
+// One Mac signed in to the team workspace.
+function mac(t, api, { role = 'member', slack = true, id = '1' } = {}) {
+  const now = Date.now();
+  const accountId = `${id.repeat(8)}-1111-1111-1111-111111111111`;
+  const m = {
+    tickets: [],
+    messages: [],
+    timers: [],
+    gate: async () => {},
+  };
+  m.lease = {
+    accountId,
+    organizationId: ORG,
+    workspaceId: WORKSPACE,
+    role,
+    owner: false,
+    enrollment: id.repeat(64),
+    epoch: '44444444-4444-4444-4444-444444444444',
+    serverTime: now,
+    expiresAt: now + 10 * day,
+    graceEnd: now + 40 * day,
+  };
+  m.context = {
+    generation: 1,
+    accountId,
+    context: { kind: 'team', organizationId: ORG, workspaceId: WORKSPACE },
+  };
+  m.sync = new SyncService({
+    directory: 'unused',
+    encryption,
+    changed() {},
+    transport: api.transport(m),
+  });
+  m.rows = new Map([
+    ['clock', { lease: m.lease, local: now, observed: now }],
+    [
+      'cursor',
+      { after: 0, epoch: m.lease.epoch, enrollment: m.lease.enrollment },
+    ],
+  ]);
+  m.sync.store = {
+    get: (k) => structuredClone(m.rows.get(k)),
+    put: (k, v) => m.rows.set(k, v),
+    remove: (k) => m.rows.delete(k),
+    removePrefix() {},
+    list: () => [],
+    keys: () => [],
+    transaction: (run) => run(),
+    close() {},
+  };
+  m.sync.context = m.context;
+  m.sync.status = { state: 'synced', pending: 0 };
+  // The page pull is not under test; this fake store cannot run a full pass.
+  m.pulls = 0;
+  m.sync.sync = async () => void m.pulls++;
+  // Another workspace of the same account.
+  m.switch = () => {
+    m.context = {
+      generation: m.context.generation + 1,
+      accountId,
+      context: { kind: 'team', organizationId: ORG, workspaceId: OTHER },
+    };
+    m.lease = { ...m.lease, workspaceId: OTHER };
+    m.sync.context = m.context;
+    // The next workspace's cache, authorized as well.
+    m.rows.set('clock', { ...m.rows.get('clock'), lease: m.lease });
+  };
+  const environment = {
+    encryption,
+    context: () => structuredClone(m.context),
+    assertContext(stamp) {
+      if (JSON.stringify(stamp) !== JSON.stringify(m.context))
+        throw Error('case-context');
+    },
+  };
+  m.cases = new CaseService({}, () => {}, environment);
+  m.cases.team = new TeamDocuments(m.sync, m.cases);
+  m.changed = 0;
+  m.state = new AutoRunState({
+    snapshot: () => ({ context: m.context, view: {} }),
+    read: (context) => m.sync.onlineFor(context, (t, w, s) => t.autoRun(w, s)),
+    write: (context, settings) =>
+      m.sync.onlineFor(context, (t, w, s) => t.saveAutoRun(w, settings, s)),
+    changed: () => m.changed++,
+  });
+  m.settings = new AutoRunSettingsStore(() => {
+    throw Error('a team never reads the personal store');
+  }, m.state);
+  m.slack = slack
+    ? { team: 'T01ABCDE', user: 'U0CONNECTED', channels: ['C1234567'] }
+    : undefined;
+  m.intake = new Intake({
+    cases: m.cases,
+    settings: m.settings,
+    zendesk: {
+      status: async () => {},
+      snapshot: () => ({
+        state: 'connected',
+        site: 'https://acme.zendesk.com',
+      }),
+      viewTickets: async (_id, signal) => {
+        await m.gate(signal);
+        return m.tickets;
+      },
+    },
+    connections: {
+      status: async () => {},
+      slackSource: () => m.slack,
+      readForIntake: async (_id, _name, args) => {
+        const body = {
+          ok: true,
+          messages: m.messages
+            .filter((x) => x.ts > (args.oldest ?? ''))
+            .toSorted((a, b) => b.ts.localeCompare(a.ts)),
+          has_more: false,
+        };
+        return { content: [{ type: 'text', text: JSON.stringify(body) }] };
+      },
+    },
+    available: () => m.state.available(),
+    now: () => Date.now(),
+    setTimer: (run) => {
+      const timer = { run };
+      m.timers.push(timer);
+      return () => {
+        m.timers = m.timers.filter((other) => other !== timer);
+      };
+    },
+    op: () => ({
+      context: structuredClone(m.context),
+      signal: m.cases.operationSignal(),
+    }),
+  });
+  t.after(() => m.intake.stop());
+  // Runs every due poll once.
+  m.poll = () => Promise.all(m.timers.splice(0).map((timer) => timer.run()));
+  m.ready = async () => {
+    await m.state.refresh();
+    m.intake.start();
+  };
+  return m;
+}
+
+const ticket = (id, over = {}) => ({
+  id,
+  subject: `Ticket ${id}`,
+  description: `Problem ${id}`,
+  status: 'open',
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+  ...over,
+});
+const createsOf = (api) => api.creates().map(([, , op]) => op);
+
+test('Auto run is on for a team only while its server answers GET /auto-run', async (t) => {
+  const api = server();
+  const m = mac(t, api, { role: 'admin' });
+  assert.equal(m.state.available(), false);
+  await m.state.refresh();
+  assert.equal(m.state.available(), true);
+  assert.equal(m.changed, 1);
+  assert.deepEqual(m.settings.get(), api.settings);
+  api.on = false;
+  await m.state.refresh();
+  assert.equal(m.state.available(), false);
+  // Off: the defaults, never the personal store.
+  assert.equal(m.settings.get().version, 0);
+  assert.equal(m.changed, 2);
+});
+
+test('a network failure keeps the last answer', async (t) => {
+  const api = server();
+  const m = mac(t, api);
+  await m.state.refresh();
+  m.sync.options.transport.autoRun = async () => {
+    throw new TypeError('fetch failed');
+  };
+  await m.state.refresh();
+  assert.equal(m.state.available(), true);
+});
+
+test('a refresh that answers after a workspace switch leaves the next one alone', async (t) => {
+  const api = server();
+  const m = mac(t, api);
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const read = m.sync.options.transport.autoRun;
+  m.sync.options.transport.autoRun = async (w, s) => {
+    await held;
+    return read(w, s);
+  };
+  const refreshing = m.state.refresh();
+  await tick();
+  m.switch();
+  release();
+  await refreshing;
+  assert.equal(m.state.available(), false);
+  assert.equal(m.changed, 0);
+});
+
+test('member sees settings read-only', async (t) => {
+  const api = server();
+  const member = mac(t, api);
+  await member.state.refresh();
+  assert.equal(member.settings.canEdit(), false);
+  await assert.rejects(
+    member.settings.save({ model, sources: [] }, 1),
+    /^Error: forbidden$/,
+  );
+  assert.equal(api.settings.sources.length, 2);
+
+  const admin = mac(t, api, { role: 'admin', id: '2' });
+  await admin.state.refresh();
+  assert.equal(admin.settings.canEdit(), true);
+  const saved = await admin.settings.save({ model, sources: [VIEW] }, 1);
+  assert.equal(saved.version, 2);
+  assert.deepEqual(admin.settings.get().sources, [VIEW]);
+  await assert.rejects(
+    admin.settings.save({ model, sources: [] }, 1),
+    /^Error: settings-changed$/,
+  );
+});
+
+test('two simulated Macs on one key create one case', async (t) => {
+  const api = server();
+  api.settings.sources = [VIEW];
+  const a = mac(t, api, { id: '1' });
+  const b = mac(t, api, { id: '2' });
+  await a.ready();
+  await b.ready();
+  // The first check of a view imports nothing.
+  await a.poll();
+  assert.equal(api.cursors.has(ZD), true);
+  assert.equal(api.creates().length, 0);
+
+  a.tickets = b.tickets = [ticket(5)];
+  await Promise.all([a.poll(), b.poll()]);
+  const creates = createsOf(api);
+  assert.equal(creates.length, 2);
+  assert.equal(new Set(creates.map((op) => op.requestKey)).size, 1);
+  assert.equal(api.cases.length, 1);
+  assert.equal(creates[0].requestKey, 'zd:acme:5');
+  assert.equal(creates[0].requestText, 'Problem 5');
+  assert.equal(creates[0].ticket, 'ZD #5');
+  // Sent now: nothing waits in either outbox.
+  for (const m of [a, b])
+    assert.deepEqual(
+      [...m.rows.keys()].filter((k) => k.startsWith('q/')),
+      [],
+    );
+  assert.deepEqual([...api.seen.get(ZD)], [5]);
+  // The Mac whose create made the case pulls it.
+  assert.equal(a.pulls + b.pulls >= 1, true);
+});
+
+test('shared cursor prevents re-importing after another Mac polled', async (t) => {
+  const api = server();
+  api.settings.sources = [VIEW];
+  const a = mac(t, api, { id: '1' });
+  await a.ready();
+  await a.poll();
+  a.tickets = [ticket(5)];
+  await a.poll();
+  assert.equal(api.creates().length, 1);
+
+  // A Mac that never polled this view sees what the other one did.
+  const b = mac(t, api, { id: '2' });
+  b.tickets = [ticket(5)];
+  await b.ready();
+  await b.poll();
+  assert.equal(api.creates().length, 1);
+});
+
+test('a Mac with no Slack connection skips Slack sources', async (t) => {
+  const api = server();
+  const m = mac(t, api, { slack: false });
+  await m.ready();
+  await m.poll();
+  const read = api.calls
+    .filter(([, what]) => what === 'progress')
+    .map(([, , source]) => source);
+  assert.deepEqual(read, [ZD]);
+  assert.equal(api.cursors.has(SL), false);
+});
+
+test('Slack messages are created and the cursor is the message ts', async (t) => {
+  const api = server();
+  api.settings.sources = [CHANNEL];
+  const m = mac(t, api);
+  await m.ready();
+  await m.poll();
+  const ts = ((Date.now() + 1000) / 1000).toFixed(6);
+  m.messages = [{ type: 'message', user: 'U0CUSTOM', text: 'Help', ts }];
+  await m.poll();
+  assert.equal(createsOf(api)[0].requestKey, `${SL}:${ts}`);
+  assert.equal(api.cursors.get(SL), ts);
+});
+
+test('customer text is masked before it is sent', async (t) => {
+  const api = server();
+  api.settings.sources = [VIEW];
+  const m = mac(t, api);
+  await m.ready();
+  await m.poll();
+  m.tickets = [
+    ticket(6, {
+      subject: 'Refund ana@acme.com',
+      description: 'Card 4111 1111 1111 1111, mail ana@acme.com',
+    }),
+  ];
+  await m.poll();
+  const [op] = createsOf(api);
+  const sent = JSON.stringify(op);
+  assert.doesNotMatch(sent, /ana@acme\.com|4111 1111/);
+  assert.match(op.title, /\[EMAIL\]/);
+});
+
+test('an item the server refuses is resent once as a placeholder', async (t) => {
+  const api = server();
+  api.settings.sources = [VIEW];
+  const m = mac(t, api);
+  await m.ready();
+  await m.poll();
+  let refused = 0;
+  api.refuse = (op) =>
+    op.requestText.startsWith('Problem') && ++refused
+      ? apiError(400, 'invalid-input')
+      : undefined;
+  m.tickets = [ticket(8)];
+  await m.poll();
+  const creates = createsOf(api);
+  assert.equal(creates.length, 2);
+  const text = 'This request could not be stored. Open it in the source.';
+  assert.equal(creates[1].title, text);
+  assert.equal(creates[1].requestText, text);
+  assert.equal(creates[1].requestKey, creates[0].requestKey);
+  assert.equal(api.cases.length, 1);
+  assert.deepEqual([...api.seen.get(ZD)], [8]);
+});
+
+test('the cursor and seen ids stay put until every item of the poll was stored', async (t) => {
+  const api = server();
+  api.settings.sources = [VIEW];
+  const m = mac(t, api);
+  await m.ready();
+  await m.poll();
+  const cursor = api.cursors.get(ZD);
+  const posts = () =>
+    api.calls.filter(([, what]) => what === 'save-progress').length;
+  const before = posts();
+  api.refuse = (op) =>
+    op.requestKey === 'zd:acme:10' ? apiError(503, 'sync-limit') : undefined;
+  m.tickets = [ticket(9), ticket(10)];
+  await m.poll();
+  assert.equal(api.cases.length, 1);
+  assert.equal(posts(), before);
+  assert.equal(api.cursors.get(ZD), cursor);
+  assert.deepEqual([...(api.seen.get(ZD) ?? [])], []);
+
+  // The next poll carries on; the stored one is a no-op.
+  api.refuse = () => undefined;
+  await m.poll();
+  assert.equal(api.cases.length, 2);
+  assert.deepEqual(
+    [...api.seen.get(ZD)].toSorted((x, y) => x - y),
+    [9, 10],
+  );
+});
+
+test('a viewer never polls', async (t) => {
+  const api = server();
+  const m = mac(t, api, { role: 'viewer' });
+  await m.ready();
+  m.tickets = [ticket(5)];
+  await m.poll();
+  assert.deepEqual(
+    api.calls.filter(([, what]) => what !== 'auto-run'),
+    [],
+  );
+});
+
+test('a workspace switch during a poll sends nothing to the next workspace', async (t) => {
+  const api = server();
+  api.settings.sources = [VIEW];
+  const m = mac(t, api);
+  await m.ready();
+  await m.poll();
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  m.gate = () => held;
+  m.tickets = [ticket(5)];
+  const polling = m.poll();
+  await tick();
+  const before = api.calls.length;
+  m.switch();
+  release();
+  await polling;
+  assert.deepEqual(api.calls.slice(before), []);
+  assert.equal(api.cases.length, 0);
+});
+
+test('onlineFor sends nothing once its context is gone', async (t) => {
+  const api = server();
+  const m = mac(t, api);
+  let release;
+  // online() waits for a running pull before it reads the context.
+  m.sync.pending = new Promise((resolve) => (release = resolve));
+  const sending = m.sync.onlineFor(m.context, (tr, w, s) =>
+    tr.progress(w, ZD, s),
+  );
+  await tick();
+  m.switch();
+  release();
+  await assert.rejects(sending, /case-context/);
+  assert.deepEqual(api.calls, []);
+});
