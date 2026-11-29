@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { parseRequestKey } from '@supahelp/contracts/auto-run';
 import type {
   CaseEventKind,
   Handoff,
@@ -382,12 +383,21 @@ export class CaseStore {
 
   customerDb() {
     if (!this.ready) throw Error('case-masking-required');
-    const tables = this.db
-      .prepare(
-        "SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table' AND name IN ('customers', 'case_customers')",
-      )
-      .get();
-    return tables?.count === 2 ? this.db : undefined;
+    // Additive so profiles that already have a customer directory keep it.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS customers (
+        id TEXT PRIMARY KEY, encrypted BLOB NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS case_customers (
+        case_id TEXT PRIMARY KEY REFERENCES cases(id),
+        customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS case_requesters (
+        case_id TEXT PRIMARY KEY REFERENCES cases(id) ON DELETE CASCADE,
+        encrypted BLOB NOT NULL
+      );
+    `);
+    return this.db;
   }
 
   transaction<T>(run: () => T): T {
@@ -872,6 +882,9 @@ export class CaseStore {
         status: c.status as CaseRecord['status'],
         // Absent, not undefined, on other cases and before schema 6.
         ...(c.from_source ? { fromSource: true as const } : {}),
+        ...(parseRequestKey(c.request_key)?.kind === 'zendesk'
+          ? { zendeskTicketAvailable: true as const }
+          : {}),
         ...(c.run_started_at ? { runStartedAt: String(c.run_started_at) } : {}),
         ...(c.handoff
           ? { handoff: JSON.parse(String(c.handoff)) as Handoff }

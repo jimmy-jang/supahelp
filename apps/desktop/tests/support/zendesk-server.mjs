@@ -58,6 +58,10 @@ export async function zendeskFixture() {
       return json({ error: 'unauthorized' }, 401);
     if (url.pathname === '/api/v2/users/me.json')
       return json({ user: { id: 7, name: 'Test Agent', role: 'agent' } });
+    if (url.pathname === '/api/v2/users/456.json')
+      return json({
+        user: { id: 456, name: 'Fixture Requester', role: 'end-user' },
+      });
     if (url.pathname === '/api/v2/views/active.json')
       return json({
         views: [{ id: 11, title: 'Escalations' }],

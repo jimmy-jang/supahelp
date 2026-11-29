@@ -73,8 +73,7 @@ export function RunCards({
         error={error}
       >
         <p className="m-0 text-ink-2">
-          Nothing retries on its own. Resume queues the case again and continues
-          from the case document.
+          Resume queues the case again. Try it after the usage limit resets.
         </p>
         {autoRun && (
           <Actions>
@@ -89,7 +88,13 @@ export function RunCards({
       </Card>
     );
   // A queued or running case may still hold an earlier run's hand-off.
-  if (!record.handoff || composerState(record, autoRun).locked) return null;
+  if (composerState(record, autoRun).locked) return null;
+  if (!record.handoff)
+    return record.status === 'handoff' ? (
+      <Card record={record} title="Ready for review" error={error}>
+        <p className="m-0 text-ink-2">Review the case and continue here.</p>
+      </Card>
+    ) : null;
   return (
     <HandoffCard record={record} handoff={record.handoff} autoRun={autoRun} />
   );

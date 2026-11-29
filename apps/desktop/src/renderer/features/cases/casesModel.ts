@@ -106,7 +106,7 @@ export function caseLine(
   const b = bucketOf(c);
   if (b === 'running' && step) return { text: step, attn: false };
   if (b === 'resume')
-    return { text: 'Stopped at the provider’s usage limit', attn: true };
+    return { text: 'Paused at the provider’s usage limit', attn: true };
   if (b === 'handoff' && c.handoff) {
     const stopped = !!c.handoff.stoppedReason;
     return {

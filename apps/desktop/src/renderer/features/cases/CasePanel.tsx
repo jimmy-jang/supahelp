@@ -20,7 +20,7 @@ import { STATUS } from './status';
 import { StatusPill } from './StatusPill';
 import { caseLink, type Case, type Entry, type SectionKey } from './types';
 import type { useCases } from './useCases';
-import { useCustomers } from './useCustomers';
+import { CaseCustomer, CustomerValue } from './CaseCustomer';
 
 // The case document beside the chat. Nothing runs from here: approvals stay
 // in the chat's approval card (DESIGN.md Do's and Don'ts).
@@ -133,6 +133,14 @@ export function CasePanel({
         : undefined));
   const handOff = shared ? (id: string) => assign('handoff', id) : onHandOff;
   const [copied, setCopied] = useState<string>();
+  const [ticketError, setTicketError] = useState<string>();
+  const openZendeskTicket = async (caseId: string) => {
+    setTicketError(undefined);
+    const reply = await window.supahelp
+      .openAutoRunSource(caseId)
+      .catch(() => undefined);
+    if (!reply?.ok) setTicketError('Could not open Zendesk ticket. Try again.');
+  };
   // Sections added with "+ Add section" (preview only; not saved).
   const [added, setAdded] = useState<SectionKey[]>([]);
   const [editor, setEditor] = useState<{
@@ -182,13 +190,6 @@ export function CasePanel({
   }, [copied]);
 
   const owner = person(d.ownerId);
-  const customers = useCustomers(record?.workspaceId === 'personal');
-  const customerId = customers.directory.links.find(
-    (link) => link.caseId === kase.id,
-  )?.customerId;
-  const selectedCustomer = customers.directory.customers.find(
-    (customer) => customer.id === customerId,
-  );
   const createdTitle = (createdPlaybook?.draft ?? createdPlaybook?.published)
     ?.title;
   const casePlaybooks = [
@@ -303,14 +304,6 @@ export function CasePanel({
         )}
       </h1>
 
-      {customers.error && record?.workspaceId === 'personal' && (
-        <p role="alert" className="text-meta text-bad">
-          {customers.error}{' '}
-          <button type="button" className="underline" onClick={customers.retry}>
-            Refresh customers
-          </button>
-        </p>
-      )}
       {actions?.error && (
         <p role="alert" className="text-meta text-bad">
           {actions.error}
@@ -430,18 +423,21 @@ export function CasePanel({
           />
         </Field>
         <Field label="Customer">
-          <CustomerValue
-            customer={
-              selectedCustomer ?? {
-                name: d.customer.name,
-                reference: d.customer.id,
-              }
-            }
-          />
-          {!selectedCustomer && d.customer.confirmed && (
-            <span className="inline-flex items-center gap-1 text-meta text-ok">
-              <Icon name="check" size={13} /> Confirmed
-            </span>
+          {record?.workspaceId === 'personal' ? (
+            <CaseCustomer
+              key={snapshot.context.generation}
+              caseId={record.id}
+              fromSource={!!record.fromSource}
+              fallback={{ name: d.customer.name, reference: d.customer.id }}
+              confirmed={d.customer.confirmed && <ConfirmedCustomer />}
+            />
+          ) : (
+            <>
+              <CustomerValue
+                customer={{ name: d.customer.name, reference: d.customer.id }}
+              />
+              {d.customer.confirmed && <ConfirmedCustomer />}
+            </>
           )}
         </Field>
         <Field label="Ticket">
@@ -478,6 +474,22 @@ export function CasePanel({
               })}
             empty="No ticket references in this workspace."
           />
+          {record?.zendeskTicketAvailable && !shared && (
+            <button
+              type="button"
+              aria-label={`Open Zendesk ticket ${kase.ticket.replace(/^ZD\s+/, '')}`}
+              title="Open in Zendesk"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-item text-ink-2 hover:bg-hover"
+              onClick={() => void openZendeskTicket(record.id)}
+            >
+              <Icon name="ext" size={14} />
+            </button>
+          )}
+          {ticketError && (
+            <span role="alert" className="basis-full text-meta text-bad">
+              {ticketError}
+            </span>
+          )}
         </Field>
         <Field label="Playbook">
           <CaseLookup
@@ -836,21 +848,11 @@ function personItem(person: Person, label: string, select?: () => void) {
   };
 }
 
-function CustomerValue({
-  customer,
-}: {
-  customer: { name: string; reference?: string };
-}) {
+function ConfirmedCustomer() {
   return (
-    <>
-      {customer.name && (
-        <span className="min-w-0 truncate">{customer.name}</span>
-      )}
-      {customer.reference && <Mono>{customer.reference}</Mono>}
-      {!customer.name && !customer.reference && (
-        <span className="text-ink-3">Not set</span>
-      )}
-    </>
+    <span className="inline-flex items-center gap-1 text-meta text-ok">
+      <Icon name="check" size={13} /> Confirmed
+    </span>
   );
 }
 

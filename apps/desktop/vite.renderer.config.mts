@@ -16,4 +16,6 @@ const csp: Plugin = {
 // https://vitejs.dev/config
 export default defineConfig({
   plugins: [react(), tailwindcss(), csp],
+  // Local contract updates can leave Vite's prebundle stale without a lockfile change.
+  optimizeDeps: { exclude: ['@supahelp/contracts'] },
 });

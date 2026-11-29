@@ -254,6 +254,22 @@ export function registerCasesIpc(
     await cases.prepare(op);
     return cases.customers(op);
   });
+  handle('cases:customers:set', (value) => {
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      Array.isArray(value) ||
+      Object.keys(value).sort().join(',') !== 'caseId,context,selection'
+    )
+      throw Error('invalid-customer');
+    const { selection, ...fields } = value as Record<string, unknown>;
+    const { caseId, context } = input(fields, ['caseId', 'context']);
+    return cases.setCustomer(caseId, selection, operation(context));
+  });
+  handle('cases:requester', (value) => {
+    const { caseId, context } = input(value, ['caseId', 'context']);
+    return cases.requester(caseId, operation(context));
+  });
   handle('cases:create', async (value) => {
     const args = input(value, ['chatId', 'context']),
       chatId = args.chatId;

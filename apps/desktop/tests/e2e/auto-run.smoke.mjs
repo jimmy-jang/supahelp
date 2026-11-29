@@ -46,11 +46,16 @@ chmodSync(codex, 0o700);
 
 const { zendeskFixture } = await import('../support/zendesk-server.mjs');
 const zendesk = await zendeskFixture();
+const openedTickets = [];
 // Before the app code: the only remote host it can reach is the stub.
 const guard = require('../support/offline-guard.cjs')({
   codex,
   origins: { 'https://acme.zendesk.com': zendesk.origin },
   openExternal: async (url) => {
+    if (url.startsWith('https://acme.zendesk.com/agent/tickets/')) {
+      openedTickets.push(url);
+      return;
+    }
     assert.ok(
       url.startsWith('https://acme.zendesk.com/oauth/authorizations/new?'),
     );
@@ -199,6 +204,7 @@ app
     for (const [id, subject] of [
       [124, 'Refund for double charge'],
       [125, 'Password reset loop'],
+      [126, 'Closed before investigation'],
     ])
       zendesk.queued.push({
         id,
@@ -212,8 +218,8 @@ app
     await waitFor(
       async () =>
         (await cases()).filter((c) => c.fromSource && c.status === 'new')
-          .length === 2,
-      'two New cases',
+          .length === 3,
+      'three New cases',
     );
 
     // Open Cases and run one New case to Handed off.
@@ -264,6 +270,57 @@ app
     );
     await shot('cases-handoff');
 
+    // Stop before the chat exists, then open the case for human review.
+    zendesk.queued.find((ticket) => ticket.id === 126).status = 'closed';
+    await press(labelled('Run Closed before investigation'));
+    await waitFor(async () => {
+      const record = await caseTitled('Closed before investigation');
+      return (
+        record?.status === 'handoff' &&
+        record.handoff?.stoppedReason === 'closed'
+      );
+    }, 'closed ticket handed off');
+    await see(
+      `(${section('Handed off')}).includes('Closed before investigation')`,
+    );
+    await press(button('Closed before investigation'));
+    await see(
+      `document.querySelector('section[aria-label="Stopped early: Closed in Zendesk"] > div:first-child > span')?.innerText === 'Handed off'`,
+    );
+    await see(
+      `document.querySelector('button[title="Look up status"]')?.innerText === 'Handed off'`,
+    );
+    await see('!!document.querySelector("main textarea:not([disabled])")');
+    await see(
+      `document.querySelector('aside[aria-label^="Case"] dl')?.textContent.includes('Zendesk requester · Fixture Requester')`,
+      'Zendesk requester in the case properties',
+    );
+    assert.equal(
+      (await caseTitled('Closed before investigation')).customer.confirmed,
+      false,
+    );
+    const ticketLookup =
+      'document.querySelector(\'button[title="Look up ticket"]\')';
+    await press(ticketLookup);
+    await see(
+      '!!document.querySelector(\':popover-open input[aria-label="Search ticket"]\')',
+    );
+    assert.deepEqual(openedTickets, []);
+    await press(ticketLookup);
+    await press(labelled('Open Zendesk ticket #126'));
+    await waitFor(() => openedTickets.length, 'Zendesk ticket to open');
+    assert.deepEqual(openedTickets, [
+      'https://acme.zendesk.com/agent/tickets/126',
+    ]);
+    await see(`(${ticketLookup})?.textContent.trim() === 'ZD #126'`);
+    assert.equal(
+      await evaluate(
+        '!!document.querySelector(\':popover-open input[aria-label="Search ticket"]\')',
+      ),
+      false,
+    );
+    await shot('stopped-early-handoff');
+
     // A Slack channel shows with "#" in the Cases sidebar (no Slack connection,
     // so intake reads nothing from it).
     const { settings: saved } = await autoRun();
@@ -283,7 +340,7 @@ app
     );
     await rail('Insights');
     await see(
-      `document.querySelector('main header').textContent.includes('Insights') && document.querySelector('main').textContent.includes('Median time to hand off')`,
+      `document.querySelector('header[aria-label="Window toolbar"]').textContent.includes('Insights') && document.querySelector('main').textContent.includes('Median time to hand off')`,
     );
     assert.notEqual(
       await evaluate(
@@ -352,7 +409,7 @@ app
     assert.equal(failures, 0);
     app.once('quit', () => {
       console.log(
-        `Auto run packaged smoke passed on darwin/${process.arch}: add source, intake, Run to Handed off, Dismiss, Cases, Insights, remove source.`,
+        `Auto run packaged smoke passed on darwin/${process.arch}: intake, normal and early handoffs, human review, Dismiss, Cases, Insights, add and remove source.`,
       );
     });
     app.quit();

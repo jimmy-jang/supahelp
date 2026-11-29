@@ -227,9 +227,8 @@ body {
   }
 }
 
-/* Title bar insets: macOS keeps traffic lights on the left (collapsed sidebar,
-   onboarding); Windows has no left inset but its caption buttons (3 x 46px)
-   overlay the top right. renderer.tsx sets data-platform. */
+/* Native controls occupy the left on macOS and the right on Windows.
+   renderer.tsx sets data-platform. */
 :root {
   --bar-left: 92px;
   --bar-left-onboarding: 84px;

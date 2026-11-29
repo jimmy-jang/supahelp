@@ -158,6 +158,8 @@ export const OPTION_ERRORS: Record<string, string> = {
   'zendesk-reconnect': 'Reconnect Zendesk to list views.',
   'zendesk-views-forbidden':
     'The Zendesk role on this connection cannot list views. A Zendesk admin can grant access to views.',
+  'zendesk-views-unavailable':
+    'Zendesk views are not available yet. Supahelp is waiting for Zendesk to allow access to them. Your Zendesk connection still works in chats.',
 };
 
 // Main's codes as text; everything else already is text.

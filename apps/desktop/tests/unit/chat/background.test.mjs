@@ -112,8 +112,26 @@ test('a background chat for a case that cannot be linked is not started', () => 
   const { chats, opened } = setup();
   const before = readOnlyChats.size;
   assert.throws(() => background(chats, 'not-mine'), /unknown-case/);
-  assert.equal(opened.length, 0);
+  assert.equal(opened[0].closed, true);
   assert.equal(chats.snapshot().chats.length, 0);
+  assert.equal(readOnlyChats.size, before);
+});
+
+test('a provider setup error leaves no linked chat or read-only reservation', () => {
+  const linked = [];
+  const chats = new ChatService(
+    {
+      open: () => {
+        throw Error('provider setup failed');
+      },
+      linkCase: (id) => linked.push(id),
+    },
+    () => {},
+  );
+  const before = readOnlyChats.size;
+  assert.throws(() => background(chats), /provider setup failed/);
+  assert.deepEqual(linked, []);
+  assert.deepEqual(chats.snapshot().chats, []);
   assert.equal(readOnlyChats.size, before);
 });
 

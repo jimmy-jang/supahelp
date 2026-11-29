@@ -732,6 +732,7 @@ export class Connections {
     name: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
+    slackTeam?: string,
   ): Promise<CallToolResult> {
     await this.loaded;
     const item = this.item(id);
@@ -743,6 +744,8 @@ export class Connections {
     args = structuredClone(args);
     if (
       !allowed ||
+      (slackTeam !== undefined &&
+        (item.id !== 'slack' || this.slackSource()?.team !== slackTeam)) ||
       item.state !== 'connected' ||
       !remote ||
       !tool ||

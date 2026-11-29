@@ -345,10 +345,17 @@ export class ChatService {
     const id = randomUUID();
     // Before any tool exists for this chat.
     readOnlyChats.add(id);
+    let session: ChatSession | undefined;
     try {
+      session = this.provider.open(options, id, { handOff: input.handOff });
       this.provider.linkCase(id, input.caseId);
     } catch (error) {
       readOnlyChats.delete(id);
+      try {
+        session?.close();
+      } catch {
+        // The original setup error is what the case should report.
+      }
       throw error;
     }
     const chat: Conversation = {
@@ -361,7 +368,6 @@ export class ChatService {
       options,
     };
     this.chats.set(id, chat);
-    const session = this.provider.open(options, id, { handOff: input.handOff });
     this.sessions.set(id, session);
     const turn = this.start(
       chat,
@@ -406,28 +412,59 @@ export class ChatService {
     const turn: Turn = { controller, done: Promise.resolve(), background };
     this.turns.set(id, turn);
     this.publish(chat);
-    turn.done = this.run(chat, session, controller, prompt, files, text, step)
+    let detach = () => {};
+    const reply = this.run(
+      chat,
+      session,
+      controller,
+      prompt,
+      files,
+      text,
+      step,
+    );
+    // A background provider can stall while opening or reading a tool.
+    const completed = background
+      ? Promise.race([
+          reply,
+          new Promise<void>((resolve) => {
+            const stopped = () => resolve();
+            if (controller.signal.aborted) stopped();
+            else
+              controller.signal.addEventListener('abort', stopped, {
+                once: true,
+              });
+            detach = () =>
+              controller.signal.removeEventListener('abort', stopped);
+          }),
+        ])
+      : reply;
+    turn.done = completed
       .then((error) => {
         turn.error = error;
       })
       .finally(() => {
+        detach();
         if (this.turns.get(id) === turn) this.turns.delete(id);
         // Copy: settle() removes entries from this queue.
         for (const pending of this.approvals.get(id)?.slice() ?? [])
           pending.settle(false);
         chat.status = 'idle';
         delete chat.step;
+        if (controller.signal.aborted) chat.notice = 'Reply stopped.';
         // A run's session always closes: after an account switch its case
         // lookup reads the next database and finds nothing.
-        if (
-          background ||
-          this.provider.caseForChat?.(id) ||
-          this.provider.freshTools?.(id)
-        ) {
-          session.close();
-          if (this.sessions.get(id) === session) this.sessions.delete(id);
+        try {
+          if (
+            background ||
+            this.provider.caseForChat?.(id) ||
+            this.provider.freshTools?.(id)
+          ) {
+            if (this.sessions.get(id) === session) this.sessions.delete(id);
+            session.close();
+          }
+        } finally {
+          this.publish(chat);
         }
-        this.publish(chat);
       });
     return turn;
   }
@@ -464,13 +501,11 @@ export class ChatService {
         this.schedulePublish(chat);
       }
     } catch (error) {
-      session.close();
+      if (!step) session.close();
       if (!controller.signal.aborted) {
         chat.error = publicChatError(error);
         return error;
       }
-    } finally {
-      if (controller.signal.aborted) chat.notice = 'Reply stopped.';
     }
   }
 

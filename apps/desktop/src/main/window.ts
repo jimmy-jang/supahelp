@@ -44,8 +44,7 @@ export const createWindow = (cancelEdits: () => void) => {
     title: 'Supahelp',
     ...(windows
       ? {
-          // Windows: no menu bar; the app's own 52px bar carries the native
-          // min/max/close buttons, drawn transparent so panel colours show through.
+          // The native caption buttons overlay the right end of the app's title bar.
           titleBarStyle: 'hidden' as const,
           titleBarOverlay: overlay(),
           autoHideMenuBar: true,

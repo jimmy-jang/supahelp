@@ -1,16 +1,17 @@
 import type {
-  CaseRecord,
+  CaseRecord as StoredCaseRecord,
   EntryValue,
   SectionKey,
 } from '@supahelp/contracts/cases';
 export type {
   CaseChange,
   CaseEntry,
-  CaseRecord,
   CaseStatus,
   EntryValue,
   SectionKey,
 } from '@supahelp/contracts/cases';
+
+export type CaseRecord = StoredCaseRecord & { zendeskTicketAvailable?: true };
 
 const INVESTIGATING =
   'Supahelp is investigating. The chat opens when it hands off.';
@@ -85,6 +86,10 @@ export type CaseAssignment = {
 };
 
 export type Customer = { id: string; name: string; reference?: string };
+export type CaseCustomerSelection =
+  | { customerId: string }
+  | { name: string; reference?: string };
+export type CaseRequester = { source: 'zendesk' | 'slack'; name?: string };
 export type CustomerDirectory = {
   customers: Customer[];
   links: { caseId: string; customerId: string }[];

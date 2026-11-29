@@ -353,7 +353,7 @@ export function SourcePicker({
                 : 'Reconnect Zendesk'}
             </Button>
           ) : (
-            error !== 'zendesk-views-forbidden' && (
+            !error.startsWith('zendesk-views-') && (
               <button
                 type="button"
                 onClick={onConnections}
