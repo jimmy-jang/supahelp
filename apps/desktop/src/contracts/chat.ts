@@ -12,6 +12,8 @@ import type {
   CaseSnapshot,
   CaseUpdate,
   CustomerDirectory,
+  CaseCustomerSelection,
+  CaseRequester,
 } from './cases.ts';
 import type {
   ApiSpecPreview,
@@ -375,6 +377,15 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
     ): () => void;
     getCases(context: ContextStamp): Promise<Reply<Scoped<CaseSnapshot>>>;
     getCustomers(context: ContextStamp): Promise<Reply<CustomerDirectory>>;
+    setCaseCustomer(
+      caseId: string,
+      selection: CaseCustomerSelection,
+      context: ContextStamp,
+    ): Promise<Reply<void>>;
+    getCaseRequester(
+      caseId: string,
+      context: ContextStamp,
+    ): Promise<Reply<CaseRequester | undefined>>;
     getCasePeople(input: {
       context: ContextStamp;
     }): Promise<Reply<import('./cases.ts').CasePerson[]>>;

@@ -286,6 +286,14 @@ app
       `document.querySelector('button[title="Look up status"]')?.innerText === 'Handed off'`,
     );
     await see('!!document.querySelector("main textarea:not([disabled])")');
+    await see(
+      `document.querySelector('aside[aria-label^="Case"] dl')?.textContent.includes('Zendesk requester · Fixture Requester')`,
+      'Zendesk requester in the case properties',
+    );
+    assert.equal(
+      (await caseTitled('Closed before investigation')).customer.confirmed,
+      false,
+    );
     await shot('stopped-early-handoff');
 
     // A Slack channel shows with "#" in the Cases sidebar (no Slack connection,

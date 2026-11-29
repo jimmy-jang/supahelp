@@ -85,6 +85,10 @@ export type CaseAssignment = {
 };
 
 export type Customer = { id: string; name: string; reference?: string };
+export type CaseCustomerSelection =
+  | { customerId: string }
+  | { name: string; reference?: string };
+export type CaseRequester = { source: 'zendesk' | 'slack'; name?: string };
 export type CustomerDirectory = {
   customers: Customer[];
   links: { caseId: string; customerId: string }[];

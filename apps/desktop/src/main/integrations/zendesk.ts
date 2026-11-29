@@ -504,6 +504,21 @@ export class ZendeskRemote {
           : 0,
       }));
   }
+  async requesterName(id: number, signal: AbortSignal) {
+    const { ticket } = await this.request<{ ticket?: Ticket }>(
+      `/api/v2/tickets/${positiveId(id)}.json`,
+      {},
+      signal,
+    );
+    const requester = ticket?.requester_id;
+    if (!requester || !Number.isSafeInteger(requester) || requester < 1) return;
+    const { user } = await this.request<{ user?: User }>(
+      `/api/v2/users/${requester}.json`,
+      {},
+      signal,
+    );
+    if (user?.id === requester) return textOf(user.name);
+  }
   async ticketState(
     id: number,
     signal?: AbortSignal,

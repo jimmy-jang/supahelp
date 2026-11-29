@@ -40,10 +40,6 @@ test('chat searches legacy encrypted customers and tickets without a case attach
   const encrypted = await environment.encryption.encryptString(
     JSON.stringify({ name: customer.name, reference: customer.reference }),
   );
-  assert.deepEqual(await service.customers(operation()), {
-    customers: [],
-    links: [],
-  });
   const db = new DatabaseSync(file);
   db.exec(`
     CREATE TABLE customers (id TEXT PRIMARY KEY, encrypted BLOB NOT NULL);
@@ -52,6 +48,10 @@ test('chat searches legacy encrypted customers and tickets without a case attach
       customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE
     );
   `);
+  assert.deepEqual(await service.customers(operation()), {
+    customers: [],
+    links: [],
+  });
   db.prepare('INSERT INTO customers (id, encrypted) VALUES (?, ?)').run(
     customer.id,
     encrypted,
@@ -126,5 +126,129 @@ test('chat searches legacy encrypted customers and tickets without a case attach
   ]);
   assert.deepEqual((await service.customers(operation())).links, [
     { caseId, customerId: customer.id },
+  ]);
+});
+
+test('Personal cases can add and reuse a customer without confirming identity', async (t) => {
+  const { environment } = caseEnvironment();
+  const cases = new CaseService(
+    new CaseStore(':memory:'),
+    () => {},
+    environment,
+  );
+  t.after(() => cases.close());
+  const op = caseOperation();
+  const a = await cases.create({ id: 'a', title: 'Case A', messages: [] }, op);
+  const b = await cases.create({ id: 'b', title: 'Case B', messages: [] }, op);
+  assert.deepEqual(await cases.customers(op), { customers: [], links: [] });
+  await cases.setCustomer(a, { name: 'Acme', reference: 'cus_test' }, op);
+  const directory = await cases.customers(op);
+  const [customer] = directory.customers;
+  await cases.setCustomer(b, { customerId: customer.id }, op);
+  const linked = await cases.customers(op);
+  assert.deepEqual(linked.customers, [customer]);
+  assert.deepEqual(linked.links, [
+    { caseId: a, customerId: customer.id },
+    { caseId: b, customerId: customer.id },
+  ]);
+  assert.equal(cases.read(a, op).customer.confirmed, false);
+  const team = { ...op, context: { ...op.context, context: { kind: 'team' } } };
+  await assert.rejects(
+    cases.setCustomer(a, { customerId: customer.id }, team),
+    /customer-personal-only/,
+  );
+});
+
+test('an existing imported case resolves its requester and can reopen offline', async (t) => {
+  const { environment } = caseEnvironment();
+  const ref = { kind: 'zendesk', subdomain: 'test', ticketId: 42 };
+  let reads = 0;
+  environment.lookupRequester = (request) => {
+    assert.deepEqual(request, ref);
+    return ++reads === 1 ? undefined : 'Requester Name';
+  };
+  const store = new CaseStore(':memory:');
+  const cases = new CaseService(store, () => {}, environment);
+  t.after(() => cases.close());
+  const op = caseOperation();
+  const { caseId } = await cases.intake(
+    {
+      requestKey: 'zd:test:42',
+      title: 'Imported request',
+      ticket: 'ZD #42',
+      text: 'Please help',
+      receivedAt: '2026-11-30T00:00:00.000Z',
+    },
+    op,
+  );
+  assert.deepEqual(await cases.requester(caseId, op), { source: 'zendesk' });
+  assert.deepEqual(await cases.requester(caseId, op), {
+    source: 'zendesk',
+    name: 'Requester Name',
+  });
+  assert.deepEqual(await cases.requester(caseId, op), {
+    source: 'zendesk',
+    name: 'Requester Name',
+  });
+  assert.equal(reads, 2);
+  assert.equal(cases.read(caseId, op).customer.confirmed, false);
+  assert.deepEqual(await cases.customers(op), { customers: [], links: [] });
+});
+
+test('Slack uses only the saved source workspace, channel, and exact message author', async () => {
+  const { lookupRequester } =
+    await import('../../../src/main/features/cases/requester.ts');
+  const calls = [];
+  const ref = {
+    kind: 'slack',
+    team: 'TTEAM1',
+    channel: 'CCHAN1',
+    ts: '1764460800.123456',
+  };
+  const op = caseOperation();
+  const zendesk = {
+    requesterName: () => assert.fail('unexpected Zendesk read'),
+  };
+  let team = 'TOTHER';
+  const connections = {
+    slackSource: () => ({ team, channels: ['CCHAN1'] }),
+    async readForIntake(provider, tool, args, signal, expectedTeam) {
+      assert.equal(provider, 'slack');
+      assert.equal(signal, op.signal);
+      assert.equal(expectedTeam, 'TTEAM1');
+      calls.push([tool, args]);
+      const body =
+        tool === 'read_thread'
+          ? {
+              messages: [
+                { ts: '1764460800.123457', user: 'UOTHER' },
+                { ts: ref.ts, user: 'UAUTHOR' },
+              ],
+            }
+          : {
+              user: {
+                id: 'UAUTHOR',
+                profile: {
+                  display_name: 'Pat Example',
+                  email: 'private@example.test',
+                },
+              },
+            };
+      return { content: [{ type: 'text', text: JSON.stringify(body) }] };
+    },
+  };
+  assert.equal(
+    await lookupRequester(ref, op.signal, zendesk, connections),
+    undefined,
+  );
+  assert.deepEqual(calls, []);
+  team = ref.team;
+  assert.equal(
+    await lookupRequester(ref, op.signal, zendesk, connections),
+    'Pat Example',
+  );
+  assert.deepEqual(calls, [
+    ['read_thread', { channel: ref.channel, ts: ref.ts }],
+    ['user_info', { user: 'UAUTHOR' }],
   ]);
 });

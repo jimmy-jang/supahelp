@@ -33,6 +33,7 @@ import {
 import { registerCasesIpc } from '../features/cases/ipc';
 import { ResolveService } from '../features/cases/resolve';
 import { CaseService } from '../features/cases/service';
+import { lookupRequester } from '../features/cases/requester';
 import { CaseStore } from '../features/cases/store';
 import { registerChatIpc } from '../features/chat/ipc';
 import { ChatModels } from '../features/chat/models';
@@ -342,6 +343,8 @@ export async function startApplication() {
       context: () => accounts.snapshot().context,
       assertContext: (context) => accounts.assertCurrentContext(context),
       encryption,
+      lookupRequester: (request, signal) =>
+        lookupRequester(request, signal, zendesk, connections),
       zendeskSubdomain: () => {
         const { state, site } = zendesk.snapshot();
         return state === 'connected' && site

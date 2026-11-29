@@ -134,6 +134,11 @@ app.whenReady().then(async () => {
       await waitFor(() =>
         evaluate("document.body.textContent.includes('Later checked finding')"),
       );
+      await waitFor(() =>
+        evaluate(
+          `document.querySelector('button[title="Look up customer"]')?.textContent.includes('Fixture customer')`,
+        ),
+      );
       await evaluate("document.querySelector('summary').click()");
       assert.ok(
         await evaluate("document.body.textContent.includes('Change log')"),
@@ -689,6 +694,12 @@ app.whenReady().then(async () => {
       }
       assert.equal(
         await evaluate(
+          `!!document.querySelector('aside[aria-label^="Case"] button[title="Open in Zendesk"]')`,
+        ),
+        false,
+      );
+      assert.equal(
+        await evaluate(
           `!!document.querySelector('aside[aria-label^="Case"] button[title="Look up updated"]')`,
         ),
         false,
@@ -712,12 +723,29 @@ app.whenReady().then(async () => {
         ),
         true,
       );
-      assert.equal(
-        await evaluate(
-          `!!document.querySelector('button[title="Look up customer"]')`,
+      await openLookup('customer');
+      await waitFor(() =>
+        evaluate(
+          `!!document.querySelector(':popover-open input[aria-label="Customer name"]')`,
         ),
-        false,
       );
+      await evaluate(`(() => {
+        const field = document.querySelector(':popover-open input[aria-label="Customer name"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Fixture customer');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await click('Add and link customer');
+      await waitFor(() =>
+        evaluate(
+          `document.querySelector('button[title="Look up customer"]').textContent.includes('Fixture customer')`,
+        ),
+      );
+      const savedCustomers = await evaluate(
+        'window.supahelp.getAccount().then(r => window.supahelp.getCustomers(r.value.context))',
+      );
+      assert.equal(savedCustomers.value.customers[0].name, 'Fixture customer');
+      assert.equal(savedCustomers.value.links[0].caseId, saved.id);
+      assert.equal((await state()).cases[0].customer.confirmed, false);
       const caseEdit = (command) =>
         evaluate(
           `window.supahelp.getAccount().then(r=>window.supahelp.editCaseEntry({...${JSON.stringify(command)},caseId:${JSON.stringify(saved.id)},requestId:crypto.randomUUID(),context:r.value.context}))`,

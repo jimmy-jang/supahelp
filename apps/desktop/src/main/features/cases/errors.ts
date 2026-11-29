@@ -59,6 +59,12 @@ const messages: Record<string, string> = {
   'case-recovery':
     'The case upgrade could not finish. Your records are preserved. Check Models and secure storage, then reopen Supahelp.',
   'unknown-case': 'This case is not available in the current workspace.',
+  'invalid-customer':
+    'Use a name and an optional reference of up to 120 characters each.',
+  'unknown-customer':
+    'This customer is unavailable. Refresh the lookup and try again.',
+  'customer-storage-unavailable':
+    'Secure storage is unavailable. Try again when it is unlocked.',
   'customer-personal-only':
     'Use your personal workspace to access saved customers.',
   'search-preparing': 'Saved-work search is preparing. Try again shortly.',

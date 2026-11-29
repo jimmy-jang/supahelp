@@ -5,6 +5,7 @@ import {
   parseRequestKey,
   type Handoff,
   type RequestKey,
+  type RequestRef,
   type RunLogItem,
 } from '@supahelp/contracts/auto-run';
 import type { ContextStamp } from '../../../contracts/accounts';
@@ -13,6 +14,7 @@ import type {
   CaseSnapshot,
   CaseUpdate,
   Customer,
+  CaseRequester,
   CustomerDirectory,
   EntryValue,
   SectionKey,
@@ -60,6 +62,10 @@ export type CaseEnvironment = {
   encryption: Encryption;
   // The connected Zendesk site's subdomain, such as `acme`.
   zendeskSubdomain?: () => string | undefined;
+  lookupRequester?: (
+    request: RequestRef,
+    signal: AbortSignal,
+  ) => string | undefined | Promise<string | undefined>;
 };
 
 export function checkedCaseEntry(input: unknown): EntryValue {
@@ -872,7 +878,6 @@ export class CaseService {
     if (op.context.context.kind !== 'personal')
       throw Error('customer-personal-only');
     const db = this.store.customerDb();
-    if (!db) return { customers: [], links: [] };
     const records = db.prepare('SELECT id, encrypted FROM customers').all();
     const links = db
       .prepare(
@@ -895,6 +900,117 @@ export class CaseService {
       customers.push({ ...value, id: String(row.id) });
     }
     return { customers, links };
+  }
+
+  async setCustomer(caseId: string, input: unknown, op: CaseOperation) {
+    if (op.context.context.kind !== 'personal')
+      throw Error('customer-personal-only');
+    if (!input || typeof input !== 'object' || Array.isArray(input))
+      throw Error('invalid-customer');
+    const { customerId, name, reference } = input as Record<string, unknown>;
+    const keys = Object.keys(input);
+    const selecting = keys.length === 1 && keys[0] === 'customerId';
+    let encrypted: Buffer | undefined;
+    let id: string;
+    await this.prepare(op);
+    this.authorize(caseId, op);
+    if (selecting) {
+      if (
+        typeof customerId !== 'string' ||
+        !/^[a-zA-Z0-9-]{1,100}$/.test(customerId)
+      )
+        throw Error('invalid-customer');
+      id = customerId;
+    } else {
+      if (
+        keys.some((key) => key !== 'name' && key !== 'reference') ||
+        typeof name !== 'string' ||
+        !name.trim() ||
+        name.length > 120 ||
+        /[\r\n]/.test(name) ||
+        (reference !== undefined &&
+          (typeof reference !== 'string' ||
+            reference.length > 120 ||
+            /[\r\n]/.test(reference)))
+      )
+        throw Error('invalid-customer');
+      id = randomUUID();
+      encrypted = await this.encryptCustomerValue({
+        name: name.trim(),
+        reference: reference?.trim() || undefined,
+      });
+    }
+    this.authorize(caseId, op);
+    const db = this.store.customerDb();
+    this.store.transaction(() => {
+      if (encrypted)
+        db.prepare('INSERT INTO customers (id, encrypted) VALUES (?, ?)').run(
+          id,
+          encrypted,
+        );
+      else if (!db.prepare('SELECT 1 FROM customers WHERE id = ?').get(id))
+        throw Error('unknown-customer');
+      db.prepare(`
+        INSERT INTO case_customers (case_id, customer_id) VALUES (?, ?)
+        ON CONFLICT (case_id) DO UPDATE SET customer_id = excluded.customer_id
+      `).run(caseId, id);
+    });
+  }
+
+  async requester(
+    caseId: string,
+    op: CaseOperation,
+  ): Promise<CaseRequester | undefined> {
+    if (op.context.context.kind !== 'personal')
+      throw Error('customer-personal-only');
+    await this.prepare(op);
+    this.authorize(caseId, op);
+    if (!this.store.case(caseId)?.fromSource) return;
+    const ref = parseRequestKey(this.store.requestKey(caseId));
+    if (!ref) return;
+
+    const cached = this.store
+      .customerDb()
+      .prepare('SELECT encrypted FROM case_requesters WHERE case_id = ?')
+      .get(caseId);
+    if (cached) {
+      const name = await this.environment.encryption.decryptString(
+        Buffer.from(cached.encrypted as Uint8Array),
+      );
+      this.authorize(caseId, op);
+      return { source: ref.kind, name };
+    }
+
+    let name: string | undefined;
+    try {
+      name = (await this.environment.lookupRequester?.(ref, op.signal))
+        ?.replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 120);
+    } catch {
+      // A disconnected source or a deleted request stays eligible for retry.
+    }
+    this.authorize(caseId, op);
+    if (!name) return { source: ref.kind };
+    const encrypted = await this.encryptCustomerValue(name);
+    this.authorize(caseId, op);
+    this.store
+      .customerDb()
+      .prepare(`
+        INSERT INTO case_requesters (case_id, encrypted) VALUES (?, ?)
+        ON CONFLICT (case_id) DO NOTHING
+      `)
+      .run(caseId, encrypted);
+    return { source: ref.kind, name };
+  }
+
+  private async encryptCustomerValue(value: string | Omit<Customer, 'id'>) {
+    const { encryption } = this.environment;
+    if (!(await encryption.isEncryptionAvailable()))
+      throw Error('customer-storage-unavailable');
+    return encryption.encryptString(
+      typeof value === 'string' ? value : JSON.stringify(value),
+    );
   }
 
   async searchReferences(
