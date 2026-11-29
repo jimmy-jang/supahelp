@@ -59,6 +59,11 @@ app.whenReady().then(async () => {
       evaluate(
         `[...document.querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(text)}).click()`,
       );
+    // Settings has no chat sidebar: leave it through the rail's Home.
+    const goHome = () =>
+      evaluate(
+        `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(button=>button.textContent.trim()==='Home').click()`,
+      );
     const openTool = async (id) => {
       // Once something is connected, the catalog sits behind Add connection.
       await evaluate(
@@ -72,7 +77,7 @@ app.whenReady().then(async () => {
         `(() => { const el=document.querySelector('input[aria-label="${label}"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(value)}); el.dispatchEvent(new Event('input',{bubbles:true})); })()`,
       );
     await waitFor(
-      `!!window.supahelp && [...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Workspace settings')`,
+      `!!window.supahelp && !!document.querySelector('nav[aria-label="Workspace"]') && !!document.querySelector('textarea')`,
     );
     await evaluate(
       'window.dispatchEvent(new KeyboardEvent("keydown", {key:",",metaKey:true}))',
@@ -440,7 +445,7 @@ app.whenReady().then(async () => {
         (await running.window.webContents.capturePage()).toPNG(),
       );
     }
-    await click('New chat');
+    await goHome();
     await waitFor(`!!document.querySelector('textarea')`);
     await evaluate(
       `(() => {const el=document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Reply to Zendesk ticket 123'); el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
@@ -650,7 +655,7 @@ app.whenReady().then(async () => {
         (await running.window.webContents.capturePage()).toPNG(),
       );
     }
-    await click('New chat');
+    await goHome();
     await waitFor(`!!document.querySelector('textarea')`);
     await evaluate(
       `(() => {const el=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Update the customer using our custom API');el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
@@ -681,7 +686,7 @@ app.whenReady().then(async () => {
     );
     await running.setAccount('5ca46fdb-84bc-4f64-a676-2c5e38907f59', true);
     await waitFor(
-      `document.body.textContent.includes('Fixture team · Support')`,
+      `!!document.querySelector('button[aria-label="Fixture team · Support"][aria-current]')`,
     );
     await evaluate(
       'window.dispatchEvent(new KeyboardEvent("keydown", {key:",",metaKey:true}))',

@@ -120,7 +120,12 @@ app.whenReady().then(async () => {
       evaluate(
         `document.querySelector('aside[aria-label^="Case #"] button[title="Look up ${property}"]').click()`,
       );
-    const caseRow = `[...document.querySelectorAll('section[aria-label="Cases"] button')].find(b => b.textContent.includes('Shared collaboration acceptance'))`;
+    const showCases = () =>
+      evaluate(
+        `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b=>b.textContent.startsWith('Cases')).click()`,
+      );
+    await showCases();
+    const caseRow = `[...document.querySelectorAll('main section button')].find(b => b.textContent.includes('Shared collaboration acceptance'))`;
     await wait(() => evaluate(`!!(${caseRow})`));
     await evaluate(`(${caseRow}).click()`);
     await wait(() =>
@@ -295,14 +300,21 @@ app.whenReady().then(async () => {
       evaluate(`${lookupButton('owner')}?.textContent.includes('person')`),
     );
     await evaluate(`document.querySelector(':popover-open')?.hidePopover()`);
-    const caseSearch = 'input[placeholder="Search cases, customers or people"]';
+    await showCases();
+    const caseSearch = 'input[placeholder="Search cases or customers"]';
+    await wait(() => evaluate(`!!document.querySelector('${caseSearch}')`));
     await search(caseSearch, 'Renamed Owner');
     await wait(() =>
       evaluate(
-        `document.querySelector('section[aria-label="Cases"]').textContent.includes('Self assignment acceptance')`,
+        `[...document.querySelectorAll('main section')].some(s => s.textContent.includes('Self assignment acceptance'))`,
       ),
     );
     await search(caseSearch, '');
+    // Back to the case panel that was open before the search.
+    await invoke('openCaseLink', { context: stamp, id: selfCase });
+    await wait(() =>
+      evaluate(`!!${seenBefore}?.querySelector('button[title="Close"]')`),
+    );
     console.log(
       'PASS: teammate rename, email search, and both self-assignment actions in the case panel.',
     );

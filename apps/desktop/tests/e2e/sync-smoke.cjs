@@ -108,10 +108,11 @@ app.whenReady().then(async () => {
     await waitFor(teamHome);
     await waitFor(composer);
     assert.equal((await context()).context.kind, 'team');
-    await evaluate(
-      `document.querySelector('button[title="Switch workspace"]').click()`,
+    await click('Settings');
+    await waitFor(
+      `[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Workspace')`,
     );
-    await click('Workspace settings');
+    await click('Workspace');
     await waitFor(
       `document.querySelector('[data-settings-scroll] h1')?.textContent === 'Workspace'`,
     );
@@ -224,11 +225,18 @@ app.whenReady().then(async () => {
       (await invoke('getPlaybooks', { context: stamp })).resolutions.length,
       0,
     );
+    // The case is resolved, so it is listed under the Resolved filter.
+    await evaluate(
+      `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b=>b.textContent.startsWith('Cases')).click()`,
+    );
+    const resolved = `[...document.querySelectorAll('aside[aria-label="Filter by status"] button')].find(b => b.textContent.startsWith('Resolved'))`;
+    await waitFor(`!!${resolved}`);
+    await evaluate(`${resolved}.click()`);
     await evaluate(
       `document.querySelector('button[title="Filter cases"]').click()`,
     );
     await click('All cases');
-    const sharedCase = `[...document.querySelectorAll('section[aria-label="Cases"] button')].find(b => b.textContent.includes('Untitled case'))`;
+    const sharedCase = `[...document.querySelectorAll('main section button')].find(b => b.textContent.includes('Untitled case'))`;
     await waitFor(`!!${sharedCase}`);
     await evaluate(`${sharedCase}.click()`);
     await waitFor(

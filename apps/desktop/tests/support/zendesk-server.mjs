@@ -10,6 +10,8 @@ export async function zendeskFixture() {
   const comments = [];
   const audits = new Map();
   const failures = new Map();
+  // Auto run: one view. A test adds tickets to `queued`; it starts empty.
+  const queued = [];
   const ticket = {
     id: 123,
     subject: 'Checkout fails',
@@ -56,6 +58,21 @@ export async function zendeskFixture() {
       return json({ error: 'unauthorized' }, 401);
     if (url.pathname === '/api/v2/users/me.json')
       return json({ user: { id: 7, name: 'Test Agent', role: 'agent' } });
+    if (url.pathname === '/api/v2/views/active.json')
+      return json({
+        views: [{ id: 11, title: 'Escalations' }],
+        next_page: null,
+      });
+    if (url.pathname === '/api/v2/views/11/tickets.json')
+      return json({ tickets: queued, next_page: null });
+    const [, id, thread] =
+      url.pathname.match(/^\/api\/v2\/tickets\/(\d+)(\/comments)?\.json$/) ??
+      [];
+    const listed = queued.find((item) => item.id === Number(id));
+    if (listed && req.method === 'GET')
+      return json(
+        thread ? { comments: [], next_page: null } : { ticket: listed },
+      );
     if (url.pathname === '/api/v2/search.json')
       return json({
         results: [{ ...ticket, result_type: 'ticket' }],
@@ -98,6 +115,7 @@ export async function zendeskFixture() {
     origin,
     writes,
     requests,
+    queued,
     ticket,
     comments,
     failures,

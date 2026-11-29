@@ -131,6 +131,36 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     );
     return;
   }
+  // An Auto run turn ends in one hand-off through the case tools.
+  if (prompt.includes('Call hand_off when done.')) {
+    const client = new Client({ name: 'controlled-auto-run', version: '1' });
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(
+          new URL(overrides.get('mcp_servers.supahelp-case.url')),
+          {
+            requestInit: {
+              headers: {
+                Authorization: `Bearer ${process.env['SUPAHELP_SUPAHELP-CASE_TOKEN']}`,
+              },
+            },
+          },
+        ),
+      );
+      const result = await client.callTool({
+        name: 'hand_off',
+        arguments: {
+          found: ['The ticket was read.'],
+          notDone: [],
+          next: 'Reply to the customer with the refund status.',
+        },
+      });
+      output(result.isError ? 'The hand-off was refused.' : 'Handed off.');
+    } finally {
+      await client.close();
+    }
+    return;
+  }
   const bookEndpoint = overrides.get('mcp_servers.supahelp-playbooks.url');
   const message = prompt.split('Current user message:\n').at(-1).toLowerCase();
   const exact = message.match(/^find exact (case|ticket|playbook) (.+)$/);

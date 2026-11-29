@@ -1,0 +1,336 @@
+// Packaged Auto run smoke (macOS). The whole packaged app runs with a temporary
+// profile, a stubbed Zendesk and a controlled model. Package first with the
+// Auto run switch and the stub's public client ID, then run it:
+//   SUPAHELP_AUTO_RUN=1 SUPAHELP_ZENDESK_CLIENT_ID=public-client npm run package
+//   npm run test:auto-run:e2e
+// That build is for this test only: package again before using it.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
+import { app, BrowserWindow, nativeTheme } from 'electron';
+
+const require = createRequire(import.meta.url);
+process.env.SUPAHELP_DISABLE_SUBSCRIPTIONS = '1';
+
+// Never the user's profile: this branch migrates the case database.
+const profile = realpathSync(mkdtempSync(join(tmpdir(), 'supahelp-auto-run-')));
+app.setPath('userData', profile);
+const installed = join(app.getPath('appData'), 'Supahelp');
+const assertIsolated = () => {
+  assert.equal(app.getPath('userData'), profile);
+  assert.ok(profile.startsWith(realpathSync(tmpdir()) + sep));
+  assert.ok(!`${profile}${sep}`.startsWith(`${installed}${sep}`));
+};
+assertIsolated();
+
+const root = resolve(import.meta.dirname, '../..');
+require('../support/skip-quick-tour.cjs')(profile);
+writeFileSync(
+  join(profile, 'models.json'),
+  JSON.stringify({
+    selected: { provider: 'chatgpt', model: 'fixture-model' },
+  }),
+);
+const codex = join(root, 'tests/support/case-codex.mjs');
+chmodSync(codex, 0o700);
+
+const { zendeskFixture } = await import('../support/zendesk-server.mjs');
+const zendesk = await zendeskFixture();
+// Before the app code: the only remote host it can reach is the stub.
+const guard = require('../support/offline-guard.cjs')({
+  codex,
+  origins: { 'https://acme.zendesk.com': zendesk.origin },
+  openExternal: async (url) => {
+    assert.ok(
+      url.startsWith('https://acme.zendesk.com/oauth/authorizations/new?'),
+    );
+    await zendesk.authorize(url);
+  },
+});
+// Intake polls Zendesk every 60 s; this smoke does not wait that long.
+const timeout = globalThis.setTimeout;
+globalThis.setTimeout = (run, ms, ...rest) =>
+  timeout(run, ms === 60_000 ? 500 : ms, ...rest);
+
+let failures = 0;
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('preload-error', () => failures++);
+  contents.on('render-process-gone', () => failures++);
+});
+const deadline = timeout(() => {
+  console.error('Auto run smoke timed out');
+  app.exit(1);
+}, 90_000);
+app.on('quit', () => {
+  clearTimeout(deadline);
+  rmSync(profile, { recursive: true, force: true, maxRetries: 2 });
+});
+
+const entry = join(
+  root,
+  `out/Supahelp-darwin-${process.arch}/Supahelp.app/Contents/Resources/app.asar/.vite/build/main.cjs`,
+);
+assert.ok(existsSync(entry), 'package the app first');
+require(entry);
+
+const waitFor = async (run, label) => {
+  for (let i = 0; i < 200; i++) {
+    const result = await run();
+    if (result) return result;
+    await new Promise((done) => timeout(done, 50));
+  }
+  throw Error(`Timed out waiting for ${label}`);
+};
+
+app
+  .whenReady()
+  .then(async () => {
+    const window = await waitFor(
+      () => BrowserWindow.getAllWindows()[0],
+      'window',
+    );
+    const evaluate = (code) => window.webContents.executeJavaScript(code);
+    const see = (code, label = code) =>
+      waitFor(() => evaluate(code).catch(() => false), label);
+    const press = async (selector) => {
+      await see(`!!(${selector}) && !(${selector}).disabled`, selector);
+      await evaluate(`(${selector}).click()`);
+    };
+    const button = (text, scope = 'document') =>
+      `[...${scope}.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(text)})`;
+    const labelled = (label) =>
+      `document.querySelector('button[aria-label=${JSON.stringify(label)}]')`;
+    const rail = (name) =>
+      press(
+        `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find((b) => b.textContent.startsWith(${JSON.stringify(name)}))`,
+      );
+    const settings = '[data-settings-scroll]';
+    const heading = (text) =>
+      see(
+        `document.querySelector('${settings} h1')?.textContent === ${JSON.stringify(text)}`,
+        `${text} page`,
+      );
+    const openSettings = async (name) => {
+      await rail('Settings');
+      await press(button(name));
+      await heading(name);
+    };
+    const section = (label) =>
+      `document.querySelector('section[aria-label=${JSON.stringify(label)}]')?.textContent ?? ''`;
+    const shot = async (name) => {
+      for (const theme of ['light', 'dark']) {
+        nativeTheme.themeSource = theme;
+        await new Promise((done) => timeout(done, 150));
+        writeFileSync(
+          join(tmpdir(), `supahelp-auto-run-${name}-${theme}.png`),
+          (await window.webContents.capturePage()).toPNG(),
+        );
+      }
+    };
+    const call = async (expression) => {
+      const reply = await evaluate(expression);
+      assert.equal(reply.ok, true, `${expression}: ${reply.error}`);
+      return reply.value;
+    };
+    const autoRun = () => call('window.supahelp.getAutoRun()');
+    const cases = async () =>
+      (
+        await call(
+          'window.supahelp.getAccount().then((r) => window.supahelp.getCases(r.value.context))',
+        )
+      ).cases;
+    const caseTitled = async (title) =>
+      (await cases()).find((c) => c.title === title);
+
+    await see('!!window.supahelp && !!document.querySelector("textarea")');
+    assert.ok(window.webContents.getURL().startsWith('file:'));
+    assert.equal(
+      (await autoRun()).available,
+      true,
+      'package with SUPAHELP_AUTO_RUN=1',
+    );
+    await call(
+      "window.supahelp.setProviderApiKey('chatgpt', 'controlled-fixture-api-key-only')",
+    );
+    const connected = await call(
+      "window.supahelp.connectZendesk({ site: 'acme', access: 'read' })",
+    );
+    assert.equal(connected.state, 'connected', connected.message);
+    assert.ok(connected.scopes.includes('ticket_views:read'));
+
+    // Add a source: Settings → Auto run → Add source → Zendesk → the view.
+    await openSettings('Auto run');
+    await press(button('Add source'));
+    await heading('Add source');
+    await press(
+      `[...document.querySelectorAll('${settings} button')].find((b) => b.textContent.includes('New tickets in the chosen views'))`,
+    );
+    await press(
+      `[...document.querySelectorAll('${settings} label')].find((l) => l.textContent.includes('Escalations'))?.querySelector('input')`,
+    );
+    await press(button('Add 1 view'));
+    await heading('Auto run');
+    assert.deepEqual((await autoRun()).settings.sources, [
+      { kind: 'zendesk-view', site: 'acme', id: 11, name: 'Escalations' },
+    ]);
+    await shot('sources');
+
+    // The first read only records what the view already holds; a second read
+    // means the first is stored. Then two tickets arrive.
+    const reads = () =>
+      zendesk.requests.filter((r) => r.path.endsWith('/views/11/tickets.json'))
+        .length;
+    const before = reads();
+    await waitFor(() => reads() >= before + 2, 'intake to read the view');
+    const arrived = new Date().toISOString();
+    for (const [id, subject] of [
+      [124, 'Refund for double charge'],
+      [125, 'Password reset loop'],
+    ])
+      zendesk.queued.push({
+        id,
+        subject,
+        description: `${subject}: please help.`,
+        status: 'open',
+        created_at: arrived,
+        updated_at: arrived,
+        requester_id: 456,
+      });
+    await waitFor(
+      async () =>
+        (await cases()).filter((c) => c.fromSource && c.status === 'new')
+          .length === 2,
+      'two New cases',
+    );
+
+    // Open Cases and run one New case to Handed off.
+    await rail('Cases');
+    await see(`(${section('New')}).includes('Refund for double charge')`);
+    await see(
+      `document.querySelector('aside[aria-label="Filter by status"]').textContent.includes('Escalations')`,
+    );
+    await shot('cases-new');
+    await press(labelled('Run Refund for double charge'));
+    await waitFor(
+      async () =>
+        (await caseTitled('Refund for double charge')).status === 'handoff',
+      'the run to hand off',
+    );
+    const { handoff } = await caseTitled('Refund for double charge');
+    assert.equal(handoff.next, 'Reply to the customer with the refund status.');
+    assert.equal(handoff.stoppedReason, undefined, 'the run was not stopped');
+    await see(
+      `(${section('Handed off')}).includes('Refund for double charge')`,
+    );
+    assert.ok(guard.spawned.length > 0, 'the controlled model ran');
+
+    // Dismiss the other one.
+    await press(labelled('Dismiss Password reset loop'));
+    await waitFor(
+      async () =>
+        (await caseTitled('Password reset loop')).status === 'dismissed',
+      'the dismissal',
+    );
+    await see(
+      `!document.querySelector('main').textContent.includes('Password reset loop')`,
+    );
+    await shot('cases-handoff');
+
+    // A Slack channel shows with "#" in the Cases sidebar (no Slack connection,
+    // so intake reads nothing from it).
+    const { settings: saved } = await autoRun();
+    await call(
+      `window.supahelp.saveAutoRun(${JSON.stringify({
+        ...saved,
+        sources: [
+          ...saved.sources,
+          {
+            kind: 'slack-channel',
+            team: 'T00000001',
+            id: 'C00000001',
+            name: 'support',
+          },
+        ],
+      })})`,
+    );
+    await rail('Insights');
+    await see(
+      `document.querySelector('main header').textContent.includes('Insights') && document.querySelector('main').textContent.includes('Median time to hand off')`,
+    );
+    assert.notEqual(
+      await evaluate(
+        `[...document.querySelectorAll('main dt')].find((d) => d.textContent === 'Median time to hand off').nextElementSibling.textContent`,
+      ),
+      '—',
+      'Insights counts the hand-off',
+    );
+    await shot('insights');
+    await rail('Cases');
+    await see(
+      `document.querySelector('aside[aria-label="Filter by status"]').textContent.includes('#support')`,
+    );
+
+    await openSettings('General');
+    await see(
+      `document.body.textContent.includes('Auto run keeps going until Supahelp quits.')`,
+    );
+
+    // Remove the source from its tool page.
+    await openSettings('Auto run');
+    await press(
+      `[...document.querySelectorAll('${settings} button')].find((b) => b.textContent.includes('Escalations'))`,
+    );
+    await press(labelled('Remove Escalations'));
+    await waitFor(
+      async () =>
+        !(await autoRun()).settings.sources.some(
+          (s) => s.kind === 'zendesk-view',
+        ),
+      'the view to be removed',
+    );
+    await press(button('Auto run', `document.querySelector('${settings}')`));
+    await heading('Auto run');
+    await see(
+      `!document.querySelector('${settings}').textContent.includes('Escalations')`,
+    );
+
+    // Read-only throughout, nothing but the stub, and no file of the installed
+    // app's profile open.
+    assert.deepEqual(zendesk.writes, []);
+    assert.deepEqual(
+      guard.blocked.filter((item) => !/^spawn .*claude$/.test(item)),
+      [],
+    );
+    const open = execFileSync('/usr/sbin/lsof', [
+      '-p',
+      String(process.pid),
+      '-Fn',
+    ]).toString();
+    assert.ok(
+      open.includes(join(profile, 'personal')),
+      'lsof sees the profile',
+    );
+    assert.ok(!open.includes(`${installed}${sep}`));
+    assertIsolated();
+    assert.equal(failures, 0);
+    app.once('quit', () => {
+      console.log(
+        `Auto run packaged smoke passed on darwin/${process.arch}: add source, intake, Run to Handed off, Dismiss, Cases, Insights, remove source.`,
+      );
+    });
+    app.quit();
+  })
+  .catch((error) => {
+    console.error(error);
+    app.exit(1);
+  });

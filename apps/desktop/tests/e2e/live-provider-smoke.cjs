@@ -100,16 +100,23 @@ app.whenReady().then(async () => {
         'mara.velliston@example.test',
       ])
         assert.ok(!documents.includes(value));
+      await evaluate(
+        `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b=>b.textContent.startsWith('Cases')).click()`,
+      );
+      // A resolved case is listed under the Resolved filter only.
+      const row = `[...document.querySelectorAll('main section button')].find(b => b.textContent.includes(${JSON.stringify(cases[0].title)}))`;
       await wait(() =>
         evaluate(
-          `[...document.querySelectorAll('button')].some(b => b.textContent.includes(${JSON.stringify(cases[0].title)}))`,
+          `!!${row} || ([...document.querySelectorAll('aside[aria-label="Filter by status"] button')].find(b => b.textContent.startsWith('Resolved'))?.click(), false)`,
         ),
       );
-      await evaluate(
-        `[...document.querySelectorAll('button')].find(b => b.textContent.includes(${JSON.stringify(cases[0].title)})).click()`,
-      );
+      await evaluate(`${row}.click()`);
       await wait(() =>
         evaluate("document.body.textContent.includes('HTTP 409')"),
+      );
+      // Playbooks are in the Home sidebar.
+      await evaluate(
+        `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b=>b.textContent.startsWith('Home')).click()`,
       );
       await evaluate(
         `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(saved.playbooks[0].published.title)}).click()`,
