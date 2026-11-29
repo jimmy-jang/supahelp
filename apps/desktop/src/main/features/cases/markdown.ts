@@ -34,7 +34,12 @@ export function storedCaseMarkdown(
   const field = (key: string, text: string) =>
     out.push(`- **${key}:** ${line(text)}`);
   field('Status', CASE_STATUS_LABELS[c.status]);
-  field('Owner', name(c.ownerId) ?? c.ownerName ?? person(c.ownerId));
+  field(
+    'Owner',
+    c.ownerId === null
+      ? 'Not set'
+      : (name(c.ownerId) ?? c.ownerName ?? person(c.ownerId)),
+  );
   if (c.contributorIds?.length)
     field('Contributors', c.contributorIds.map(person).join(', '));
   field(

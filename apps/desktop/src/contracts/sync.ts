@@ -2,9 +2,9 @@ import type {
   CollaborateCase,
   CollaborationSnapshot,
   NotificationPreferences,
+  SyncOperation,
 } from '@supahelp/contracts/sync';
 import type { EntryValue } from './cases.ts';
-import type { ManualCaseStatus } from '@supahelp/contracts/cases';
 import type { PlaybookContent } from './playbooks.ts';
 export type {
   AnswerCandidate,
@@ -35,7 +35,7 @@ export type SyncStatus = {
     id: string;
     documentId: string;
     title?: string;
-    status?: ManualCaseStatus;
+    status?: SyncOperation['status'];
     value?: EntryValue;
     content?: PlaybookContent;
   }[];

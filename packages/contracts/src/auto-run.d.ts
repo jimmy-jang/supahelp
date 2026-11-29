@@ -33,6 +33,9 @@ export type Handoff = {
   stoppedDetail?: string;
 };
 
+// A Team run's Mac: a random per-install id and the Mac's name.
+export type RunDevice = { id: string; name: string };
+
 // `device` is the Mac's name, set on the first item.
 export type RunLogItem = { tool: string; at: string; device?: string };
 export type CaseEventKind =

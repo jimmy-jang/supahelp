@@ -5,6 +5,7 @@ import type {
   ManualCaseStatus,
 } from './cases.js';
 import type { PlaybookContent, PlaybookRecord } from './playbooks.js';
+import type { Handoff, RequestKey, RunDevice, RunLogItem } from './auto-run.js';
 import type { WorkspaceRole } from './accounts.js';
 export type SyncDocument = {
   id: string;
@@ -48,7 +49,11 @@ export type SyncOperation = {
     | 'resolve'
     | 'confirm-resolution'
     | 'flag'
-    | 'remediate';
+    | 'remediate'
+    // Auto run (Team). The server alone decides who owns a case.
+    | 'run'
+    | 'dismiss'
+    | 'run-status';
   recipientId?: string;
   ownerRevision?: number;
   entryId?: string;
@@ -57,9 +62,21 @@ export type SyncOperation = {
   title?: string;
   content?: PlaybookContent;
   resolved?: boolean;
-  status?: ManualCaseStatus;
+  // The Auto run statuses are for run-status only.
+  status?: ManualCaseStatus | 'queued' | 'running' | 'resume' | 'handoff';
   expectedStatus?: CaseStatus;
   onBehalfOf?: boolean;
+  // create-case: with requestText it is a source case; without, a manual case
+  // linked to that ticket.
+  requestKey?: RequestKey;
+  ticket?: string;
+  requestText?: string;
+  receivedAt?: string;
+  // run and run-status: the Mac doing the run.
+  device?: RunDevice;
+  // run-status 'handoff' only.
+  handoff?: Handoff;
+  runLog?: RunLogItem[];
 };
 
 export type SyncPage = {

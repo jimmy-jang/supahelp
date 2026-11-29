@@ -108,15 +108,16 @@ export class ResolveService {
       version: expectedVersion + 1,
       text: clean.text,
       playbookId,
-      ...(document && {
-        team: {
-          workspaceId: c.workspaceId,
-          accountId: c.ownerId,
-          base: document.version,
-          generation: document.generation,
-          confirmationId: randomUUID(),
-        },
-      }),
+      ...(document &&
+        c.ownerId !== null && {
+          team: {
+            workspaceId: c.workspaceId,
+            accountId: c.ownerId,
+            base: document.version,
+            generation: document.generation,
+            confirmationId: randomUUID(),
+          },
+        }),
     };
     if (sync) sync.saveResolutionDraft(r);
     else this.books.store.saveResolution(r);

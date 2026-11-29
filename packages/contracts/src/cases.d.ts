@@ -1,4 +1,4 @@
-import type { Handoff, RunLogItem } from './auto-run.js';
+import type { Handoff, RequestKey, RunDevice, RunLogItem } from './auto-run.js';
 
 // Case documents stored by main (docs/product/supahelp-build-foundations.md, D3).
 export type CaseStatus =
@@ -98,7 +98,11 @@ export type CaseRecord = {
   runStartedAt?: string;
   handoff?: Handoff;
   runLog?: RunLogItem[];
-  ownerId: string;
+  // Team: the request this case came from, and the Mac running it.
+  requestKey?: RequestKey;
+  runDevice?: RunDevice;
+  // null only while a source case is 'new' in a team and nobody has run it.
+  ownerId: string | null;
   ownerRevision?: number;
   contributorIds?: string[];
   collaborationChanges?: {

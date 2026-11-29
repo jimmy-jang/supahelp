@@ -181,7 +181,8 @@ export function toCase(
     messages: [],
     chatId: r.chatIds.at(-1),
     doc: {
-      ownerId: r.ownerId,
+      // ponytail: '' stands for an unowned team New case; Task 5 gives it real UI.
+      ownerId: r.ownerId ?? '',
       ownerName: people.find((p) => p.id === r.ownerId)?.name ?? r.ownerName,
       contributorIds: r.contributorIds ?? [],
       customer: {
