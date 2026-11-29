@@ -306,7 +306,16 @@ app
 
     // Read-only throughout, nothing but the stub, and no file of the installed
     // app's profile open.
-    assert.deepEqual(zendesk.writes, []);
+    assert.deepEqual(
+      zendesk.requests
+        .filter(
+          (r) =>
+            r.method !== 'GET' &&
+            !(r.method === 'POST' && r.path === '/oauth/tokens'),
+        )
+        .map((r) => `${r.method} ${r.path}`),
+      [],
+    );
     assert.deepEqual(
       guard.blocked.filter((item) => !/^spawn .*claude$/.test(item)),
       [],

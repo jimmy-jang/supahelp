@@ -4,6 +4,9 @@
 process.env.SUPAHELP_DISABLE_SUBSCRIPTIONS = '1';
 for (const name of Object.keys(process.env))
   if (/^(ANTHROPIC|CLAUDE)_/.test(name)) delete process.env[name];
+// An inherited account API would override the one built into the app.
+delete process.env.SUPAHELP_API_BASE_URL;
+delete process.env.SUPAHELP_WORKOS_CLIENT_ID;
 const childProcess = require('node:child_process');
 const https = require('node:https');
 const { basename } = require('node:path');
