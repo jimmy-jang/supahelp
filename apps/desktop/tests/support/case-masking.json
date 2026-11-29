@@ -87,6 +87,234 @@
     {
       "text": "Case #48213: $149.00 on 2026-11-09; 2 attempts; Stripe in_1.",
       "masked": "Case #48213: $149.00 on 2026-11-09; 2 attempts; Stripe in_1."
+    },
+    {
+      "text": "a@b.com/c@d.com",
+      "masked": "[EMAIL]/[EMAIL]"
+    },
+    {
+      "text": "a@b.com|c@d.com",
+      "masked": "[EMAIL]|[EMAIL]"
+    },
+    {
+      "text": "a@b.com=c@d.com",
+      "masked": "[EMAIL]=[EMAIL]"
+    },
+    {
+      "text": "a@b.com_c@d.com",
+      "masked": "[EMAIL]_[EMAIL]"
+    },
+    {
+      "text": "a@b.com-c@d.com",
+      "masked": "[EMAIL]-[EMAIL]"
+    },
+    {
+      "text": "a@b.com+c@d.com",
+      "masked": "[EMAIL]+[EMAIL]"
+    },
+    {
+      "text": "a@b.com&c@d.com",
+      "masked": "[EMAIL]&[EMAIL]"
+    },
+    {
+      "text": "a@b.com?c@d.com",
+      "masked": "[EMAIL]?[EMAIL]"
+    },
+    {
+      "text": "a@b.com#c@d.com",
+      "masked": "[EMAIL]#[EMAIL]"
+    },
+    {
+      "text": "a@b.com'c@d.com",
+      "masked": "[EMAIL]'[EMAIL]"
+    },
+    {
+      "text": "a@b.com.c@d.com",
+      "masked": "[EMAIL].[EMAIL]"
+    },
+    {
+      "text": "a@b.com{c@d.com",
+      "masked": "[EMAIL]{[EMAIL]"
+    },
+    {
+      "text": "a@b.com/c@d.com|e@f.org=g@h.net",
+      "masked": "[EMAIL]/[EMAIL]|[EMAIL]=[EMAIL]"
+    },
+    {
+      "text": "李@例子.测试/明@例子.测试",
+      "masked": "[EMAIL]/[EMAIL]"
+    },
+    {
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@b.com",
+      "masked": "[EMAIL]"
+    },
+    {
+      "text": "to/a@b.com",
+      "masked": "[EMAIL]"
+    },
+    {
+      "text": "See https://ok.test/a|https://user:synthetic@db/x",
+      "masked": "See [LINK]"
+    },
+    {
+      "text": "db_https://user:synthetic@db/x",
+      "masked": "db_[LINK]"
+    },
+    {
+      "text": "https://web.test/2020/https://ok.test/a",
+      "masked": "https://web.test/2020/https://ok.test/a"
+    },
+    {
+      "text": "DB_PASSWORD=synthetic",
+      "masked": "DB_PASSWORD=[SECRET]"
+    },
+    {
+      "text": "HTTP_AUTHORIZATION: Basic synthetic",
+      "masked": "HTTP_AUTHORIZATION: [SECRET]"
+    },
+    {
+      "text": "x_Bearer synthetic_token",
+      "masked": "x_Bearer [SECRET]"
+    },
+    {
+      "text": "token=abc|password=\"two words\"",
+      "masked": "token=[SECRET]|password=[SECRET]"
+    },
+    {
+      "text": "token=abc/password=def",
+      "masked": "token=[SECRET]/password=[SECRET]"
+    },
+    {
+      "text": "key_sk-synthetic123456",
+      "masked": "key_[SECRET]"
+    },
+    {
+      "text": "ghp_synthetic123456_old",
+      "masked": "[SECRET]_old"
+    },
+    {
+      "text": "Key AIzaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-",
+      "masked": "Key [SECRET]"
+    },
+    {
+      "text": "x_eyJhbGci.eyJzdWIi.sig",
+      "masked": "x_[SECRET]"
+    },
+    {
+      "text": "token_count=5 max_tokens=4096 task-12345678",
+      "masked": "token_count=5 max_tokens=4096 task-12345678"
+    },
+    {
+      "text": "4111 1111 1111 1111/4242 4242 4242 4242",
+      "masked": "[CARD]/[CARD]"
+    },
+    {
+      "text": "card_4111111111111111_old",
+      "masked": "card_[CARD]_old"
+    },
+    {
+      "text": "4111 1111 1111 1111 123",
+      "masked": "[CARD] 123"
+    },
+    {
+      "text": "4111111111111111 12/27",
+      "masked": "[CARD] 12/27"
+    },
+    {
+      "text": "3782 822463 10005 1234",
+      "masked": "[CARD] 1234"
+    },
+    {
+      "text": "Order x4111111111111111",
+      "masked": "Order x4111111111111111"
+    },
+    {
+      "text": "+1 415 555 0123_+44 20 7946 0958",
+      "masked": "[PHONE]_[PHONE]"
+    },
+    {
+      "text": "+64 21 555 0199 2026-11-09",
+      "masked": "[PHONE]-11-09"
+    },
+    {
+      "text": "Call 415 555 0123/415 555 9999|415 555 8888",
+      "masked": "Call [PHONE]/[PHONE]|[PHONE]"
+    },
+    {
+      "text": "phone=415 555 0123",
+      "masked": "phone=[PHONE]"
+    },
+    {
+      "text": "phone|415 555 0123",
+      "masked": "phone|[PHONE]"
+    },
+    {
+      "text": "customer_phone: 415 555 0123",
+      "masked": "customer_phone: [PHONE]"
+    },
+    {
+      "text": "Call 020 7946 0958 2026-11-09",
+      "masked": "Call [PHONE]-11-09"
+    },
+    {
+      "text": "4111 1111 1111 1111/a@b.com",
+      "masked": "[CARD][EMAIL]"
+    },
+    {
+      "text": "+1 415 555 0123|a@b.com",
+      "masked": "[PHONE][EMAIL]"
+    },
+    {
+      "text": "Call 415 555 0123=a@b.com",
+      "masked": "Call [PHONE][EMAIL]"
+    },
+    {
+      "text": "https://ok.test/?q=synthetic|+1 415 555 0123",
+      "masked": "[LINK]"
+    },
+    {
+      "text": "token=abc|Call 415 555 0123",
+      "masked": "token=[SECRET] [PHONE]"
+    },
+    {
+      "text": "alex+12345678@b.com",
+      "masked": "[EMAIL]"
+    },
+    {
+      "text": "alex.4111111111111111@b.com",
+      "masked": "[EMAIL]"
+    },
+    {
+      "text": "+1        415 555 0123",
+      "masked": "[PHONE]"
+    },
+    {
+      "text": "https://ok.test/?q=a|password=\"two words\"",
+      "masked": "[LINK]"
+    },
+    {
+      "text": "https://u:p@ok.test/a/Bearer synthetic",
+      "masked": "[LINK] [SECRET]"
+    },
+    {
+      "text": "Bearer synthetic/https://ok.test/?q=hush",
+      "masked": "Bearer [SECRET]/[LINK]"
+    },
+    {
+      "text": "Bearer synthetic-password=\"two words\"",
+      "masked": "Bearer [SECRET]-password=[SECRET]"
+    },
+    {
+      "text": "Bearer one/Bearer two",
+      "masked": "Bearer [SECRET]/Bearer [SECRET]"
+    },
+    {
+      "text": "token=abc|Authorization: Basic synthetic",
+      "masked": "token=[SECRET]|Authorization: [SECRET]"
+    },
+    {
+      "text": "token=abc/https://synthetic",
+      "masked": "token=[SECRET]"
     }
   ],
   "modelSpans": [
