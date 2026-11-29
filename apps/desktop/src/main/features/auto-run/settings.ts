@@ -56,8 +56,6 @@ export class AutoRunState {
     changed(): void;
   };
   private cached?: { context: ContextStamp; value: TeamAutoRun | null };
-  // Bumped by each refresh and save; only the latest one's answer is kept.
-  private latest = 0;
   constructor(deps: AutoRunState['deps']) {
     this.deps = deps;
   }
@@ -82,7 +80,6 @@ export class AutoRunState {
   async refresh() {
     const { context } = this.deps.snapshot();
     if (context.context.kind !== 'team') return;
-    const request = ++this.latest;
     let value: TeamAutoRun | null;
     try {
       value = checkedTeamAutoRun(await this.deps.read(context));
@@ -92,13 +89,12 @@ export class AutoRunState {
       if (status !== 404 && status !== 401 && status !== 403) return;
       value = null;
     }
-    if (request === this.latest) this.store(context, value);
+    this.store(context, value);
   }
   /** PUT; the server checks the role and the version. */
   async save(settings: AutoRunSettings) {
     const { context } = this.deps.snapshot();
     if (!this.team()) throw Error('unavailable');
-    const request = ++this.latest;
     let value: TeamAutoRun;
     try {
       value = checkedTeamAutoRun(await this.deps.write(context, settings));
@@ -110,11 +106,21 @@ export class AutoRunState {
       // AccountApiError's message is a sentence; callers map the code.
       throw typeof code === 'string' ? Error(code) : error;
     }
-    if (request === this.latest) this.store(context, value);
+    this.store(context, value);
     return value;
   }
+  // Answers can arrive out of order. Settings versions only grow, so an
+  // older version never replaces a newer one; off (null) always applies.
   private store(context: ContextStamp, value: TeamAutoRun | null) {
     if (!sameContext(context, this.deps.snapshot().context)) return;
+    const held = this.cached?.value;
+    if (
+      value &&
+      held &&
+      sameContext(this.cached!.context, context) &&
+      held.settings.version > value.settings.version
+    )
+      return;
     const before = JSON.stringify(this.cached);
     this.cached = { context, value };
     if (JSON.stringify(this.cached) !== before) this.deps.changed();

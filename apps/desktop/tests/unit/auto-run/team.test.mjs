@@ -631,3 +631,100 @@ test('account polling refreshes team Auto run without a focused window', async (
   t.mock.timers.tick(60_000);
   assert.equal(refreshes, 1);
 });
+
+// A refresh that overlaps a save: the newest stored settings win.
+function overlap() {
+  const context = {
+    generation: 1,
+    accountId: 'a',
+    context: { kind: 'team', organizationId: ORG, workspaceId: WORKSPACE },
+  };
+  const answer = (version) => ({
+    settings: { model, sources: [], version },
+    canEdit: true,
+    ownerName: 'Ana Owner',
+  });
+  const gate = () => {
+    let open;
+    const promise = new Promise((resolve) => (open = resolve));
+    return { promise, open };
+  };
+  const o = { reads: [], put: gate(), answer };
+  o.state = new AutoRunState({
+    snapshot: () => ({ context }),
+    read: () => {
+      const g = gate();
+      o.reads.push(g);
+      return g.promise;
+    },
+    write: () => o.put.promise,
+    changed() {},
+  });
+  o.settings = new AutoRunSettingsStore(() => {
+    throw Error('a team never reads the personal store');
+  }, o.state);
+  o.start = async () => {
+    const first = o.state.refresh();
+    o.reads[0].open(answer(1));
+    await first;
+  };
+  o.save = () =>
+    Promise.resolve(o.settings.save({ model, sources: [] }, 1)).then(
+      () => 'saved',
+      (error) => error.message,
+    );
+  return o;
+}
+
+test('a saved answer outlives a refresh that answered before the save', async () => {
+  const o = overlap();
+  await o.start();
+  const saving = o.save();
+  const refreshing = o.state.refresh();
+  o.reads[1].open(o.answer(1));
+  await refreshing;
+  o.put.open(o.answer(2));
+  assert.equal(await saving, 'saved');
+  assert.equal(o.settings.get().version, 2);
+});
+
+test('a saved answer outlives a refresh that failed meanwhile', async () => {
+  const o = overlap();
+  await o.start();
+  const saving = o.save();
+  const refreshing = o.state.refresh();
+  o.reads[1].open(Promise.reject(new TypeError('fetch failed')));
+  await refreshing;
+  o.put.open(o.answer(2));
+  assert.equal(await saving, 'saved');
+  assert.equal(o.settings.get().version, 2);
+});
+
+test('a refused save is reloaded when it reports, even with a refresh overlapping', async () => {
+  const o = overlap();
+  await o.start();
+  const saving = o.save();
+  o.put.open(
+    Promise.reject(
+      Object.assign(Error('x'), { status: 409, code: 'settings-changed' }),
+    ),
+  );
+  await tick();
+  // The save is waiting for its reload; another refresh starts.
+  const refreshing = o.state.refresh();
+  o.reads[1].open(o.answer(2));
+  assert.equal(await saving, 'settings-changed');
+  assert.equal(o.settings.get().version, 2);
+  o.reads[2].open(o.answer(2));
+  await refreshing;
+  assert.equal(o.settings.get().version, 2);
+});
+
+test('a 404 still turns Auto run off whatever the stored version', async () => {
+  const o = overlap();
+  await o.start();
+  const refreshing = o.state.refresh();
+  o.reads[1].open(Promise.reject(Object.assign(Error('x'), { status: 404 })));
+  await refreshing;
+  assert.equal(o.state.available(), false);
+});

@@ -60,7 +60,11 @@ export function startAccountPolling({
     // Intake keeps polling without a window, so its team answer must too.
     if (team) void autoRun?.refresh().catch(() => {});
     if (getWindow()?.isFocused()) {
-      if (team) void accounts.refresh().then(() => sync.sync());
+      if (team)
+        void accounts
+          .refresh()
+          .then(() => sync.sync())
+          .catch(() => {});
       else if (accounts.featureFlagsNeedRefresh()) void accounts.refresh();
     }
     sync.checkExpiry();
