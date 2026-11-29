@@ -163,6 +163,256 @@ test('Zendesk setup reads identity and grants, then sends and independently veri
     /disconnected/,
   );
 });
+test('Zendesk sign-in asks for ticket_views:read only when Auto run is available', async (t) => {
+  const fixture = await zendeskFixture();
+  const opened = [];
+  let autoRun = () => false;
+  const connector = new ZendeskConnector(
+    { load: async () => undefined, save: async () => {} },
+    (url) => {
+      opened.push(new URL(url).searchParams.get('scope'));
+      return fixture.authorize(url);
+    },
+    () => {},
+    (record, save, open) =>
+      new ZendeskRemote(record, save, open, fixture.origin, 0, () => autoRun()),
+    'public-client',
+  );
+  t.after(async () => {
+    await connector.close();
+    await fixture.close();
+  });
+  const connect = async (access) =>
+    assert.equal(
+      (await connector.connect({ site: 'acme', access })).state,
+      'connected',
+    );
+  // Without Auto run: exactly the scopes from before views were needed.
+  await connect('read');
+  await connect('write');
+  autoRun = () => true;
+  await connect('read');
+  assert.deepEqual(connector.snapshot().scopes, [
+    'tickets:read',
+    'users:read',
+    'ticket_views:read',
+  ]);
+  await connect('write');
+  // A flag that cannot be read never blocks the sign-in.
+  autoRun = () => {
+    throw Error('signed out');
+  };
+  await connect('read');
+  assert.deepEqual(opened, [
+    'tickets:read users:read',
+    'tickets:read users:read tickets:write',
+    'tickets:read users:read ticket_views:read',
+    'tickets:read users:read tickets:write ticket_views:read',
+    'tickets:read users:read',
+  ]);
+  // Every connect is a new sign-in, not the stored token.
+  assert.equal(
+    fixture.requests.filter(
+      (r) =>
+        r.path === '/oauth/tokens' &&
+        r.body.grant_type === 'authorization_code',
+    ).length,
+    5,
+  );
+});
+test('a failed Zendesk reconnect keeps the stored site and access for a retry', async (t) => {
+  const fixture = await zendeskFixture();
+  const opened = [];
+  let fail = false;
+  const connector = new ZendeskConnector(
+    { load: async () => undefined, save: async () => {} },
+    (url) => {
+      opened.push(new URL(url).searchParams.get('scope'));
+      return fail
+        ? Promise.reject(Error('Zendesk sign-in cancelled.'))
+        : fixture.authorize(url);
+    },
+    () => {},
+    (record, save, open) =>
+      new ZendeskRemote(record, save, open, fixture.origin, 0),
+    'public-client',
+    {
+      principal: () => 'acct-a',
+      generation: () => 1,
+      canUse: async () => true,
+    },
+  );
+  t.after(async () => {
+    await connector.close();
+    await fixture.close();
+  });
+  await connector.connect({ site: 'acme', access: 'write' });
+  fail = true;
+  assert.equal((await connector.reconnect()).state, 'error');
+  // Tokens are gone, the setup is not.
+  const failed = connector.snapshot();
+  assert.deepEqual(failed.setup, { site: failed.site, access: 'write' });
+  assert.equal(failed.setupBy, 'acct-a');
+  fail = false;
+  assert.equal((await connector.reconnect()).state, 'connected');
+  const write = 'tickets:read users:read tickets:write';
+  assert.deepEqual(opened, [write, write, write]);
+});
+
+test('a Zendesk reconnect refuses another account', async (t) => {
+  const fixture = await zendeskFixture();
+  let principal = 'acct-a';
+  const opened = [];
+  const connector = new ZendeskConnector(
+    { load: async () => undefined, save: async () => {} },
+    (url) => {
+      opened.push(url);
+      return fixture.authorize(url);
+    },
+    () => {},
+    (record, save, open) =>
+      new ZendeskRemote(record, save, open, fixture.origin, 0),
+    'public-client',
+    {
+      principal: () => principal,
+      generation: () => 1,
+      canUse: async () => true,
+    },
+  );
+  t.after(async () => {
+    await connector.close();
+    await fixture.close();
+  });
+  await connector.connect({ site: 'acme', access: 'write' });
+  principal = 'acct-b';
+  await assert.rejects(connector.reconnect(), /Connect Zendesk/);
+  assert.equal(opened.length, 1);
+});
+test('a Zendesk connection saved before setupBy belongs to the account that restores it', async (t) => {
+  const fixture = await zendeskFixture();
+  const opened = [];
+  const connector = new ZendeskConnector(
+    {
+      load: async () => ({
+        access: 'write',
+        actions: [],
+        site: 'https://acme.zendesk.com',
+        clientId: 'public-client',
+        tokens: {
+          access_token: 'zendesk-fixture-access',
+          token_type: 'bearer',
+          scope: 'tickets:read users:read tickets:write',
+        },
+      }),
+      save: async () => {},
+    },
+    (url) => {
+      opened.push(new URL(url).searchParams.get('scope'));
+      return fixture.authorize(url);
+    },
+    () => {},
+    (record, save, open) =>
+      new ZendeskRemote(record, save, open, fixture.origin, 0),
+    'public-client',
+    {
+      principal: () => 'acct-a',
+      generation: () => 1,
+      canUse: async () => true,
+    },
+  );
+  t.after(async () => {
+    await connector.close();
+    await fixture.close();
+  });
+  assert.equal((await connector.status()).setupBy, 'acct-a');
+  assert.equal((await connector.reconnect()).state, 'connected');
+  assert.deepEqual(opened, ['tickets:read users:read tickets:write']);
+});
+const legacyRecord = () => ({
+  access: 'write',
+  actions: [],
+  site: 'https://acme.zendesk.com',
+  clientId: 'public-client',
+  tokens: {
+    access_token: 'zendesk-fixture-access',
+    token_type: 'bearer',
+    scope: 'tickets:read users:read tickets:write',
+  },
+});
+
+test('a guest cannot reconnect an older connection that another account owns', async (t) => {
+  const fixture = await zendeskFixture();
+  const opened = [];
+  const connector = new ZendeskConnector(
+    { load: async () => legacyRecord(), save: async () => {} },
+    (url) => {
+      opened.push(url);
+      return fixture.authorize(url);
+    },
+    () => {},
+    (record, save, open) =>
+      new ZendeskRemote(record, save, open, fixture.origin, 0),
+    'public-client',
+    // The guest is current; the connection is acct-a's.
+    { principal: () => null, generation: () => 1, canUse: async () => false },
+  );
+  t.after(async () => {
+    await connector.close();
+    await fixture.close();
+  });
+  await connector.status();
+  await assert.rejects(connector.reconnect(), /Connect Zendesk/);
+  assert.equal(opened.length, 0);
+  // acct-a's tokens are kept.
+  assert.deepEqual(connector.snapshot().scopes, [
+    'tickets:read',
+    'users:read',
+    'tickets:write',
+  ]);
+});
+
+test('a guest setup is stored as the guest, not as no one', async (t) => {
+  const fixture = await zendeskFixture();
+  const connector = new ZendeskConnector(
+    { load: async () => undefined, save: async () => {} },
+    (url) => fixture.authorize(url),
+    () => {},
+    (record, save, open) =>
+      new ZendeskRemote(record, save, open, fixture.origin, 0),
+    'public-client',
+    { principal: () => null, generation: () => 1, canUse: async () => true },
+  );
+  t.after(async () => {
+    await connector.close();
+    await fixture.close();
+  });
+  await connector.connect({ site: 'acme', access: 'read' });
+  assert.equal(connector.snapshot().setupBy, null);
+});
+
+test('an account switch during restore adopts no one', async (t) => {
+  let principal = 'acct-a';
+  const connector = new ZendeskConnector(
+    { load: async () => legacyRecord(), save: async () => {} },
+    async () => {},
+    () => {},
+    () => ({
+      connect: async () => {
+        principal = 'acct-b';
+      },
+      close: async () => {},
+    }),
+    'public-client',
+    {
+      principal: () => principal,
+      generation: () => (principal === 'acct-a' ? 1 : 2),
+      canUse: async () => true,
+    },
+  );
+  t.after(() => connector.close());
+  await connector.status();
+  assert.equal(connector.snapshot().setupBy, undefined);
+});
 test('Zendesk internal notes remain private and status changes are read back', async (t) => {
   const { connector, fixture, agent } = await setup(t);
   const note = agent.call('add_internal_note', {

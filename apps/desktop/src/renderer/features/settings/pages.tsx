@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { IconName } from '../../components/Icon';
 import { shortcutLabel } from '../../components/shortcuts';
 import { openSupport } from '../../components/support';
+import { useAutoRun } from '../cases/CasesView';
 import { PreviousLocalWork } from '../accounts/PreviousLocalWork';
 import { PlanBilling } from '../accounts/PlanBilling';
 import {
@@ -10,6 +11,7 @@ import {
   WorkspaceSettings,
 } from '../accounts/AccountWorkspace';
 import { Button } from '../../components/Button';
+import { AutoRun } from './AutoRun';
 import { Connections } from './Connections';
 import { Models } from './Models';
 import { NotificationSettings } from './Notifications';
@@ -20,6 +22,7 @@ export type SettingsPage =
   | 'general'
   | 'notifications'
   | 'models'
+  | 'auto-run'
   | 'connections'
   | 'privacy'
   | 'account'
@@ -48,7 +51,11 @@ export const SETTINGS_NAV: {
   },
   {
     group: 'AI',
-    items: [{ page: 'models', title: 'Models', icon: 'spark' }],
+    items: [
+      { page: 'models', title: 'Models', icon: 'spark' },
+      // Listed only while Auto run is available (SettingsView).
+      { page: 'auto-run', title: 'Auto run', icon: 'bolt' },
+    ],
   },
   {
     group: 'Tools',
@@ -129,6 +136,9 @@ function About() {
 }
 
 function General() {
+  // Only a Mac keeps running without a window; elsewhere closing it quits.
+  const keepsRunning =
+    useAutoRun(0)?.available && navigator.platform.startsWith('Mac');
   return (
     <>
       <PageHeader title="General" />
@@ -140,7 +150,7 @@ function General() {
           />
           <Row
             title="When the window closes"
-            description="Active chats stop. Saved personal documents remain on this computer."
+            description={`Active chats stop.${keepsRunning ? ' Auto run keeps going until Supahelp quits.' : ''} Saved personal documents remain on this computer.`}
           />
         </Card>
       </Group>
@@ -211,16 +221,21 @@ function Privacy() {
 
 export const SETTINGS_PAGES: Record<
   SettingsPage,
-  (props: { onOpenWorkspace: () => void }) => ReactNode
+  (props: {
+    onOpenWorkspace: () => void;
+    billingFor?: { id: string };
+    onPage: (page: SettingsPage) => void;
+  }) => ReactNode
 > = {
   general: General,
   notifications: NotificationSettings,
   models: Models,
+  'auto-run': AutoRun,
   connections: Connections,
   privacy: Privacy,
   account: AccountSettings,
   organization: OrganizationSettings,
   workspace: WorkspaceSettings,
-  billing: () => <PlanBilling />,
+  billing: ({ billingFor }) => <PlanBilling billingFor={billingFor} />,
   'new-organization': () => <PlanBilling startNew />,
 };

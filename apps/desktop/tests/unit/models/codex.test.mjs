@@ -38,7 +38,7 @@ createInterface({input:process.stdin}).on('line',line=>{
  const result=value=>send({id:request.id,result:value});
  const event=(method,params)=>send({method,params:{threadId:'thread-1',...params}});
  if(request.method==='initialize')result({userAgent:'supahelp_desktop/0.167.0'});
- if(request.method==='account/read')result({account:{type:['failed','hanging'].includes(mode)?'chatgpt':mode,email:'user@example.com',planType:'plus',accessToken:'fake-secret'}});
+ if(request.method==='account/read')result({account:{type:['failed','hanging','limited'].includes(mode)?'chatgpt':mode,email:'user@example.com',planType:'plus',accessToken:'fake-secret'}});
  if(request.method==='model/list')result({data:[{model:'test-model',displayName:'Test model',hidden:false},{model:'hidden',hidden:true}]});
  if(request.method==='account/login/start')result({authUrl:mode==='bad-url'?'https://evil.example/login':'https://auth.openai.com/oauth/authorize?state=test',loginId:'login-1'});
  if(request.method==='account/logout')result({});
@@ -48,7 +48,7 @@ createInterface({input:process.stdin}).on('line',line=>{
    turns++;
    result({turn:{id:'turn-'+turns}});
    event('item/agentMessage/delta',{delta:'reply '+turns});
-   if(mode!=='hanging') event('turn/completed',{turn:{id:'turn-'+turns,status:mode==='failed'?'failed':'completed',error:{message:'fake-secret'}}});
+   if(mode!=='hanging') event('turn/completed',{turn:{id:'turn-'+turns,status:['failed','limited'].includes(mode)?'failed':'completed',error:{message:'fake-secret',codexErrorInfo:mode==='limited'?'usageLimitExceeded':'other'}}});
  }
 });
 `,
@@ -288,6 +288,14 @@ test('a failed turn preserves partial output and never exposes raw provider diag
     (error) => error.message === 'codex-failure',
   );
   assert.equal(output.at(-1).text, 'reply 1');
+});
+
+test('a failed turn at the usage limit raises codex-limit', async (t) => {
+  const { provider } = await setup(t, 'limited');
+  const session = provider.open('default');
+  await assert.rejects(async () => {
+    for await (const _ of session.reply('hello', new AbortController().signal));
+  }, /^Error: codex-limit$/);
 });
 
 test('main-owned MCP bridges permit writes without a second Codex approval gate', async (t) => {

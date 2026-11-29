@@ -99,7 +99,8 @@ app.whenReady().then(async () => {
       return reply.value;
     };
     const settings = async () => {
-      await click('Workspace settings');
+      await click('Settings');
+      await click('Workspace');
       await waitFor(
         `document.querySelector('h1')?.textContent === 'Workspace'`,
       );
@@ -217,12 +218,15 @@ app.whenReady().then(async () => {
     console.log('Account smoke: owner setup');
     await signin('owner');
     const ownerWork = await running.seedPersonal();
-    const caseRow = `[...document.querySelectorAll('section[aria-label="Cases"] button[draggable]')].find(button=>button.textContent.includes('Account-owned private case'))`;
+    await evaluate(
+      `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b=>b.textContent.startsWith('Cases')).click()`,
+    );
+    const caseRow = `[...document.querySelectorAll('main section button')].find(button=>button.textContent.includes('Account-owned private case'))`;
     await waitFor(`!!(${caseRow})`);
     const ownerName = (await snapshot()).view.account.name;
     assert.equal(
       await evaluate(
-        `(${caseRow}).querySelector('span[title=${JSON.stringify(ownerName)}]')?.textContent`,
+        `(${caseRow}).closest('div.grid').querySelector('span[title=${JSON.stringify(ownerName)}]')?.textContent`,
       ),
       ownerName[0],
       'The personal case avatar uses the signed-in owner’s name',

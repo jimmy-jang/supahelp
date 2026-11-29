@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 import type {
+  ModelSelection,
   ModelsSettings,
   ProviderId,
   ProviderStatus,
@@ -103,6 +104,60 @@ function MenuAction({
   );
 }
 
+// The selected model, then every model of a ready provider.
+function modelChoices(catalog?: ModelsSettings, value?: ModelSelection) {
+  const selected = catalog?.models.find(
+    (model) =>
+      model.provider === value?.provider && model.model === value.model,
+  );
+  const choices =
+    catalog?.models.filter((model) =>
+      catalog.providers.some(
+        (provider) =>
+          provider.id === model.provider && provider.state === 'ready',
+      ),
+    ) ?? [];
+  if (selected && !choices.includes(selected)) choices.unshift(selected);
+  return { selected, choices };
+}
+
+// Picks a model; the caller decides where the choice is saved.
+export function ModelPicker({
+  label,
+  catalog,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  catalog?: ModelsSettings;
+  value?: ModelSelection;
+  disabled?: boolean;
+  onChange: (model: ModelSelection) => void;
+}) {
+  const { selected, choices } = modelChoices(catalog, value);
+  // A saved model that isn't listed (for example, its provider is signed out)
+  // must still be the one shown: a select without its value would show the first
+  // option instead. Its ID is the label then.
+  const current =
+    selected?.label ?? (catalog && value ? value.model : 'Checking models…');
+  return (
+    <Select
+      label={label}
+      options={[
+        ...(selected ? [] : [current]),
+        ...choices.map((model) => model.label),
+      ]}
+      value={current}
+      disabled={disabled}
+      onChange={(next) => {
+        const model = choices.find((choice) => choice.label === next);
+        if (model) onChange({ provider: model.provider, model: model.model });
+      }}
+    />
+  );
+}
+
 export function Models() {
   const { isCurrent } = useAccount();
   const [settings, setSettings] = useState<ModelsSettings>();
@@ -188,19 +243,7 @@ export function Models() {
       state: 'signed-out',
       message: 'Checking connection…',
     }));
-  const selected = settings?.models.find(
-    (model) =>
-      model.provider === settings.selected.provider &&
-      model.model === settings.selected.model,
-  );
-  const choices =
-    settings?.models.filter((model) =>
-      settings.providers.some(
-        (provider) =>
-          provider.id === model.provider && provider.state === 'ready',
-      ),
-    ) ?? [];
-  if (selected && !choices.includes(selected)) choices.unshift(selected);
+  const { choices } = modelChoices(settings, settings?.selected);
   const detail = providers.find((provider) => provider.id === details);
 
   return (
@@ -321,27 +364,14 @@ export function Models() {
               title="Default model"
               description="Used for new chats. Existing chats keep their model."
             >
-              <Select
+              <ModelPicker
                 label="Model for new chats"
-                options={
-                  choices.length
-                    ? choices.map((model) => model.label)
-                    : ['Connect a provider']
-                }
-                value={selected?.label ?? 'Connect a provider'}
+                catalog={settings}
+                value={settings?.selected}
                 disabled={busy}
-                onChange={(label) => {
-                  const model = choices.find(
-                    (choice) => choice.label === label,
-                  );
-                  if (model)
-                    void act(() =>
-                      window.supahelp.setDefaultModel({
-                        provider: model.provider,
-                        model: model.model,
-                      }),
-                    );
-                }}
+                onChange={(model) =>
+                  void act(() => window.supahelp.setDefaultModel(model))
+                }
               />
             </Row>
           </Card>

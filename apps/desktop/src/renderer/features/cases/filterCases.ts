@@ -1,10 +1,14 @@
 import type { Case } from './types';
 
-export type CaseFilter = 'Mine' | 'Contributing' | 'All cases';
+export type OwnerFilter = 'Mine' | 'Contributing' | 'All cases';
+
+// Case search: the trimmed query, ignoring case, appears in these fields.
+export const matchesQuery = (query: string, fields: (string | undefined)[]) =>
+  fields.join(' ').toLowerCase().includes(query.trim().toLowerCase());
 
 export function filterCases(
   cases: Case[],
-  filter: CaseFilter,
+  filter: OwnerFilter,
   personId: string | null,
   query: string,
   people: readonly { id: string; name: string; email?: string }[] = [],
@@ -23,15 +27,12 @@ export function filterCases(
           personId !== null &&
           c.doc.contributorIds.includes(personId));
     if (!included || !q) return included;
-    return [
+    return matchesQuery(q, [
       c.title,
       c.customer,
       c.ticket,
       names.get(c.doc.ownerId) ?? c.doc.ownerName,
       ...c.doc.contributorIds.map((id) => names.get(id)),
-    ]
-      .join(' ')
-      .toLowerCase()
-      .includes(q);
+    ]);
   });
 }

@@ -47,6 +47,7 @@ export class ResolveService {
     const c = this.cases.read(caseId, op);
     if (!this.canResolve(c, op)) throw Error('resolve-owner');
     if (c.status === 'done') throw Error('case-resolved');
+    if (this.cases.runHeld(c)) throw Error('case-changed');
     const draft = this.latest(caseId, op);
     if (!draft) throw Error('no-draft');
     if (draft.version !== version || draft.source !== this.source(c))
@@ -69,6 +70,7 @@ export class ResolveService {
     const c = this.cases.read(caseId, op);
     if (!this.canResolve(c, op)) throw Error('resolve-owner');
     if (c.status === 'done') throw Error('case-resolved');
+    if (this.cases.runHeld(c)) throw Error('case-changed');
     const source = this.source(c);
     const sync =
       op.context.context.kind === 'team' ? this.cases.team!.sync : undefined;

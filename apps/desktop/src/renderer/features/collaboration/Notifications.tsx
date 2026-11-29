@@ -12,6 +12,7 @@ const labels = {
   'handed-off': 'A case was handed to you',
   'playbook-published': 'A new Playbook was published',
   'playbook-updated': 'Your Playbook was updated',
+  'auto-run': 'Auto run update',
 };
 type Collaboration = ReturnType<typeof useCollaboration>;
 type Props = {
@@ -22,7 +23,10 @@ type Props = {
 };
 const visible = (c: Collaboration) =>
   (c.value?.events ?? [])
-    .filter((e) => c.value!.preferences[e.category] ?? true)
+    .filter(
+      (e) =>
+        e.category === 'auto-run' || (c.value!.preferences[e.category] ?? true),
+    )
     .sort((a, b) => b.at.localeCompare(a.at));
 
 function NotificationList({
@@ -63,7 +67,7 @@ function NotificationList({
               </span>
             )}
             <span className={e.read ? 'text-ink-2' : 'font-medium'}>
-              {labels[e.category]}
+              {e.text ?? labels[e.category]}
             </span>
             <span className="ml-auto shrink-0 text-meta text-ink-3">
               {formatDateTime(e.at)}

@@ -77,7 +77,12 @@ test('Slack authorizes and exchanges with identical HTTPS URI and matching deskt
     saves = 0;
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     if (String(url) === 'https://slack.com/api/auth.test')
-      return Response.json({ ok: true, user: 'test' });
+      return Response.json({
+        ok: true,
+        user: 'test',
+        team_id: 'T01ABCDE',
+        user_id: 'U01ABCDE',
+      });
     assert.equal(String(url), 'https://slack.com/api/oauth.v2.access');
     assert.equal(init.body.get('redirect_uri'), redirect);
     assert.equal(init.body.has('client_secret'), false);
@@ -108,7 +113,10 @@ test('Slack authorizes and exchanges with identical HTTPS URI and matching deskt
       const p = u.searchParams;
       assert.equal(p.get('redirect_uri'), redirect);
       assert.equal(p.get('scope'), '');
-      assert.equal(p.get('user_scope'), 'channels:history,groups:history');
+      assert.equal(
+        p.get('user_scope'),
+        'channels:history,groups:history,channels:read,groups:read,users:read',
+      );
       assert.equal(p.get('code_challenge_method'), 'S256');
       assert.equal(p.has('code_verifier'), false);
       challenge = p.get('code_challenge');
@@ -123,5 +131,7 @@ test('Slack authorizes and exchanges with identical HTTPS URI and matching deskt
   t.after(() => api.close());
   await api.connect(true);
   assert.equal(record.tokens.access_token, 'test-user-token');
+  assert.equal(record.values.slackTeam, 'T01ABCDE');
+  assert.equal(record.values.slackUser, 'U01ABCDE');
   assert.equal(saves, 1);
 });

@@ -81,9 +81,14 @@ export type NotificationCategory =
   | 'brought-in'
   | 'handed-off'
   | 'playbook-published'
-  | 'playbook-updated';
+  | 'playbook-updated'
+  // Auto run updates on this Mac. Always on; the account API never stores it.
+  | 'auto-run';
 
-export type NotificationPreferences = Record<NotificationCategory, boolean>;
+export type NotificationPreferences = Record<
+  Exclude<NotificationCategory, 'auto-run'>,
+  boolean
+>;
 
 export type CaseNotification = {
   workspaceId?: string;
@@ -92,6 +97,8 @@ export type CaseNotification = {
   category: NotificationCategory;
   at: string;
   read: boolean;
+  // The banner line of an `auto-run` event, from masked case text.
+  text?: string;
 };
 
 export type AnswerCandidate = {

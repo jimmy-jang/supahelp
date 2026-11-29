@@ -120,6 +120,42 @@ app.whenReady().then(async () => {
       evaluate(
         `(()=>{const el=document.querySelector('[aria-label="${label}"]');Object.getOwnPropertyDescriptor(el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(text)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
       );
+    const rail = (name) =>
+      evaluate(
+        `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b=>b.textContent.startsWith(${JSON.stringify(name)})).click()`,
+      );
+    // A case's title button in the Cases view.
+    const caseRow = (title) =>
+      `[...document.querySelectorAll('main section button')].find(b=>b.textContent.includes(${JSON.stringify(title)}))`;
+    // Cases rows for a title. A resolved case is under the Resolved filter only.
+    const showCases = async (title) => {
+      await rail('Cases');
+      // The rail switches after the panel leaves. Until then the case chat is
+      // still shown, and its title button would match caseRow.
+      await wait(() => evaluate(`!document.querySelector('main textarea')`));
+      const done = (await cases()).some(
+        (c) => c.title.includes(title) && c.status === 'done',
+      );
+      const filter = `[...document.querySelectorAll('aside[aria-label="Filter by status"] button')].find(b=>b.textContent.startsWith(${JSON.stringify(done ? 'Resolved' : 'All open')}))`;
+      await wait(() => evaluate(`!!${filter}`));
+      await evaluate(`${filter}.click()`);
+      await wait(() => evaluate(`!!${caseRow(title)}`));
+    };
+    const openCase = async (title) => {
+      await showCases(title);
+      await evaluate(`${caseRow(title)}.click()`);
+    };
+    // The Cases view's row for a draft: [greyed, shows "Draft" label]. Goes
+    // there and back to the case's chat.
+    const caseDraft = async (title) => {
+      await showCases(title);
+      const state = await evaluate(`(()=>{
+        const b=${caseRow(title)};
+        return [b.className.split(' ').includes('text-ink-3'), [...b.parentElement.querySelectorAll('span')].some(s=>s.textContent.trim()==='Draft')];
+      })()`);
+      await openCase(title);
+      return state;
+    };
     // Grey sidebar row for a draft: [greyed, shows "Draft" label].
     const sidebarDraft = (section, title) =>
       evaluate(`(()=>{
@@ -139,9 +175,7 @@ app.whenReady().then(async () => {
     })()`);
     const openCreatedPlaybook = async (book) => {
       const record = (await cases()).find((c) => c.id === book.sourceCaseId);
-      await evaluate(
-        `[...document.querySelectorAll('section[aria-label="Cases"] button')].find(b => b.textContent.includes(${JSON.stringify(record.title)})).click()`,
-      );
+      await openCase(record.title);
       await wait(() =>
         evaluate(
           `!!document.querySelector('aside[aria-label="Case #${record.number}"]')`,
@@ -391,13 +425,11 @@ app.whenReady().then(async () => {
       await evaluate(
         `[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Investigate duplicate invoices')).click()`,
       );
-      await click('New case');
+      await click('Create case');
       await wait(async () => (await cases()).length === 1);
       await api('removeCase', { caseId: (await cases())[0].id });
       await wait(async () => (await cases()).length === 0);
-      console.log(
-        'PASS: invoice chat without ticket keywords creates a case through the UI.',
-      );
+      console.log('PASS: invoice chat without ticket keywords creates a case.');
       const resolutionChat = await send('Duplicate invoice resolution fixture');
       const resolutionCase = await api('createCase', {
         chatId: resolutionChat,
@@ -487,9 +519,7 @@ app.whenReady().then(async () => {
       await wait(async () => (await cases())[0].status === 'ready');
       await click('Draft Resolution');
       await wait(async () => (await snapshot()).resolutions.length === 1);
-      await wait(async () =>
-        (await sidebarDraft('Cases', 'Ticket #123'))?.every(Boolean),
-      );
+      await wait(async () => (await caseDraft('Ticket #123')).every(Boolean));
       await sidebarShot('case-draft');
       console.log(
         'PASS: unconfirmed Resolve draft greys the sidebar case row.',
@@ -528,9 +558,6 @@ app.whenReady().then(async () => {
         keyCode: 'Enter',
       });
       await wait(async () => (await cases())[0].status === 'done');
-      await wait(async () =>
-        (await sidebarDraft('Cases', 'Ticket #123'))?.every((x) => !x),
-      );
       await click('Create Playbook from resolution');
       await wait(async () => (await snapshot()).playbooks.length === 1);
       let p = (await snapshot()).playbooks[0];
@@ -546,6 +573,8 @@ app.whenReady().then(async () => {
           `!!document.querySelector('[aria-label="Playbook Markdown"]')`,
         ),
       );
+      // Confirmed: the resolved case's row is no longer greyed.
+      assert.deepEqual(await caseDraft('Ticket #123'), [false, false]);
       await openCreatedPlaybook(p);
       await evaluate(
         `window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true })); true`,
@@ -644,7 +673,7 @@ app.whenReady().then(async () => {
       );
       assert.equal(
         await evaluate(
-          `[...document.querySelectorAll('aside button')].some(b => b.textContent.trim() === 'New case' && !b.disabled)`,
+          `[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Create case')`,
         ),
         false,
         'Playbook chats must not offer to create another case',

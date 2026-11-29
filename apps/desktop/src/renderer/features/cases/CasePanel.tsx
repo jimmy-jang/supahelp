@@ -1,3 +1,4 @@
+import { localName } from '../accounts/snapshots';
 import { MANUAL_CASE_STATUSES } from '@supahelp/contracts/cases';
 import { useEffect, useState, type ReactNode } from 'react';
 import { sharedCaseLink } from '../../../contracts/case-links';
@@ -14,6 +15,7 @@ import { QuestionControls } from '../collaboration/QuestionControls';
 import { caseMarkdown, SECTIONS, sectionTitle } from './caseDoc';
 import { CaseEntryEditor } from './CaseEntryEditor';
 import { CaseLookup } from './CaseLookup';
+import { runInfo, shownStatus } from './casesModel';
 import { STATUS } from './status';
 import { StatusPill } from './StatusPill';
 import { caseLink, type Case, type Entry, type SectionKey } from './types';
@@ -72,7 +74,9 @@ export function CasePanel({
     ? (collaboration?.value?.members ?? [])
     : (actions?.people ?? (kase.example ? members : []));
   const myId = shared ? collaboration?.accountId : 'local';
-  const workflowStatus = record?.workflowStatus ?? kase.status;
+  const workflowStatus = record?.workflowStatus
+    ? shownStatus({ ...record, status: record.workflowStatus })
+    : kase.status;
   const canSetStatus =
     !!actions &&
     !!record &&
@@ -92,7 +96,19 @@ export function CasePanel({
         ownerRevision: record.ownerRevision ?? 0,
       });
   };
-  const myName = useAccount().snapshot.view?.account.name;
+  const { snapshot } = useAccount();
+  // D16: a source case never says "You"; its intake row is the customer's text.
+  const myName =
+    snapshot.view?.account.name ||
+    (record?.fromSource ? localName(snapshot) : undefined);
+  const author = (e: CaseEntry, fallback: string) =>
+    e.onBehalfOf
+      ? 'AI'
+      : record?.fromSource && e.systemOwned && e.label === 'Reported'
+        ? 'Customer'
+        : e.authorId === 'local'
+          ? (record?.fromSource && myName) || 'You'
+          : fallback;
   // The local person is stored as "You"; show the account name instead.
   const named = <T extends { id: string; name: string }>(p: T): T =>
     p.id === myId && myName ? { ...p, name: myName } : p;
@@ -302,18 +318,27 @@ export function CasePanel({
       )}
       <dl className="m-0 mb-1.5 grid grid-cols-[96px_1fr] gap-x-3 gap-y-1.5 border-b border-line pb-4">
         <Field label="Status">
-          <CaseLookup
-            property="Status"
-            value={<StatusPill status={workflowStatus} />}
-            actions={
-              shared && workflowStatus !== 'done' && record.ownerId !== myId ? (
-                <p className="m-0 px-2 py-1 text-meta text-ink-3">
-                  The case owner can change its status.
-                </p>
-              ) : undefined
-            }
-            items={(canSetStatus ? MANUAL_CASE_STATUSES : [workflowStatus]).map(
-              (status) => ({
+          {/* A running case's status belongs to the run: no picker. */}
+          {workflowStatus === 'running' ? (
+            <StatusPill status={workflowStatus} />
+          ) : (
+            <CaseLookup
+              property="Status"
+              value={<StatusPill status={workflowStatus} />}
+              actions={
+                shared &&
+                workflowStatus !== 'done' &&
+                record.ownerId !== myId ? (
+                  <p className="m-0 px-2 py-1 text-meta text-ink-3">
+                    The case owner can change its status.
+                  </p>
+                ) : undefined
+              }
+              items={(canSetStatus
+                ? // `new` is an unclaimed source request; nothing moves back to it.
+                  MANUAL_CASE_STATUSES.filter((s) => s !== 'new')
+                : [workflowStatus]
+              ).map((status) => ({
                 id: status,
                 search: STATUS[status].label,
                 content: (
@@ -330,32 +355,49 @@ export function CasePanel({
                   canSetStatus && status !== workflowStatus
                     ? () => void actions.setStatus(kase.id, status)
                     : undefined,
-              }),
-            )}
-          />
+              }))}
+            />
+          )}
           {workflowStatus !== kase.status && (
             <StatusPill status={kase.status} />
           )}
         </Field>
         <Field label="Owner">
-          <CaseLookup
-            property="Owner"
-            value={<PersonValue person={owner} />}
-            items={[
-              personItem(owner, 'Current owner'),
-              ...(handOff && !actions?.assigning
-                ? people
-                    .filter(
-                      (p) =>
-                        p.id !== owner.id &&
-                        p.role !== 'viewer' &&
-                        canAssignTo(p.id),
-                    )
-                    .map((p) => personItem(named(p), '', () => handOff(p.id)))
-                : []),
-            ]}
-          />
+          {/* Nobody owns a New source request until someone runs it. */}
+          {record?.fromSource && record.status === 'new' ? (
+            <span className="text-ink-3">—</span>
+          ) : (
+            <CaseLookup
+              property="Owner"
+              value={<PersonValue person={owner} />}
+              items={[
+                personItem(owner, 'Current owner'),
+                ...(handOff && !actions?.assigning
+                  ? people
+                      .filter(
+                        (p) =>
+                          p.id !== owner.id &&
+                          p.role !== 'viewer' &&
+                          canAssignTo(p.id),
+                      )
+                      .map((p) => personItem(named(p), '', () => handOff(p.id)))
+                  : []),
+              ]}
+            />
+          )}
         </Field>
+        {record?.fromSource && (
+          <Field label="Run">
+            {runInfo(record) === 'Not run' ? (
+              <span className="text-ink-3">Not run</span>
+            ) : (
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <Icon name="bolt" size={14} />
+                <span className="truncate">{runInfo(record)}</span>
+              </span>
+            )}
+          </Field>
+        )}
         <Field label="Contributors">
           <CaseLookup
             property="Contributors"
@@ -513,11 +555,10 @@ export function CasePanel({
                               e.pill !== 'Proposed'
                                 ? 'Unverified'
                                 : (e.pill ?? ''),
-                            by: e.onBehalfOf
-                              ? 'AI'
-                              : e.authorId === 'local'
-                                ? 'You'
-                                : (e.authorName ?? person(e.authorId).name),
+                            by: author(
+                              e,
+                              e.authorName ?? person(e.authorId).name,
+                            ),
                           }}
                           mono={key === 'findings'}
                           fresh={false}
@@ -542,13 +583,7 @@ export function CasePanel({
                           <span>{e.detail}</span>
                         )}
                         {e.kind !== 'item' && (
-                          <span>
-                            {e.onBehalfOf
-                              ? 'AI'
-                              : e.authorId === 'local'
-                                ? 'You'
-                                : (e.authorName ?? e.authorId)}
-                          </span>
+                          <span>{author(e, e.authorName ?? e.authorId)}</span>
                         )}
                         {canEdit &&
                           !e.systemOwned &&

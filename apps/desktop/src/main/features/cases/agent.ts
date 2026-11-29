@@ -4,10 +4,52 @@ import type { AgentTools } from '../../integrations/connector-agent';
 import { publicCaseError } from './errors.ts';
 import type { ResolveService } from './resolve';
 import type { CaseOperation, CaseService } from './service';
+import { checkedHandoff, type Handoff } from '@supahelp/contracts/auto-run';
 import {
   CASE_STATUS_LABELS,
   MANUAL_CASE_STATUSES,
 } from '@supahelp/contracts/cases';
+
+// Mirrors checkedHandoff, which still checks every call.
+// `new` is an unclaimed source request; setStatus never moves a case back to it.
+const PICKABLE_STATUSES = MANUAL_CASE_STATUSES.filter((s) => s !== 'new');
+
+const handoffLines = {
+  type: 'array',
+  maxItems: 10,
+  items: { type: 'string', maxLength: 500 },
+};
+const handoffSchema = {
+  type: 'object' as const,
+  properties: {
+    found: handoffLines,
+    notDone: handoffLines,
+    next: { type: 'string', maxLength: 1000 },
+    draftReply: { type: 'string', maxLength: 4000 },
+    stoppedReason: {
+      type: 'string',
+      enum: [
+        'no-detail',
+        'missing-tool',
+        'time-limit',
+        'provider-error',
+        'closed',
+        'stopped',
+      ],
+    },
+    stoppedDetail: { type: 'string', maxLength: 500 },
+  },
+  required: ['found', 'notDone', 'next'],
+  additionalProperties: false,
+};
+// An Auto run may only read and edit its own case document.
+const RUN_REMOVED = [
+  'create_case',
+  'set_case_status',
+  'assign_person',
+  'save_resolution_draft',
+  'review_resolution_draft',
+];
 
 const properties = {
   section: {
@@ -44,6 +86,7 @@ export function caseAgent(
     resolve: ResolveService;
     offer(draft: Pick<ResolutionDraft, 'id' | 'version'>): void;
   },
+  autoRun?: { handOff(h: Handoff): Promise<void> },
 ): AgentTools | undefined {
   let target = cases.caseForChat(chatId);
   let writes = 0;
@@ -69,7 +112,7 @@ export function caseAgent(
       op.committed?.(update);
     },
   };
-  const tools: AgentTools['tools'] = [
+  let tools: AgentTools['tools'] = [
     {
       name: 'search_references',
       description:
@@ -137,14 +180,14 @@ export function caseAgent(
       name: 'set_case_status',
       description:
         'Change the attached Supahelp case status only at the current user’s request. In Team, the user must own the case. Choices: ' +
-        MANUAL_CASE_STATUSES.map(
+        PICKABLE_STATUSES.map(
           (status) => `${status} = ${CASE_STATUS_LABELS[status]}`,
         ).join(', ') +
         '. Ready to resolve means verification is complete and confirmation is still needed. Resolved uses the separate confirmation flow. If pendingSync is true, say the change is queued and waiting to sync.',
       inputSchema: {
         type: 'object',
         properties: {
-          status: { type: 'string', enum: [...MANUAL_CASE_STATUSES] },
+          status: { type: 'string', enum: [...PICKABLE_STATUSES] },
         },
         required: ['status'],
         additionalProperties: false,
@@ -215,10 +258,23 @@ export function caseAgent(
       },
     );
   }
+  if (autoRun)
+    tools = [
+      ...tools.filter((tool) => !RUN_REMOVED.includes(tool.name)),
+      {
+        name: 'hand_off',
+        description:
+          'Finish this Auto run: hand the attached case to a person with what you found, what you could not do (including any change you were not allowed to make), the next step and an optional draft reply. Call once, at the end.',
+        inputSchema: handoffSchema,
+      },
+    ];
   return {
     tools,
     async call(name, args, signal) {
       try {
+        // The MCP bridge forwards any name; refuse tools this agent removed.
+        if (autoRun && !tools.some((tool) => tool.name === name))
+          throw Error('invalid-entry');
         const current = {
           ...operation,
           signal: AbortSignal.any([op.signal, ...(signal ? [signal] : [])]),
@@ -283,6 +339,9 @@ export function caseAgent(
             current,
           );
           writes++;
+        } else if (autoRun && name === 'hand_off') {
+          await autoRun.handOff(checkedHandoff(args));
+          result = { handedOff: true };
         } else if (name === 'read_case') {
           if (Object.keys(args).length) throw Error('invalid-entry');
           const c = cases.read(target, current);

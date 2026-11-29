@@ -1,4 +1,10 @@
+import { localName } from './features/accounts/snapshots';
 import { useEffect, useRef, useState } from 'react';
+import {
+  composerState,
+  latestRunChat,
+  type CaseRecord,
+} from '../contracts/cases';
 import type { Conversation } from '../contracts/chat';
 import type { CaseNotification } from '../contracts/sync';
 import type { PlaybookRecord } from '../contracts/playbooks';
@@ -11,8 +17,21 @@ import { useAccount } from './features/accounts/AccountProvider';
 import { CasePanel } from './features/cases/CasePanel';
 import { ResolutionReview } from './features/cases/ResolutionReview';
 import { ResolveControls } from './features/cases/ResolveControls';
+import { RunCards } from './features/cases/RunCards';
 import { SeenBefore } from './features/cases/SeenBefore';
-import { looksLikeTicket } from './features/cases/caseDoc';
+import {
+  CasesSidebar,
+  CasesToolbar,
+  CasesView,
+  useAutoRun,
+} from './features/cases/CasesView';
+import {
+  FILTER_LABELS,
+  countCases,
+  sourceName,
+  type CaseFilter,
+} from './features/cases/casesModel';
+import type { OwnerFilter } from './features/cases/filterCases';
 import { sortCases } from './features/cases/sortCases';
 import { STATUS } from './features/cases/status';
 import type { Attached, Target } from './features/cases/types';
@@ -27,6 +46,7 @@ import {
   NotificationsPage,
 } from './features/collaboration/Notifications';
 import { Onboarding } from './features/onboarding/Onboarding';
+import { InsightsView } from './features/insights/InsightsView';
 import { LocalPlaybookDoc } from './features/playbooks/LocalPlaybookDoc';
 import { FileApprovalCard } from './features/chat/FileApprovalCard';
 import { PlaybookChatCard } from './features/playbooks/PlaybookChatCard';
@@ -43,10 +63,11 @@ import {
 } from './features/tour/QuickTour';
 import { useQuickTour } from './features/tour/useQuickTour';
 import { hasCommandKey, shortcutLabel } from './components/shortcuts';
+import { Rail, type RailItem } from './layout/Rail';
 import { Sidebar, type View } from './layout/Sidebar';
 
 export function App() {
-  const { snapshot: account, isCurrent } = useAccount();
+  const { snapshot: account, isCurrent, error: accountError } = useAccount();
   const workspace = account.context.context;
   const team = workspace.kind === 'team';
   const workspaceId =
@@ -82,12 +103,17 @@ export function App() {
     what: (p.draft ?? p.published)?.markdown ?? '',
     steps: [],
   }));
-  const chats = live.chats.map((chat) => ({
-    ...chat,
-    messages: [],
-    attached: { playbookIds: [] },
-  }));
+  // Auto run chats open from their case, never from Chats.
+  const chats = live.chats
+    .filter((chat) => !chat.autoRun)
+    .map((chat) => ({
+      ...chat,
+      messages: [],
+      attached: { playbookIds: [] },
+    }));
   const cases = sortCases(stored.cases);
+  // Dismissed cases stay openable (links, panel) but no list or count shows them.
+  const openCases = cases.filter((c) => c.status !== 'dismissed');
   // Real chats where you chose "Keep as chat" (in memory, like the chats).
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   const startingChat = useRef(false);
@@ -101,6 +127,14 @@ export function App() {
         : { kind: 'home' },
   );
   const [sidebar, setSidebar] = useState(true);
+  const [casesQuery, setCasesQuery] = useState('');
+  const [casesOwner, setCasesOwner] = useState<OwnerFilter>('All cases');
+  // The case a Cases row opened: its chat stays under Cases in the rail.
+  const [fromCases, setFromCases] = useState<string>();
+  // Read again on every view change, so Settings → Auto run edits show up.
+  const autoRun = useAutoRun(view.kind);
+  // Source cases lock only while Auto run is on; locked until main answers.
+  const runsOn = autoRun?.available !== false;
   const [find, setFind] = useState<{
     scope: HTMLElement;
     token: number;
@@ -128,16 +162,21 @@ export function App() {
     setBeforeSettings({ kind: 'home' });
     setPanelRaw(null);
     setExpanded(false);
+    setFromCases(undefined);
     setSyncNotice('');
     setFind(null);
   }
 
-  const openSettings = async (page: SettingsPage) => {
+  // `billingFor` is a new object per click, so Plan & billing switches again.
+  const openSettings = async (
+    page: SettingsPage,
+    billingFor?: { id: string },
+  ) => {
     if (view.kind !== 'settings' && !(await leavePlaybook())) return;
     setExpanded(false);
     setView((v) => {
       if (v.kind !== 'settings') setBeforeSettings(v);
-      return { kind: 'settings', page };
+      return { kind: 'settings', page, billingFor };
     });
   };
   const closeSettings = () => setView(beforeSettings);
@@ -222,9 +261,18 @@ export function App() {
 
   const home = async () => {
     if (!(await setPanel(null))) return;
+    setFromCases(undefined);
     setView({ kind: 'home' });
   };
   const newChat = home;
+  const openCasesView = async (filter: CaseFilter = 'all') => {
+    if (!(await setPanel(null))) return;
+    setView({ kind: 'cases', filter });
+  };
+  const openInsights = async () => {
+    if (!(await setPanel(null))) return;
+    setView({ kind: 'insights' });
+  };
   const finishTour = (outcome: TourOutcome) => {
     tour.close(outcome === 'skip');
     if (outcome === 'model') void openSettings('models');
@@ -241,11 +289,14 @@ export function App() {
       previewChats.find((c) => c.id === id)?.attached.caseId ??
       stored.cases.find((c) => c.chatId === id)?.id;
     if (!(await setPanel(caseId ? { kind: 'case', id: caseId } : null))) return;
+    setFromCases(undefined);
     setView({ kind: 'chat', id });
   };
   const resumeCaseChat = (caseId: string) =>
     void documents.resumeCase(caseId).then((id) => {
       if (id) setView({ kind: 'chat', id });
+      // Null: a source case that has not run has no chat, only its card.
+      else if (id === null) setView({ kind: 'case', id: caseId });
     });
   // A case opens beside the chat it was created from, or its own chat.
   const openCase = async (id: string) => {
@@ -466,6 +517,46 @@ export function App() {
           ?.chatIds.includes(realChat.id),
       )
     : undefined;
+  const realCaseRecord = stored.records.find((r) => r.id === realCase?.id);
+  // The page of a real case with no chat to show.
+  const caseRecord =
+    view.kind === 'case'
+      ? stored.records.find((r) => r.id === view.id)
+      : undefined;
+  // On a source case's page or run chat, follow its newest run chat.
+  const onCase = caseRecord ?? (realChat?.autoRun ? realCaseRecord : undefined);
+  const runChatId = onCase && latestRunChat(onCase, live.chats);
+  useEffect(() => {
+    if (runChatId && !(view.kind === 'chat' && view.id === runChatId))
+      setView({ kind: 'chat', id: runChatId });
+  }, [runChatId]);
+  // Unlocked with no run chat (closed before it ran, or a person changed the
+  // status): open it the way any case opens.
+  useEffect(() => {
+    if (
+      caseRecord &&
+      !runChatId &&
+      !composerState(caseRecord, runsOn).locked &&
+      caseRecord.status !== 'dismissed'
+    )
+      resumeCaseChat(caseRecord.id);
+  }, [caseRecord?.id, caseRecord?.status, runsOn]);
+  const runCards = (record: CaseRecord) => (
+    <RunCards
+      key={record.id}
+      record={record}
+      autoRun={!!autoRun?.available && !team}
+      provider={autoRun?.settings.model.provider}
+      onDismissed={() => void openCasesView()}
+    />
+  );
+  // A source case whose composer is locked cannot be brought to a chat.
+  const lockedIds = new Set(
+    stored.records
+      .filter((r) => composerState(r, runsOn).locked)
+      .map((r) => r.id),
+  );
+  const attachable = openCases.filter((c) => !lockedIds.has(c.id));
   async function createRealCase() {
     if (!realChat || !(await setPanel(null))) return;
     const id = await stored.create(realChat.id);
@@ -516,9 +607,10 @@ export function App() {
     !team &&
     !!realChat &&
     !realCase &&
+    !realChat.playbookId &&
     realChat.status === 'idle' &&
     !kept.has(realChat.id) &&
-    realChat.messages.some((m) => m.role === 'user' && looksLikeTicket(m.text));
+    realChat.messages.some((m) => m.role === 'user');
 
   const panelCase =
     panel?.kind === 'case' ? cases.find((c) => c.id === panel.id) : undefined;
@@ -668,49 +760,118 @@ export function App() {
   ) : null;
 
   const count = (keys: (keyof typeof STATUS)[]) =>
-    cases.filter((c) => keys.includes(c.status)).length;
+    openCases.filter((c) => keys.includes(c.status)).length;
+  // A case opened from Cases (or an Auto run chat, hidden from Chats) stays
+  // under Cases; every other chat, case-linked or not, stays under Home.
+  const shownCaseId = realCase?.id ?? caseRecord?.id;
+  const railItem: RailItem =
+    view.kind === 'settings'
+      ? 'settings'
+      : view.kind === 'insights'
+        ? 'insights'
+        : view.kind === 'cases' ||
+            (shownCaseId && (shownCaseId === fromCases || realChat?.autoRun))
+          ? 'cases'
+          : 'home';
+  const hasSide = railItem === 'home' || railItem === 'cases';
+  const homeSide = sidebar && railItem === 'home';
 
-  const title = kase?.title ?? chat?.title ?? realChat?.title;
+  const title =
+    view.kind === 'cases'
+      ? FILTER_LABELS[view.filter]
+      : view.kind === 'insights'
+        ? 'Insights'
+        : (kase?.title ?? chat?.title ?? realChat?.title ?? caseRecord?.title);
+
+  // The run chat's turn comes first, so the card goes before the person's first
+  // follow-up. A source case with no run chat shows it above any chat. A run
+  // chat's first message is the model's prompt, not something a person typed:
+  // the mockup's divider takes its place, keeping message positions.
+  const realMessages: Msg[] = realChat
+    ? [
+        ...realChat.messages
+          .filter(
+            (message) =>
+              message.role !== 'case' ||
+              stored.records.some((record) => record.id === message.caseId),
+          )
+          .map(
+            (message, i): Msg =>
+              message.role === 'case'
+                ? {
+                    ...message,
+                    kind: 'case-change',
+                    note: stored.undoNotes[message.changeId] ?? message.note,
+                    pending: stored.undoing.has(message.changeId),
+                  }
+                : i === 0 && realChat.autoRun && realCaseRecord
+                  ? {
+                      kind: 'created',
+                      text: `${localName(account)} ran this · from ${sourceName(realCaseRecord)}`,
+                    }
+                  : {
+                      kind: message.role === 'user' ? 'you' : 'ai',
+                      text: message.text,
+                    },
+          ),
+        ...(offerCase ? [{ kind: 'suggest' } as const] : []),
+      ]
+    : [];
+  const followUp = realMessages.findIndex((m) => m.kind === 'you');
+  const realCard =
+    realChat &&
+    realCaseRecord?.fromSource &&
+    (latestRunChat(realCaseRecord, live.chats) ?? realChat.id) === realChat.id
+      ? {
+          before: !realChat.autoRun
+            ? 0
+            : followUp < 0
+              ? realMessages.length
+              : followUp,
+          node: runCards(realCaseRecord),
+        }
+      : undefined;
 
   if (onboarding) return <Onboarding onDone={() => setOnboarding(false)} />;
 
   return (
     <div className="flex h-full">
-      {sidebar && (
+      <Rail
+        active={railItem}
+        newCases={
+          autoRun?.available ? countCases(stored.records).new : undefined
+        }
+        onSelect={(item) =>
+          void (item === 'home'
+            ? home()
+            : item === 'cases'
+              ? openCasesView()
+              : openInsights())
+        }
+        onSettings={() => void openSettings('general')}
+        onAccount={() => void openSettings('account')}
+        onBilling={(id) =>
+          void openSettings('billing', id ? { id } : undefined)
+        }
+        onNewOrganization={() => void openSettings('new-organization')}
+        onQuickTour={tour.start}
+        onContextChange={leavePlaybook}
+      />
+      {homeSide && (
         <Sidebar
           chats={chats.filter((c) => !c.playbookId)}
-          cases={cases}
-          casePeople={stored.collaboration.value?.members}
+          cases={openCases}
           playbooks={playbooks}
-          draftCaseIds={
-            new Set(
-              documents.resolutions
-                .filter((r) => !r.committed)
-                .map((r) => r.caseId),
-            )
-          }
           draftPlaybookIds={
             new Set(documents.playbooks.filter((p) => p.draft).map((p) => p.id))
           }
           openPlaybook={panel?.kind === 'playbook' ? panel.id : undefined}
-          onContextChange={leavePlaybook}
           creatingPlaybook={creatingPlaybook}
           playbookBusy={documents.busy}
           createPlaybookError={createPlaybookError}
           onNewPlaybook={newPlaybook}
-          onNewCase={team ? newSharedCase : createRealCase}
-          creatingCase={team ? creatingSharedCase : stored.creating}
-          newCaseHint={
-            team
-              ? undefined
-              : !realChat || realChat.playbookId
-                ? 'Open a chat to create a case from it.'
-                : realCase
-                  ? 'This chat already has a case.'
-                  : realChat.status !== 'idle'
-                    ? 'Wait for the reply to finish.'
-                    : undefined
-          }
+          onNewCase={team ? newSharedCase : undefined}
+          creatingCase={creatingSharedCase}
           notifications={bell}
           syncStatus={
             team && (
@@ -731,7 +892,19 @@ export function App() {
           onOpenCase={openCase}
           onCollapse={() => setSidebar(false)}
           onOpenSettings={openSettings}
-          onQuickTour={tour.start}
+        />
+      )}
+
+      {sidebar && railItem === 'cases' && (
+        <CasesSidebar
+          notifications={bell}
+          records={stored.records}
+          filter={view.kind === 'cases' ? view.filter : undefined}
+          onFilter={(f) => void openCasesView(f)}
+          onCollapse={() => setSidebar(false)}
+          sources={
+            autoRun?.available && !team ? autoRun.settings.sources : undefined
+          }
         />
       )}
 
@@ -740,13 +913,17 @@ export function App() {
           <section
             className="relative flex min-w-0 flex-1 flex-col"
             data-find-scope={
-              realChat || chat ? 'chat' : kase ? 'case' : undefined
+              realChat || chat || caseRecord
+                ? 'chat'
+                : kase
+                  ? 'case'
+                  : undefined
             }
           >
             <header
-              className={`drag flex h-[52px] flex-none items-center gap-1.5 ${panelNode && view.kind !== 'settings' ? 'pr-3.5' : 'pr-[calc(14px+var(--bar-right))]'} ${sidebar ? 'pl-3.5' : 'pl-[var(--bar-left)]'}`}
+              className={`drag flex h-[52px] flex-none items-center gap-1.5 ${panelNode && view.kind !== 'settings' ? 'pr-3.5' : 'pr-[calc(14px+var(--bar-right))]'} ${sidebar && hasSide ? 'pl-3.5' : 'pl-[max(14px,calc(var(--bar-left)-64px))]'}`}
             >
-              {!sidebar && (
+              {!sidebar && hasSide && (
                 <>
                   <IconButton
                     name="panel"
@@ -758,9 +935,9 @@ export function App() {
                     label={`${team ? 'New personal chat' : 'New chat'} (${shortcutLabel('N')})`}
                     onClick={newChat}
                   />
-                  {bell}
                 </>
               )}
+              {!(sidebar && hasSide) && bell}
               {view.kind === 'settings' ? (
                 <>
                   <IconButton
@@ -794,7 +971,15 @@ export function App() {
                 </span>
               )}
               <span className="flex-1" />
-              {!sidebar && view.kind !== 'settings' && (
+              {view.kind === 'cases' && (
+                <CasesToolbar
+                  query={casesQuery}
+                  onQuery={setCasesQuery}
+                  owner={casesOwner}
+                  onOwner={setCasesOwner}
+                />
+              )}
+              {!sidebar && railItem === 'home' && (
                 <button
                   type="button"
                   className="no-drag cursor-pointer rounded-item px-3 py-1.5 text-meta text-ink-2 hover:bg-hover disabled:opacity-60"
@@ -821,6 +1006,19 @@ export function App() {
                   'Could not create Playbook. Please try again.'}
               </p>
             )}
+            {/* A case that could not open from a Cases row says why. */}
+            {view.kind === 'cases' &&
+              documents.error &&
+              !(!sidebar && createPlaybookError) && (
+                <p role="alert" className="mx-6 text-meta text-bad">
+                  {documents.error}
+                </p>
+              )}
+            {accountError && (
+              <p role="alert" className="mx-6 text-meta text-bad">
+                {accountError}
+              </p>
+            )}
             {syncNotice && (
               <p role="status" className="mx-6 text-meta text-ink-2">
                 {syncNotice}
@@ -840,6 +1038,8 @@ export function App() {
             {view.kind === 'settings' && (
               <SettingsView
                 page={view.page}
+                billingFor={view.billingFor}
+                autoRun={!!autoRun?.available && !team}
                 onPage={(page) => setView({ kind: 'settings', page })}
                 onOpenWorkspace={home}
               />
@@ -858,22 +1058,58 @@ export function App() {
                 onSettings={() => openSettings('notifications')}
               />
             )}
+            {view.kind === 'cases' && (
+              <CasesView
+                records={stored.records}
+                cases={openCases}
+                filter={view.filter}
+                query={casesQuery}
+                owner={casesOwner}
+                people={
+                  team
+                    ? stored.collaboration.value?.members
+                    : account.view
+                      ? [{ ...account.view.account, id: 'local' }]
+                      : undefined
+                }
+                chats={live.chats}
+                draftCaseIds={
+                  new Set(
+                    documents.resolutions
+                      .filter((r) => !r.committed)
+                      .map((r) => r.caseId),
+                  )
+                }
+                autoRun={!!autoRun?.available && !team}
+                onOpenCase={(id) => {
+                  setFromCases(id);
+                  void openCase(id);
+                }}
+                onRenameItem={renameItem}
+                onRemoveItem={removeItem}
+              />
+            )}
+            {view.kind === 'insights' && (
+              <InsightsView key={account.context.generation} />
+            )}
             {view.kind === 'home' && (
               <Home
                 key={account.context.generation}
-                needsYou={count(['appr', 'unk'])}
+                needsYou={count(['appr', 'unk', 'handoff', 'resume'])}
+                // A New source case is nobody's work yet, so it counts nowhere.
                 inProgress={count([
                   'run',
-                  'new',
                   'inv',
                   'fix',
                   'verify',
                   'ready',
+                  'queued',
+                  'running',
                 ])}
                 waiting={count(['wcust', 'weng'])}
                 sending={live.sending || documents.busy}
                 error={live.error ?? stored.error ?? documents.error}
-                cases={stored.cases}
+                cases={attachable}
                 playbooks={playbooks.filter(
                   (p) =>
                     documents.playbooks.find((d) => d.id === p.id)?.published,
@@ -957,7 +1193,7 @@ export function App() {
                     caseId: realCase?.id,
                     playbookIds: realChat.playbookIds ?? [],
                   },
-                  cases: realCase ? [realCase] : stored.cases,
+                  cases: realCase ? [realCase] : attachable,
                   playbooks: playbooks.filter(
                     (p) =>
                       documents.playbooks.find((d) => d.id === p.id)?.published,
@@ -999,33 +1235,11 @@ export function App() {
                 }}
                 key={realChat.id}
                 chatId={realChat.id}
-                messages={[
-                  ...realChat.messages
-                    .filter(
-                      (message) =>
-                        message.role !== 'case' ||
-                        stored.records.some(
-                          (record) => record.id === message.caseId,
-                        ),
-                    )
-                    .map(
-                      (message): Msg =>
-                        message.role === 'case'
-                          ? {
-                              ...message,
-                              kind: 'case-change',
-                              note:
-                                stored.undoNotes[message.changeId] ??
-                                message.note,
-                              pending: stored.undoing.has(message.changeId),
-                            }
-                          : {
-                              kind: message.role === 'user' ? 'you' : 'ai',
-                              text: message.text,
-                            },
-                    ),
-                  ...(offerCase ? [{ kind: 'suggest' } as const] : []),
-                ]}
+                messages={realMessages}
+                card={realCard}
+                locked={
+                  realCaseRecord && composerState(realCaseRecord, runsOn).reason
+                }
                 onCreateCase={createRealCase}
                 creatingCase={stored.creating}
                 attachedCase={realCase}
@@ -1068,6 +1282,19 @@ export function App() {
                   (stored.opening ? 'Opening saved cases…' : undefined)
                 }
                 options={realChat.options}
+                preview={false}
+              />
+            )}
+            {caseRecord && (
+              <Thread
+                key={caseRecord.id}
+                messages={[]}
+                card={{ before: 0, node: runCards(caseRecord) }}
+                locked={composerState(caseRecord, runsOn).reason}
+                error={stored.error ?? documents.error}
+                // Unlocked with no chat only until the effect above opens one.
+                onSend={async () => false}
+                onOpenAttached={openAttached}
                 preview={false}
               />
             )}

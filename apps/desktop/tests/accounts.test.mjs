@@ -332,6 +332,32 @@ test('granting a connection publishes a newer projection even when its provider 
   assert.ok(after.revision > before.revision);
 });
 
+test('a Zendesk setup reaches only the account that made it', async () => {
+  const f = fixture();
+  await f.service.refresh();
+  await f.service.select({ kind: 'personal' });
+  const me = f.service.principal();
+  const scoped = (setupBy) =>
+    f.service.scopeSnapshot('zendesk:changed', {
+      state: 'error',
+      access: 'read',
+      site: 'https://acme.zendesk.com',
+      setup: { site: 'https://acme.zendesk.com', access: 'write' },
+      setupBy,
+      actions: [],
+    });
+  const mine = await scoped(me);
+  assert.deepEqual(mine.setup, {
+    site: 'https://acme.zendesk.com',
+    access: 'write',
+  });
+  assert.equal('setupBy' in mine, false);
+  const other = await scoped('someone-else');
+  assert.equal(other.setup, undefined);
+  assert.equal('setupBy' in other, false);
+  assert.equal(other.access, 'read');
+});
+
 test('billing return refreshes account state without granting payment access', async () => {
   const f = fixture();
   await f.service.refresh();

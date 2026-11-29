@@ -12,6 +12,9 @@ export type ZendeskRecord = {
   actions: ConnectionAction[];
   site?: string;
   clientId?: string;
+  // The account that chose this site and access; only it may reuse them.
+  // null is the guest; undefined is a record saved before this field.
+  setupBy?: string | null;
   tokens?: OAuthTokens;
   expiresAt?: number;
 };
@@ -22,6 +25,7 @@ type Ticket = {
   subject: string;
   status: string;
   description?: string;
+  created_at?: string;
   updated_at: string;
   requester_id?: number;
   result_type?: string;
@@ -37,6 +41,29 @@ export class ZendeskAuthorizationError extends Error {
     super('Reconnect Zendesk to authorize access again.');
   }
 }
+// The public message stays the same; `status` lets intake tell 403/404/429 apart.
+export class ZendeskHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+export type ZendeskViewTicket = {
+  id: number;
+  subject: string;
+  description: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  requester_id: number;
+};
+const positiveId = (id: unknown) => {
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1)
+    throw Error('Enter a valid Zendesk ID.');
+  return id;
+};
+const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 
 export function zendeskSite(value: string): string {
   const raw = value.trim().toLowerCase();
@@ -65,6 +92,9 @@ export function zendeskSite(value: string): string {
     throw Error('Enter a valid Zendesk subdomain or HTTPS address.');
   return url.origin;
 }
+// `https://acme.zendesk.com` -> `acme`, the form request keys and sources use.
+export const zendeskSubdomain = (origin: string) =>
+  new URL(origin).hostname.split('.')[0];
 const canRead = (scopes: string[]) =>
   scopes.includes('read') || scopes.includes('tickets:read');
 const canWrite = (scopes: string[]) =>
@@ -186,6 +216,7 @@ export class ZendeskRemote {
   private open: (url: string) => Promise<void>;
   private endpoint: string;
   private callbackPort: number;
+  private autoRun: () => boolean;
   private stop = new AbortController();
   private cancelLogin?: () => void;
   private refreshing?: Promise<void>;
@@ -196,12 +227,14 @@ export class ZendeskRemote {
     open: (url: string) => Promise<void>,
     endpoint?: string,
     callbackPort = 49153,
+    autoRun = () => false,
   ) {
     this.record = record;
     this.save = save;
     this.open = open;
     this.endpoint = endpoint ?? zendeskSite(record.site ?? '');
     this.callbackPort = callbackPort;
+    this.autoRun = autoRun;
   }
   private scopes() {
     return this.record.tokens?.scope?.split(/\s+/).filter(Boolean) ?? [];
@@ -268,7 +301,15 @@ export class ZendeskRemote {
       if (!address || typeof address === 'string')
         throw Error('Zendesk callback unavailable.');
       const redirect = `http://127.0.0.1:${address.port}/oauth/zendesk/callback`;
-      const scopes = `tickets:read users:read${this.record.access === 'write' ? ' tickets:write' : ''}`;
+      // Views (Auto run only) need ticket_views:read. The OAuth client does
+      // not allow `read`. An unreadable flag never blocks the sign-in.
+      let views = false;
+      try {
+        views = this.autoRun();
+      } catch {
+        /* Signed out or not ready: sign in without views. */
+      }
+      const scopes = `tickets:read users:read${this.record.access === 'write' ? ' tickets:write' : ''}${views ? ' ticket_views:read' : ''}`;
       const url = new URL('/oauth/authorizations/new', this.endpoint);
       url.search = new URLSearchParams({
         response_type: 'code',
@@ -377,7 +418,8 @@ export class ZendeskRemote {
     });
     if (response.status === 401) throw new ZendeskAuthorizationError();
     if (!response.ok)
-      throw Error(
+      throw new ZendeskHttpError(
+        response.status,
         response.status === 409
           ? 'The Zendesk ticket changed. Read it again before proposing a new action.'
           : response.status === 429
@@ -385,6 +427,117 @@ export class ZendeskRemote {
             : 'Zendesk could not complete this request. Check your access and connection.',
       );
     return response.json() as Promise<T>;
+  }
+  // Intake reads (not model tools). Views need ticket_views:read (or the
+  // older broad `read`): a 403 without it asks for a reconnect, with it the
+  // Zendesk role is the cause.
+  // ponytail: 10 pages of 100, so views past 1000 are not listed.
+  async listViews(signal?: AbortSignal) {
+    const data: { views: { id?: unknown; title?: unknown }[] } = { views: [] };
+    try {
+      for (let page = 1; page <= 10; page++) {
+        const next = await this.request<{
+          views?: { id?: unknown; title?: unknown }[];
+          next_page?: string | null;
+        }>(`/api/v2/views/active.json?per_page=100&page=${page}`, {}, signal);
+        data.views.push(...(next.views ?? []));
+        // Only a flag: the address in it is never followed.
+        if (!next.next_page) break;
+      }
+    } catch (error) {
+      if (error instanceof ZendeskHttpError && error.status === 403)
+        throw Error(
+          this.scopes().some((s) => s === 'ticket_views:read' || s === 'read')
+            ? 'zendesk-views-forbidden'
+            : 'zendesk-reconnect',
+        );
+      throw error;
+    }
+    return (data.views ?? []).flatMap((view) =>
+      typeof view?.id === 'number' &&
+      Number.isSafeInteger(view.id) &&
+      view.id > 0
+        ? [{ id: view.id, title: textOf(view.title) || `View ${view.id}` }]
+        : [],
+    );
+  }
+  // The whole view, or an error: a page that fails returns nothing.
+  // ponytail: 30 pages of 100 at most, so a view past 3000 tickets is cut short.
+  async viewTickets(
+    id: number,
+    signal?: AbortSignal,
+  ): Promise<ZendeskViewTicket[]> {
+    const path = `/api/v2/views/${positiveId(id)}/tickets.json?sort_by=updated_at&sort_order=desc&per_page=100`;
+    const tickets: Partial<Ticket>[] = [];
+    for (let page = 1; page <= 30; page++) {
+      const data = await this.request<{
+        tickets?: Partial<Ticket>[];
+        next_page?: string | null;
+      }>(`${path}&page=${page}`, {}, signal);
+      tickets.push(...(data.tickets ?? []));
+      // Only a flag: the address in it is never followed.
+      if (!data.next_page) break;
+    }
+    return tickets
+      .filter(
+        (ticket) =>
+          Number.isSafeInteger(ticket?.id) &&
+          ticket.id! > 0 &&
+          typeof ticket.updated_at === 'string',
+      )
+      .map((ticket) => ({
+        id: ticket.id!,
+        subject: textOf(ticket.subject),
+        description: textOf(ticket.description),
+        status: textOf(ticket.status),
+        created_at: textOf(ticket.created_at),
+        updated_at: ticket.updated_at!,
+        requester_id: Number.isSafeInteger(ticket.requester_id)
+          ? ticket.requester_id!
+          : 0,
+      }));
+  }
+  async ticketState(
+    id: number,
+    signal?: AbortSignal,
+  ): Promise<'open' | 'closed' | 'deleted'> {
+    try {
+      const { ticket } = await this.request<{ ticket?: Ticket }>(
+        `/api/v2/tickets/${positiveId(id)}.json`,
+        {},
+        signal,
+      );
+      return ticket?.status === 'deleted'
+        ? 'deleted'
+        : ['solved', 'closed'].includes(ticket?.status ?? '')
+          ? 'closed'
+          : 'open';
+    } catch (error) {
+      if (error instanceof ZendeskHttpError && error.status === 404)
+        return 'deleted';
+      throw error;
+    }
+  }
+  // True when the requester commented after `since` (ISO). Newest 25 only.
+  async customerCommentedSince(
+    id: number,
+    since: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const path = `/api/v2/tickets/${positiveId(id)}`;
+    const { ticket } = await this.request<{ ticket?: Ticket }>(
+      `${path}.json`,
+      {},
+      signal,
+    );
+    const { comments } = await this.request<{
+      comments?: { author_id?: number; created_at?: string }[];
+    }>(`${path}/comments.json?sort_order=desc&per_page=25`, {}, signal);
+    return (comments ?? []).some(
+      (comment) =>
+        comment.author_id === ticket?.requester_id &&
+        Date.parse(comment.created_at ?? '') > Date.parse(since),
+    );
   }
   async listTools() {
     return zendeskTools(this.scopes()).filter(

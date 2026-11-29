@@ -91,6 +91,8 @@ export type Conversation = {
   teamCaseId?: string;
   /** Set on the one chat that belongs to this Playbook. */
   playbookId?: string;
+  /** Started by Auto run; Home → Chats hides it. Stays set after a person writes. */
+  autoRun?: true;
   id: string;
   title: string;
   messages: ChatMessage[];
@@ -116,6 +118,7 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
   import('./sync.ts').CollaborationApi &
   import('./playbooks.ts').DocumentApi &
   import('./pilot-metrics.ts').PilotMetricsApi &
+  import('./auto-run.ts').AutoRunApi &
   import('./updates.ts').UpdatesApi & {
     onCloseRequested(listener: (id: string) => void): () => void;
     respondToClose(id: string, accepted: boolean): void;
@@ -293,6 +296,8 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
     ): () => void;
     getZendesk(): Promise<Reply<Scoped<ZendeskSnapshot>>>;
     connectZendesk(setup: ZendeskSetup): Promise<Reply<ZendeskSnapshot>>;
+    // Signs in again with the stored site and access of this account.
+    reconnectZendesk(): Promise<Reply<ZendeskSnapshot>>;
     disconnectZendesk(): Promise<Reply<void>>;
     decideZendeskAction(
       id: string,

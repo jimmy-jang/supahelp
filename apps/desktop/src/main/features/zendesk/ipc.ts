@@ -38,6 +38,11 @@ export function registerZendeskIpc(
     chats.refreshTools();
     return zendesk.connect(value, guard);
   });
+  // The stored site and access; main checks they are this account's.
+  handle('zendesk:reconnect', (_, guard) => {
+    chats.refreshTools();
+    return zendesk.reconnect(guard);
+  });
   handle('zendesk:disconnect', async (_, guard) => {
     chats.refreshTools();
     await zendesk.disconnect(guard);

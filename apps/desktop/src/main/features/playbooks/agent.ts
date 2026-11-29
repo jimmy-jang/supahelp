@@ -10,6 +10,8 @@ export function playbookAgent(
   ids: string[],
   op: CaseOperation,
   chat?: Parameters<typeof playbookChatTools>[2],
+  // An Auto run keeps going when the window closes (cancelPending).
+  background = false,
 ): AgentTools | undefined {
   const management = chat && playbookChatTools(books, op, chat);
   const tools: AgentTools['tools'] = [
@@ -68,7 +70,7 @@ export function playbookAgent(
           ...op,
           signal: AbortSignal.any([
             op.signal,
-            books.cases.operationSignal(),
+            ...(background ? [] : [books.cases.operationSignal()]),
             ...(signal ? [signal] : []),
           ]),
         };

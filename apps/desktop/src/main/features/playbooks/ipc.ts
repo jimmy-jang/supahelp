@@ -1,4 +1,5 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+import { composerState, latestRunChat } from '../../../contracts/cases.ts';
 import { documentId } from '../../../contracts/document-id.ts';
 import type { BrowserWindow, IpcMain } from 'electron';
 import {
@@ -55,6 +56,9 @@ export function registerPlaybooksIpc(
     openLink(url: string): Promise<void>;
     copyMarkdown?(markdown: string): void;
   },
+  // Same rule as the auto-run IPC's `available`. Harnesses without Auto run
+  // leave it out.
+  autoRun: () => boolean = () => false,
 ) {
   const prepared = screenshots.prepare();
   let recovered: Promise<void> | undefined;
@@ -407,11 +411,17 @@ export function registerPlaybooksIpc(
       if (!books.read(id, op).published) throw Error('unknown-playbook');
     return ids;
   };
+  // A person cannot bring a chat to a source case whose composer is locked.
+  const openToChat = (caseId: string, op: CaseOperation) => {
+    const c = cases.read(caseId, op);
+    if (composerState(c, autoRun()).locked) throw Error('case-changed');
+    return c;
+  };
   handle('chat:create', ['caseId', 'playbookIds', 'text'], (a, op) => {
     if (typeof a.text !== 'string' || a.text.length > 12000)
       throw Error('invalid-entry');
     const ids = checkPlaybooks(a.playbookIds ?? [], op);
-    const kase = a.caseId === undefined ? undefined : cases.read(a.caseId, op);
+    const kase = a.caseId === undefined ? undefined : openToChat(a.caseId, op);
     const chatId = chats.createLocalChat(
       a.text.trim().slice(0, 48) || 'New chat',
     );
@@ -443,6 +453,7 @@ export function registerPlaybooksIpc(
   handle('chat:attachCase', ['chatId', 'caseId'], (a, op) => {
     const chat = chats.snapshot().chats.find((c) => c.id === a.chatId);
     if (!chat || chat.status !== 'idle') throw Error('invalid-entry');
+    openToChat(a.caseId!, op);
     cases.linkChat(a.caseId!, chat.id, op);
     chats.refreshTools(chat.id);
   });
@@ -454,10 +465,14 @@ export function registerPlaybooksIpc(
   });
   handle('cases:resume', ['caseId'], (a, op) => {
     const c = cases.read(a.caseId!, op),
-      existing = chats
+      linked = chats
         .snapshot()
-        .chats.find((chat) => c.chatIds.includes(chat.id));
-    if (existing) return existing.id;
+        .chats.filter((chat) => c.chatIds.includes(chat.id)),
+      // A source case opens on its newest run chat.
+      existing = latestRunChat(c, linked) ?? linked[0]?.id;
+    if (existing) return existing;
+    // A source case that has not run has no chat, and opening it makes none.
+    if (composerState(c, autoRun()).locked) return null;
     const id = chats.createLocalChat();
     cases.linkChat(c.id, id, op);
     return id;

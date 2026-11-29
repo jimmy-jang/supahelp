@@ -36,6 +36,8 @@ export type AccountSnapshot = {
   context: ContextStamp;
   status: 'signed-out' | 'signing-in' | 'ready' | 'unavailable';
   view: AccountView | null;
+  // The OS user's name, for work done while signed out.
+  deviceName?: string;
   members: MemberView[];
   invitations: InvitationView[];
   billingReturnId?: string;

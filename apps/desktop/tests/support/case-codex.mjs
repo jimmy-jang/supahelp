@@ -131,6 +131,69 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     );
     return;
   }
+  // An Auto run turn tries one Zendesk write, then ends in one hand-off
+  // through the case tools, noting what the write returned.
+  if (prompt.includes('Call hand_off when done.')) {
+    const notDone = [];
+    const zendeskUrl = overrides.get('mcp_servers.zendesk.url');
+    if (zendeskUrl) {
+      const zendesk = new Client({ name: 'controlled-auto-run', version: '1' });
+      try {
+        await zendesk.connect(
+          new StreamableHTTPClientTransport(new URL(zendeskUrl), {
+            requestInit: {
+              headers: {
+                Authorization: `Bearer ${process.env.SUPAHELP_ZENDESK_TOKEN}`,
+              },
+            },
+          }),
+        );
+        const { tools } = await zendesk.listTools();
+        assert.ok(
+          tools.some((tool) => tool.name === 'add_internal_note'),
+          'a Zendesk write tool is offered',
+        );
+        const write = await zendesk.callTool({
+          name: 'add_internal_note',
+          arguments: {
+            ticket_id: 124,
+            body: 'Checked by Auto run.',
+            updated_stamp: '2026-11-29T00:00:00Z',
+          },
+        });
+        notDone.push(write.content[0].text);
+      } finally {
+        await zendesk.close();
+      }
+    }
+    const client = new Client({ name: 'controlled-auto-run', version: '1' });
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(
+          new URL(overrides.get('mcp_servers.supahelp-case.url')),
+          {
+            requestInit: {
+              headers: {
+                Authorization: `Bearer ${process.env['SUPAHELP_SUPAHELP-CASE_TOKEN']}`,
+              },
+            },
+          },
+        ),
+      );
+      const result = await client.callTool({
+        name: 'hand_off',
+        arguments: {
+          found: ['The ticket was read.'],
+          notDone,
+          next: 'Reply to the customer with the refund status.',
+        },
+      });
+      output(result.isError ? 'The hand-off was refused.' : 'Handed off.');
+    } finally {
+      await client.close();
+    }
+    return;
+  }
   const bookEndpoint = overrides.get('mcp_servers.supahelp-playbooks.url');
   const message = prompt.split('Current user message:\n').at(-1).toLowerCase();
   const exact = message.match(/^find exact (case|ticket|playbook) (.+)$/);

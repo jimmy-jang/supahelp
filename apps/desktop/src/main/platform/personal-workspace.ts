@@ -37,6 +37,10 @@ export class PersonalWorkspace {
   constructor(options: PersonalWorkspace['options']) {
     this.options = options;
   }
+  // The open personal store; it is replaced on every account switch.
+  get chatStore() {
+    return this.options.chatStore;
+  }
 
   activate(accountId: string | null): Promise<void> {
     const directory = personalDirectory(this.options.root, accountId);

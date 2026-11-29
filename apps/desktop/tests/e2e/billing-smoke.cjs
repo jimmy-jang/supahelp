@@ -3,6 +3,8 @@ const { app, BrowserWindow, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
+const { mkdtempSync } = require('node:fs');
+app.setPath('userData', mkdtempSync(join(tmpdir(), 'supahelp-billing-')));
 app.whenReady().then(async () => {
   let window;
   try {
@@ -42,40 +44,24 @@ app.whenReady().then(async () => {
       await new Promise((r) => setTimeout(r, 100));
     };
     await reset('icon-switcher');
-    await wait(`!!document.querySelector('button[title="Switch workspace"]')`);
-    await run(
-      `document.querySelector('button[title="Switch workspace"]').click()`,
-    );
-    await wait(
-      `[...document.querySelectorAll('button')].some(b => b.textContent.includes('General') && b.querySelector('img')?.naturalWidth > 0)`,
-    );
-    await click('General');
-    await wait(
-      `!!document.querySelector('button[title="Switch workspace"] img')`,
-    );
-    const previousIcon = await run(
-      `document.querySelector('button[title="Switch workspace"] img').src`,
-    );
+    // The rail's workspace tile carries the organization icon.
+    const tile = 'button[aria-label="Acme · General"]';
+    await wait(`document.querySelector('${tile} img')?.naturalWidth > 0`);
+    await run(`document.querySelector('${tile}').click()`);
+    await wait(`!!document.querySelector('${tile}[aria-current]')`);
+    const previousIcon = await run(`document.querySelector('${tile} img').src`);
     await run(`window.billingTest.setIcon('blue')`);
     await wait(
-      `document.querySelector('button[title="Switch workspace"] img')?.src !== ${JSON.stringify(previousIcon)} && document.querySelector('button[title="Switch workspace"] img')?.naturalWidth > 0`,
-    );
-    const updatedIcon = await run(
-      `document.querySelector('button[title="Switch workspace"] img').src`,
-    );
-    await run(
-      `document.querySelector('button[title="Switch workspace"]').click()`,
-    );
-    await wait(
-      `[...document.querySelectorAll('button')].some(b => b.textContent.includes('General') && b.querySelector('img')?.src === ${JSON.stringify(updatedIcon)})`,
+      `document.querySelector('${tile} img')?.src !== ${JSON.stringify(previousIcon)} && document.querySelector('${tile} img')?.naturalWidth > 0`,
     );
     // An account with an organization can still start another one.
     await reset('owner');
-    await wait(`!!document.querySelector('button[title="Switch workspace"]')`);
-    await run(
-      `document.querySelector('button[title="Switch workspace"]').click()`,
+    await wait(
+      `!!document.querySelector('button[aria-label="New organization"]')`,
     );
-    await click('New organization');
+    await run(
+      `document.querySelector('button[aria-label="New organization"]').click()`,
+    );
     await wait(has('Set up another organization'));
     await click('Start 14-day free trial');
     await wait(has('Create organization and start trial'));

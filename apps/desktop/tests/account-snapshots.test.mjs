@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   newerAccount,
   sameContext,
+  localName,
 } from '../src/renderer/features/accounts/snapshots.ts';
 test('renderer rejects old account generations even when their revision is newer', () => {
   const current = {
@@ -26,4 +27,13 @@ test('renderer rejects old account generations even when their revision is newer
     sameContext(current.context, structuredClone(current.context)),
     true,
   );
+});
+
+test('a signed-out person is named by the OS user', () => {
+  assert.equal(
+    localName({ view: { account: { name: 'Ada' } }, deviceName: 'ada' }),
+    'Ada',
+  );
+  assert.equal(localName({ view: null, deviceName: 'Ada Byron' }), 'Ada Byron');
+  assert.equal(localName({ view: null }), 'This Mac');
 });

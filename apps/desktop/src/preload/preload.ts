@@ -92,6 +92,15 @@ const api: SupahelpApi = {
   },
   respondToClose: (id, accepted) =>
     ipcRenderer.send('window:close-response', { id, accepted }),
+  getAutoRun: () => invoke('auto-run:get'),
+  saveAutoRun: (settings) => invoke('auto-run:save', settings),
+  getAutoRunSourceOptions: (kind) =>
+    invoke('auto-run:source-options', { kind }),
+  runAutoRunCase: (caseId) => invoke('auto-run:run', { caseId }),
+  dismissAutoRunCase: (caseId) => invoke('auto-run:dismiss', { caseId }),
+  resumeAutoRunCase: (caseId) => invoke('auto-run:resume', { caseId }),
+  openAutoRunSource: (caseId) => invoke('auto-run:open-source', { caseId }),
+  getInsights: (range) => invoke('auto-run:insights', range),
   getPilotMetrics: (input) => call('pilot-metrics:get', input),
   startPilotMetrics: (input) => call('pilot-metrics:start', input),
   finishPilotMetrics: (input) => call('pilot-metrics:finish', input),
@@ -236,6 +245,7 @@ const api: SupahelpApi = {
   },
   getZendesk: () => call('zendesk:status'),
   connectZendesk: (setup) => invoke('zendesk:connect', setup),
+  reconnectZendesk: () => invoke('zendesk:reconnect'),
   disconnectZendesk: () => invoke('zendesk:disconnect'),
   decideZendeskAction: (id, decision) =>
     call('zendesk:decide', { id, decision }),

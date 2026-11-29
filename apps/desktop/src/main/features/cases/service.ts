@@ -1,5 +1,12 @@
 import { normalizeLookup } from '../playbooks/search-index.ts';
 import { randomUUID } from 'node:crypto';
+import {
+  checkedHandoff,
+  parseRequestKey,
+  type Handoff,
+  type RequestKey,
+  type RunLogItem,
+} from '@supahelp/contracts/auto-run';
 import type { ContextStamp } from '../../../contracts/accounts';
 import type {
   CaseRecord,
@@ -51,6 +58,8 @@ export type CaseEnvironment = {
   context(): ContextStamp;
   assertContext(context: ContextStamp): void;
   encryption: Encryption;
+  // The connected Zendesk site's subdomain, such as `acme`.
+  zendeskSubdomain?: () => string | undefined;
 };
 
 export function checkedCaseEntry(input: unknown): EntryValue {
@@ -298,6 +307,11 @@ export class CaseService {
     if (!isManualCaseStatus(status)) throw Error('invalid-case-status');
     const before = this.read(caseId, op);
     if (before.status === 'done') throw Error('case-resolved');
+    // A run owns the status until it ends.
+    if (this.runHeld(before)) throw Error('case-changed');
+    // `new` is an unclaimed source request; nothing moves back to it.
+    if (status === 'new' && before.status !== 'new')
+      throw Error('invalid-case-status');
     if (op.context.context.kind === 'team') {
       const lease = this.team!.guard(op, true);
       if (before.ownerId !== lease.accountId) throw Error('case-status-owner');
@@ -318,6 +332,288 @@ export class CaseService {
       this.emit();
     }
     return { status, pendingSync: false };
+  }
+
+  /** Set by the run queue: true while a run is starting or running the case. */
+  runLive?: (caseId: string) => boolean;
+  /**
+   * A run holds `running`, and a `queued` case it is starting. A queued case
+   * nothing is running (its source or sign-in is gone) is the person's again.
+   */
+  runHeld(c: Pick<CaseRecord, 'id' | 'status'>) {
+    return (
+      c.status === 'running' ||
+      (c.status === 'queued' && !!this.runLive?.(c.id))
+    );
+  }
+
+  // Auto run is Personal only until R2.
+  private personalOnly(op: CaseOperation) {
+    if (op.context.context.kind !== 'personal')
+      throw Error('sync-unavailable-operation');
+  }
+
+  /** Stores a request from a watched source, once per request key. */
+  async intake(
+    request: {
+      requestKey: RequestKey;
+      title: string;
+      ticket: string;
+      text: string;
+      receivedAt: string;
+    },
+    op: CaseOperation,
+  ): Promise<{ caseId: string; created: boolean }> {
+    this.personalOnly(op);
+    const { requestKey } = request;
+    if (!parseRequestKey(requestKey)) throw Error('invalid-entry');
+    const at = new Date(request.receivedAt).toISOString();
+    await this.prepare(op);
+    const [title, ticket, text] = await this.mask(
+      [
+        { id: 'title', text: request.title },
+        { id: 'ticket', text: request.ticket },
+        { id: 'text', text: request.text },
+      ],
+      op,
+    );
+    this.guard(op);
+    const id = randomUUID();
+    const created = this.store.insertRequestCase({
+      id,
+      // Cut after masking, so no half of a private value is kept.
+      title:
+        title.text.replace(/\s+/g, ' ').trim().slice(0, 120) || 'Untitled case',
+      ticket: ticket.text,
+      requestKey,
+      text: text.text.slice(0, 4000),
+      at,
+    });
+    if (!created)
+      return {
+        caseId: this.store.caseIdForRequest(requestKey)!,
+        created: false,
+      };
+    this.emit();
+    return { caseId: id, created: true };
+  }
+
+  // Intake's bookkeeping. Each checks the context in the same tick as its
+  // database access, which an account switch replaces.
+  async cursor(source: string, op: CaseOperation) {
+    this.personalOnly(op);
+    await this.prepare(op);
+    this.guard(op);
+    return this.store.cursor(source);
+  }
+  setCursor(source: string, at: string, op: CaseOperation) {
+    this.personalOnly(op);
+    this.guard(op);
+    this.store.setCursor(source, at);
+  }
+  hasRequest(requestKey: RequestKey, op: CaseOperation) {
+    this.personalOnly(op);
+    this.guard(op);
+    return this.store.caseIdForRequest(requestKey) !== undefined;
+  }
+  seen(source: string, op: CaseOperation) {
+    this.personalOnly(op);
+    this.guard(op);
+    return this.store.seen(source);
+  }
+  markSeen(source: string, ticketIds: number[], op: CaseOperation) {
+    this.personalOnly(op);
+    this.guard(op);
+    this.store.markSeen(source, ticketIds);
+  }
+  async forgetSources(sources: string[], op: CaseOperation) {
+    this.personalOnly(op);
+    await this.prepare(op);
+    this.guard(op);
+    this.store.forgetSources(sources);
+  }
+
+  // Takes a source request nobody has claimed yet.
+  private claim(
+    caseId: string,
+    status: 'queued' | 'dismissed',
+    kind: 'run' | 'dismissed',
+    op: CaseOperation,
+  ) {
+    this.personalOnly(op);
+    const c = this.read(caseId, op);
+    if (!c.fromSource || c.status !== 'new') throw Error('case-changed');
+    this.store.setStatus(caseId, status, this.now(), {
+      kind,
+      actor: LOCAL_PERSON,
+    });
+    this.emit();
+  }
+
+  run(caseId: string, op: CaseOperation) {
+    this.claim(caseId, 'queued', 'run', op);
+    return { status: 'queued' as const };
+  }
+
+  dismiss(caseId: string, op: CaseOperation) {
+    this.claim(caseId, 'dismissed', 'dismissed', op);
+  }
+
+  /** Every recorded event of the cases not removed, oldest first. */
+  async insightEvents(op: CaseOperation) {
+    this.personalOnly(op);
+    await this.prepare(op);
+    this.guard(op);
+    // ponytail: reads the whole event table; filter in SQL if it gets slow.
+    return this.store.events('', '9999-12-31T23:59:59.999Z');
+  }
+
+  /**
+   * For the runner only, never IPC. False when a person has since changed the
+   * case: a finishing run must not overwrite that.
+   */
+  async setRunStatus(
+    caseId: string,
+    status: 'running' | 'resume' | 'handoff' | 'queued',
+    op: CaseOperation,
+    extra: { handoff?: Handoff; log?: RunLogItem[] } = {},
+  ): Promise<boolean> {
+    this.personalOnly(op);
+    this.authorize(caseId, op);
+    // Cut back to the stored limits: masking can lengthen a string.
+    const clean = async (text: string, max: number) =>
+      (await this.mask([{ id: 'run', text }], op))[0].text.slice(0, max);
+    const lines = (list: string[]) =>
+      Promise.all(list.map((line) => clean(line, 500)));
+    const raw = extra.handoff;
+    const handoff: Handoff | undefined = raw && {
+      found: await lines(raw.found),
+      notDone: await lines(raw.notDone),
+      next: await clean(raw.next, 1000),
+      ...(raw.draftReply === undefined
+        ? {}
+        : { draftReply: await clean(raw.draftReply, 4000) }),
+      ...(raw.stoppedReason ? { stoppedReason: raw.stoppedReason } : {}),
+      ...(raw.stoppedDetail === undefined
+        ? {}
+        : { stoppedDetail: await clean(raw.stoppedDetail, 500) }),
+    };
+    const log =
+      extra.log &&
+      (await Promise.all(
+        extra.log.map(async ({ tool, at, device }) => ({
+          tool: await clean(tool, 200),
+          at,
+          ...(device ? { device: await clean(device, 200) } : {}),
+        })),
+      ));
+    // Check again: masking yields, and a person may have acted meanwhile.
+    this.authorize(caseId, op);
+    // Migrate outside the transaction below.
+    this.store.preparePlaybooks();
+    const at = this.now();
+    const applied = this.store.transaction(() => {
+      const current = this.store.case(caseId)!.status;
+      if (!['queued', 'running', 'resume'].includes(current)) return false;
+      this.store.setStatus(
+        caseId,
+        status,
+        at,
+        status === 'handoff'
+          ? { kind: 'handed_off' }
+          : status === 'resume'
+            ? { kind: 'resume' }
+            : undefined,
+      );
+      this.store.setRun(
+        caseId,
+        status === 'running'
+          ? // A new run starts clean.
+            { startedAt: at, handoff: handoff ?? null, log: log ?? null }
+          : status === 'handoff' && current === 'queued'
+            ? // Handed off before it ran: nothing of an earlier run is kept.
+              { startedAt: null, handoff, log: log ?? null }
+            : { handoff, log },
+      );
+      return true;
+    });
+    if (applied) this.emit();
+    return applied;
+  }
+
+  requestKey(caseId: string, op: CaseOperation) {
+    this.personalOnly(op);
+    this.authorize(caseId, op);
+    return this.store.requestKey(caseId);
+  }
+  /** Queued and running cases, in the order Run was clicked. */
+  async runCases(op: CaseOperation) {
+    this.personalOnly(op);
+    this.guard(op);
+    // A legacy database holds no run, and its upgrade is the person's to start.
+    if (this.store.legacy) return [];
+    // Launch and account switches reach this before any IPC prepares the store.
+    await this.prepare(op);
+    this.guard(op);
+    return this.store.runCases();
+  }
+  /**
+   * For the runner only, and only before the personal database switches: the
+   * account context may already be the next one, so it is not checked.
+   * Interrupted runs go back to `queued`, or hand off when `handoff` is given.
+   */
+  releaseRuns(caseIds: string[], handoff?: (c: CaseRecord) => Handoff) {
+    if (!caseIds.length || !this.store.ready) return;
+    this.store.preparePlaybooks();
+    const at = this.now();
+    for (const id of caseIds) {
+      const c = this.store.case(id);
+      if (c?.status !== 'running') continue;
+      const value = handoff && checkedHandoff(handoff(c));
+      const mask = (text: string, max: number) =>
+        maskCasePatterns(text).slice(0, max);
+      this.store.transaction(() => {
+        this.store.setStatus(
+          id,
+          value ? 'handoff' : 'queued',
+          at,
+          value ? { kind: 'handed_off' } : undefined,
+        );
+        if (value)
+          this.store.setRun(id, {
+            handoff: {
+              ...value,
+              found: value.found.map((line) => mask(line, 500)),
+              notDone: value.notDone.map((line) => mask(line, 500)),
+              next: mask(value.next, 1000),
+              ...(value.stoppedDetail === undefined
+                ? {}
+                : { stoppedDetail: mask(value.stoppedDetail, 500) }),
+            },
+          });
+      });
+    }
+    this.emit();
+  }
+
+  markInProgress(caseId: string, op: CaseOperation) {
+    this.personalOnly(op);
+    if (this.read(caseId, op).status !== 'handoff') return;
+    this.store.setStatus(caseId, 'inv', this.now());
+    this.emit();
+  }
+
+  /** A person wrote in a chat. Never throws: the message is already sent. */
+  chatSent(chatId: string) {
+    try {
+      const context = this.context();
+      if (context.context.kind !== 'personal') return;
+      const caseId = this.store.caseForChat(chatId);
+      if (caseId)
+        this.markInProgress(caseId, { context, signal: this.pending.signal });
+    } catch {
+      // The case keeps its status; a person can still change it by hand.
+    }
   }
 
   async prepare(op: CaseOperation) {
@@ -520,6 +816,18 @@ export class CaseService {
       this.authorize(linked, op);
       return linked;
     }
+    // The ticket's request key stops intake opening a second case for it. Made
+    // from the masked ticket, so nothing masked reaches the key.
+    const number = /^ZD #(\d+)$/.exec(ticket.text)?.[1];
+    const site = this.environment.zendeskSubdomain?.();
+    let requestKey: RequestKey | undefined =
+      number && site ? `zd:${site}:${Number(number)}` : undefined;
+    // A source case that came first keeps the key.
+    if (
+      requestKey &&
+      (!parseRequestKey(requestKey) || this.store.caseIdForRequest(requestKey))
+    )
+      requestKey = undefined;
     const id = randomUUID();
     this.store.insertCase({
       id,
@@ -530,6 +838,7 @@ export class CaseService {
       issue: issue?.text,
       chatId: chat.id,
       at: this.now(),
+      requestKey,
     });
     this.emit();
     return id;

@@ -18,6 +18,10 @@ const root = path.resolve(__dirname, '../..');
 const profile = mkdtempSync(path.join(tmpdir(), 'supahelp-smoke-'));
 app.setPath('userData', profile);
 require('../support/skip-quick-tour.cjs')(profile);
+// Before the app code: no installed Codex or Claude, no network, no browser.
+const guard = require('../support/offline-guard.cjs')({
+  codex: path.join(__dirname, '../support/case-codex.mjs'),
+});
 const development = process.env.SUPAHELP_SMOKE_MODE === 'development';
 const largeLibrary = process.argv.includes('--saved-work-large');
 const entry = development
@@ -193,8 +197,11 @@ app.whenReady().then(async () => {
         playbooks: [],
       });
       await evaluate(
-        `[...document.querySelectorAll('section[aria-label="Cases"] button')].find((button) => button.textContent.includes('Investigating database timeout')).click()`,
+        `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find((button) => button.textContent.startsWith('Cases')).click()`,
       );
+      const row = `[...document.querySelectorAll('main section button')].find((button) => button.textContent.includes('Investigating database timeout'))`;
+      await waitFor(() => evaluate(`!!${row}`));
+      await evaluate(`${row}.click()`);
       await waitFor(() =>
         evaluate(
           `document.querySelector('aside[aria-label^="Case"]')?.textContent.includes('Resolved database timeout')`,
@@ -520,7 +527,7 @@ app.whenReady().then(async () => {
     const fillKey = async () =>
       evaluate(`(() => {
       const input = document.querySelector('input[aria-label="Personal API key"]');
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'synthetic-personal-api-key-smoke');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'controlled-fixture-api-key-only');
       input.dispatchEvent(new Event('input', {bubbles:true}));
     })()`);
     await evaluate(
@@ -570,14 +577,14 @@ app.whenReady().then(async () => {
       path.join(profile, 'model-credentials/claude.enc'),
     );
     assert.equal(
-      encrypted.includes(Buffer.from('synthetic-personal-api-key-smoke')),
+      encrypted.includes(Buffer.from('controlled-fixture-api-key-only')),
       false,
     );
     const { safeStorage } = require('electron');
     const stored = JSON.parse(
       (await safeStorage.decryptStringAsync(encrypted)).result,
     );
-    assert.equal(stored.key, 'synthetic-personal-api-key-smoke');
+    assert.equal(stored.key, 'controlled-fixture-api-key-only');
     const keySettings = await evaluate('window.supahelp.getModelsSettings()');
     assert.equal(keySettings.ok, true);
     assert.equal(keySettings.value.providers[0].authentication, 'api-key');
@@ -980,6 +987,11 @@ app.whenReady().then(async () => {
       );
     }
     assert.equal(failures, 0);
+    // Only the Claude SDK's refused start: no host, browser or other program.
+    assert.deepEqual(
+      guard.blocked.filter((item) => !/^spawn .*claude$/.test(item)),
+      [],
+    );
     console.log(
       `Native ${development ? 'development' : 'packaged'} smoke passed: SDK, preload, isolation, IPC, settings and renderer, and FTS5 Seen before search.`,
     );

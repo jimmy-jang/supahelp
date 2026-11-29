@@ -220,7 +220,13 @@ export function Thread({
   onOpenModels,
   options,
   preview = true,
+  card,
+  locked,
 }: {
+  // An Auto run card, shown before message `before` (or after the last one).
+  card?: { before: number; node: ReactNode };
+  // Why the composer is closed to typing.
+  locked?: string;
   step?: Conversation['step'];
   chatId?: string;
   documentControls?: ReactNode;
@@ -288,6 +294,7 @@ export function Thread({
         <div className={`${col} flex flex-col gap-4 py-6`}>
           {messages.map((m, i) => (
             <Fragment key={i}>
+              {card?.before === i && card.node}
               {(() => {
                 switch (m.kind) {
                   case 'you':
@@ -373,12 +380,10 @@ export function Thread({
                         className="flex flex-col gap-2.5 rounded-card bg-surface px-3.5 py-3 shadow-1"
                       >
                         <div>
-                          <b>
-                            This looks like a support request from a customer.
-                          </b>
+                          <b>Track this as a case?</b>
                           <p className="m-0 text-ink-2">
-                            Create a case so it’s tracked under Cases, linked to
-                            the ticket, and saved for next time.
+                            Create a case so it’s tracked under Cases and saved
+                            for next time.
                           </p>
                         </div>
                         <div className="flex gap-1.5">
@@ -465,6 +470,7 @@ export function Thread({
               {chatActions(i)}
             </Fragment>
           ))}
+          {card && card.before >= messages.length && card.node}
           {documentControls}
           {preview && (
             <p className="m-0 text-meta text-ink-3">
@@ -482,6 +488,7 @@ export function Thread({
 
       <div className="flex flex-none justify-center px-7 pb-5">
         <Composer
+          locked={locked}
           value={text}
           busy={busy}
           onStop={stopping ? undefined : onStop}

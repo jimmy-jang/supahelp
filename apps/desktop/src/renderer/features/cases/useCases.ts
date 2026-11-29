@@ -9,7 +9,7 @@ import type {
 import { useAccount } from '../accounts/AccountProvider';
 import { useCollaboration } from '../collaboration/useCollaboration';
 import { toCase } from './caseDoc';
-import { isContextChanged } from '../accounts/snapshots';
+import { isContextChanged, localName } from '../accounts/snapshots';
 
 // Real cases stored on this computer by main. Out-of-date snapshots are ignored.
 export function useCases() {
@@ -251,7 +251,12 @@ export function useCases() {
     cancelEdit: (requestId: string) =>
       window.supahelp.cancelCaseEdit({ context, requestId }),
     cases: visible.map((c) => ({
-      ...toCase(c, undefined, collaboration.value?.members),
+      ...toCase(
+        c,
+        undefined,
+        collaboration.value?.members,
+        c.fromSource ? localName(account) : undefined,
+      ),
       questionsForYou: c.entries.filter(
         (e) =>
           e.section === 'questions' &&

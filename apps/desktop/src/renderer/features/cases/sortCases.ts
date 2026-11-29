@@ -1,11 +1,15 @@
 import type { Case, StatusKey } from './types';
 
-// Needs-you first, then in progress, waiting, resolved. Stable within a group.
+// Needs-you first, then auto run, in progress, waiting, resolved. Stable within a group.
 const ORDER: StatusKey[] = [
   'appr',
   'unk',
+  'handoff',
+  'resume',
   'fail',
   'run',
+  'running',
+  'queued',
   'new',
   'inv',
   'fix',
@@ -14,6 +18,7 @@ const ORDER: StatusKey[] = [
   'weng',
   'wcust',
   'done',
+  'dismissed',
 ];
 export const sortCases = (cs: Case[]) =>
   [...cs].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));

@@ -78,7 +78,7 @@ export class PersonalRecovery {
       try {
         for (const row of db
           .prepare(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> 'workspaces'",
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('workspaces', 'auto_run_cursors', 'auto_run_seen')",
           )
           .all()) {
           const table = String(row.name).replaceAll('"', '""');

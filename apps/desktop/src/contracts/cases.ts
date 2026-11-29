@@ -12,6 +12,43 @@ export type {
   SectionKey,
 } from '@supahelp/contracts/cases';
 
+const INVESTIGATING =
+  'Supahelp is investigating. The chat opens when it hands off.';
+const LOCKS: Partial<Record<CaseRecord['status'], string>> = {
+  new: 'Run this request to start.',
+  queued: INVESTIGATING,
+  running: INVESTIGATING,
+  resume: 'Resume the case, or wait for the limit to reset.',
+};
+
+// Only a source case is ever locked (D1). Without Auto run it is a case like
+// any other, except while a run still holds it. Main and the renderer share
+// the rule.
+export function composerState(
+  c: Pick<CaseRecord, 'status' | 'fromSource'>,
+  autoRun: boolean,
+): {
+  locked: boolean;
+  reason?: string;
+} {
+  const reason =
+    c.fromSource && (autoRun || c.status === 'running')
+      ? LOCKS[c.status]
+      : undefined;
+  return reason ? { locked: true, reason } : { locked: false };
+}
+
+// The newest Auto run chat among those linked to the case (`chatIds` is in
+// link order).
+export function latestRunChat(
+  c: Pick<CaseRecord, 'chatIds'>,
+  chats: { id: string; autoRun?: boolean }[],
+): string | undefined {
+  return c.chatIds.findLast((id) =>
+    chats.some((chat) => chat.id === id && chat.autoRun),
+  );
+}
+
 export type CaseSnapshot = {
   revision: number;
   cases: (CaseRecord & { workflowStatus?: CaseRecord['status'] })[];

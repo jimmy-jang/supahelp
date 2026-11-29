@@ -94,6 +94,20 @@ app.whenReady().then(async () => {
       evaluate(`(()=>{
       [...document.querySelectorAll('dialog button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click();
     })()`);
+    const rail = (name) =>
+      evaluate(
+        `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b=>b.textContent.startsWith(${JSON.stringify(name)})).click()`,
+      );
+    const caseRow = (title) =>
+      `[...document.querySelectorAll('main section button')].find(b=>b.textContent.includes(${JSON.stringify(title)}))`;
+    const showCases = async (title) => {
+      await rail('Cases');
+      await waitFor(() => evaluate(`!!${caseRow(title)}`));
+    };
+    const openCase = async (title) => {
+      await showCases(title);
+      await evaluate(`${caseRow(title)}.click()`);
+    };
     await waitFor(() =>
       evaluate('!!window.supahelp && !!document.querySelector("textarea")'),
     );
@@ -116,9 +130,7 @@ app.whenReady().then(async () => {
         (await evaluate('window.supahelp.getChats()')).value.chats.length,
         0,
       );
-      await evaluate(
-        "[...document.querySelectorAll('button')].find(button=>button.textContent.includes('Double invoice investigation')).click()",
-      );
+      await openCase('Double invoice investigation');
       await waitFor(() =>
         evaluate("document.body.textContent.includes('Later checked finding')"),
       );
@@ -137,6 +149,7 @@ app.whenReady().then(async () => {
           (e) => e.text === 'Human corrected summary',
         ),
       );
+      await showCases('Double invoice investigation');
       await itemAction('Double invoice investigation', 'Remove');
       await waitFor(() => evaluate('!!document.querySelector("dialog[open]")'));
       await confirmRemove('Remove case');
@@ -147,6 +160,7 @@ app.whenReady().then(async () => {
       const resumed = (await evaluate('window.supahelp.getChats()')).value
         .chats[0];
       assert.equal(resumed.title, 'Continue case');
+      await rail('Home');
       await itemAction(resumed.title, 'Remove');
       await waitFor(() => evaluate('!!document.querySelector("dialog[open]")'));
       await confirmRemove('Remove chat');
@@ -210,10 +224,10 @@ app.whenReady().then(async () => {
       );
       assert.equal(
         await evaluate(
-          "[...document.querySelectorAll('aside button')].some(button => button.textContent.trim() === 'New case' && !button.disabled && button.getBoundingClientRect().width > 0)",
+          "[...document.querySelectorAll('aside button')].some(button => button.textContent.trim() === 'New case')",
         ),
-        true,
-        'New case in the sidebar is available alongside the chat suggestion',
+        false,
+        'The Home sidebar offers no New case button',
       );
       await click('Create case');
       await waitFor(async () => (await state()).cases.length === 1);
@@ -239,6 +253,7 @@ app.whenReady().then(async () => {
         (await state()).cases[0].title,
         'Ticket #123 needs investigation',
       );
+      await showCases('Ticket #123 needs investigation');
       await itemAction('Ticket #123 needs investigation', 'Rename');
       await titleEdit(
         'Sidebar case title',
@@ -249,15 +264,21 @@ app.whenReady().then(async () => {
         async () =>
           (await state()).cases[0].title === 'Double invoice investigation',
       );
+      await openCase('Double invoice investigation');
       await waitFor(() =>
         evaluate(
           'document.querySelector(\'button[aria-label="Rename case title"]\')?.textContent.trim()==="Double invoice investigation"',
         ),
       );
+      await showCases('Double invoice investigation');
       await itemAction('Double invoice investigation', 'Remove');
       await waitFor(() => evaluate('!!document.querySelector("dialog[open]")'));
       await confirmRemove('Cancel');
       assert.equal((await state()).cases.length, 1);
+      await openCase('Double invoice investigation');
+      await waitFor(() =>
+        evaluate('!!document.querySelector(\'aside[aria-label^="Case"]\')'),
+      );
       await evaluate(
         'document.querySelector(\'aside[aria-label^="Case"] button[aria-label="Close"]\').click()',
       );
@@ -753,6 +774,7 @@ app.whenReady().then(async () => {
       }
       const existingChatCount = (await evaluate('window.supahelp.getChats()'))
         .value.chats.length;
+      await rail('Home');
       await click('New chat');
       await send('Find exact ticket Zendesk ticket 123');
       await waitFor(() =>
@@ -775,14 +797,7 @@ app.whenReady().then(async () => {
       );
       assert.equal(stale.ok, false);
       assert.equal((await state()).cases[0].ownerId, 'local');
-      await waitFor(() =>
-        evaluate(
-          "[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Double invoice investigation'))",
-        ),
-      );
-      await evaluate(
-        "[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Double invoice investigation')).click()",
-      );
+      await openCase('Double invoice investigation');
       await waitFor(() =>
         evaluate(
           `!!document.querySelector('button[aria-label="Edit entry ${restored.id}"]')`,
@@ -794,14 +809,7 @@ app.whenReady().then(async () => {
       await fillEntry('Uncommitted after context switch');
       await running.accounts.select({ kind: 'personal' });
       await waitFor(() => evaluate('!document.querySelector("dialog[open]")'));
-      await waitFor(() =>
-        evaluate(
-          "[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Double invoice investigation'))",
-        ),
-      );
-      await evaluate(
-        "[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Double invoice investigation')).click()",
-      );
+      await openCase('Double invoice investigation');
       await waitFor(() =>
         evaluate(
           `!!document.querySelector('button[aria-label="Edit entry ${restored.id}"]')`,

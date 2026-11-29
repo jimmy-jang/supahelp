@@ -1,4 +1,4 @@
-import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -32,7 +32,7 @@ import {
 } from '../../integrations/oauth-broker.ts';
 import { oauthAvailable } from '../../integrations/oauth-apps.ts';
 import { ConnectionStore } from '../../platform/connection-store.ts';
-import { ConnectionActions } from './actions.ts';
+import { ConnectionActions, requiresApproval } from './actions.ts';
 
 type Remote = Omit<
   Pick<
@@ -725,6 +725,49 @@ export class Connections {
       });
     const part = result.content.find((part) => part.type === 'text');
     return { preview: part?.type === 'text' ? part.text.slice(0, 2000) : '' };
+  }
+  // Auto run intake: one plain read with no chat, approval or receipt.
+  async readForIntake(
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<CallToolResult> {
+    await this.loaded;
+    const item = this.item(id);
+    const accountGeneration = this.accountContext?.generation();
+    const allowed =
+      !this.accountContext || (await this.accountContext.canUse(item.id));
+    const { epoch, remote, tools } = item;
+    const tool = tools.find((tool) => tool.name === name);
+    args = structuredClone(args);
+    if (
+      !allowed ||
+      item.state !== 'connected' ||
+      !remote ||
+      !tool ||
+      tool.annotations?.readOnlyHint !== true ||
+      requiresApproval(tool) ||
+      JSON.stringify(args).length > 48000 ||
+      !this.validator.getValidator(tool.inputSchema)(args).valid
+    )
+      throw Error('Invalid intake read.');
+    const result = await remote.callTool(name, args, signal);
+    if (
+      accountGeneration !== this.accountContext?.generation() ||
+      epoch !== item.epoch ||
+      tools !== item.tools
+    )
+      throw Error('This connection changed.');
+    return result;
+  }
+  // The Slack team, the connected user (from auth.test) and the allowed channels.
+  slackSource() {
+    const item = this.items.get('slack');
+    const { slackTeam, slackUser, channels } = item?.record.values ?? {};
+    if (item?.state !== 'connected' || !slackTeam || !slackUser || !channels)
+      return;
+    return { team: slackTeam, user: slackUser, channels: channels.split(',') };
   }
   async decide(
     id: string,

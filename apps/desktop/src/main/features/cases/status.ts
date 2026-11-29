@@ -13,7 +13,13 @@ export function liveStatus(
   c: Pick<CaseRecord, 'id' | 'status' | 'chatIds'>,
   live: LiveInputs,
 ): CaseStatus {
-  if (c.status === 'done') return c.status;
+  // Resolved was chosen by a person; the rest belong to Auto run.
+  if (
+    ['done', 'queued', 'running', 'resume', 'handoff', 'dismissed'].includes(
+      c.status,
+    )
+  )
+    return c.status;
   const actions = live.actions.filter(
     (a) => a.source?.caseId === c.id || c.chatIds.includes(a.chatId),
   );

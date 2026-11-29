@@ -160,7 +160,7 @@ app.whenReady().then(async () => {
       ),
       false,
     );
-    await click('Workspace settings');
+    await click('Settings');
     await click('Connections');
     await waitFor(
       `document.querySelector('button[data-tool="zendesk"]')?.matches(':disabled') &&

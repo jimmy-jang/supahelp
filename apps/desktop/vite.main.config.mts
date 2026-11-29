@@ -10,6 +10,8 @@ export default defineConfig(({ mode }) => {
       __SUPAHELP_UPDATE_FEED__: JSON.stringify(
         env.SUPAHELP_UPDATE_FEED?.trim() || '',
       ),
+      // Auto run for signed-out dogfood builds (normally the account flag decides).
+      __SUPAHELP_AUTO_RUN__: JSON.stringify(env.SUPAHELP_AUTO_RUN === '1'),
       __SUPAHELP_ACCOUNT_CONFIG__: JSON.stringify({
         clientId: env.SUPAHELP_WORKOS_CLIENT_ID || '',
         apiBaseUrl: env.SUPAHELP_API_BASE_URL || '',

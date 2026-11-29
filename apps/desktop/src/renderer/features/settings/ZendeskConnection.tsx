@@ -2,14 +2,21 @@ import { useState } from 'react';
 import { Button } from '../../components/Button';
 import { Select } from '../../components/controls';
 import type { CatalogTool } from '../../fixtures/connections';
+import { useAutoRun } from '../cases/CasesView';
 import { Abilities, abilitiesFrom, Card, Group, Note, Row, Tag } from './parts';
-import { useZendesk } from './useZendesk';
+import { reconnectZendesk, useZendesk } from './useZendesk';
 
 // Zendesk's detail page body: workspace sign-in or account, then what it can read and change.
 export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
   const { snapshot, error, setError } = useZendesk();
+  // Reconnect adds the scope Auto run reads views with; nothing else needs it.
+  const autoRun = useAutoRun(0)?.available;
   const [site, setSite] = useState<string>();
-  const [access, setAccess] = useState('Read only');
+  // Starts at the stored access, so a reconnect keeps write access.
+  const [picked, setAccess] = useState<string>();
+  const access =
+    picked ??
+    (snapshot?.setup?.access === 'write' ? 'Read + changes' : 'Read only');
   const [busy, setBusy] = useState(false);
   const connected = snapshot?.state === 'connected';
   const connecting = snapshot?.state === 'connecting';
@@ -18,7 +25,7 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
     setError(undefined);
     try {
       const result = await window.supahelp.connectZendesk({
-        site: (site ?? snapshot?.site ?? '').trim(),
+        site: (site ?? snapshot?.setup?.site ?? snapshot?.site ?? '').trim(),
         access: access === 'Read only' ? 'read' : 'write',
       });
       if (!result.ok) setError(result.error);
@@ -27,6 +34,14 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
     } finally {
       setBusy(false);
     }
+  };
+  const reconnect = async () => {
+    setBusy(true);
+    setError(undefined);
+    // A failed sign-in shows once, as the snapshot's message.
+    const { error } = await reconnectZendesk();
+    if (error) setError(error);
+    setBusy(false);
   };
   const disconnect = async () => {
     try {
@@ -51,6 +66,11 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
                 <Tag>
                   {snapshot.access === 'read' ? 'Read only' : 'Read + changes'}
                 </Tag>
+                {autoRun && (
+                  <Button kind="secondary" disabled={busy} onClick={reconnect}>
+                    Reconnect
+                  </Button>
+                )}
                 <Button kind="ghost" onClick={disconnect}>
                   Disconnect Zendesk
                 </Button>
@@ -89,7 +109,7 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
                   aria-label="Zendesk workspace"
                   placeholder="your-team.zendesk.com"
                   autoComplete="off"
-                  value={site ?? snapshot?.site ?? ''}
+                  value={site ?? snapshot?.setup?.site ?? snapshot?.site ?? ''}
                   onChange={(event) => setSite(event.target.value)}
                   disabled={busy}
                 />
@@ -112,7 +132,14 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
                 <Button
                   type="submit"
                   disabled={
-                    !snapshot || busy || !(site ?? snapshot?.site ?? '').trim()
+                    !snapshot ||
+                    busy ||
+                    !(
+                      site ??
+                      snapshot?.setup?.site ??
+                      snapshot?.site ??
+                      ''
+                    ).trim()
                   }
                 >
                   {snapshot?.state === 'error'

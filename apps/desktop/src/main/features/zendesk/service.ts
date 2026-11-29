@@ -10,7 +10,16 @@ import { ConnectionActions } from '../connections/actions.ts';
 
 type Remote = Pick<
   ZendeskRemote,
-  'connect' | 'listTools' | 'callTool' | 'verify' | 'close' | 'user'
+  | 'connect'
+  | 'listTools'
+  | 'callTool'
+  | 'verify'
+  | 'close'
+  | 'user'
+  | 'listViews'
+  | 'viewTickets'
+  | 'ticketState'
+  | 'customerCommentedSince'
 >;
 type Store = {
   load(): Promise<ZendeskRecord | undefined>;
@@ -125,6 +134,12 @@ export class ZendeskConnector {
       state: this.state,
       access: write ? 'write' : 'read',
       site: this.record.site,
+      ...(this.record.site
+        ? {
+            setup: { site: this.record.site, access: this.record.access },
+            setupBy: this.record.setupBy,
+          }
+        : {}),
       clientId: this.defaultClientId,
       account: this.remote?.user?.name,
       role: this.remote?.user?.role,
@@ -183,6 +198,9 @@ export class ZendeskConnector {
       this.open,
     );
     this.remote = remote;
+    // Read before the await: the account may switch while it runs.
+    const by = this.accountContext?.principal();
+    const generation = this.accountContext?.generation();
     await remote.connect(interactive);
     guard?.();
     if (epoch !== this.epoch) {
@@ -191,6 +209,17 @@ export class ZendeskConnector {
     }
     this.state = 'connected';
     this.message = undefined;
+    // A record saved before setupBy existed: every caller checked that this
+    // account may use the connection, so it is this account's setup, unless
+    // the account changed meanwhile.
+    if (
+      this.record.setupBy === undefined &&
+      this.accountContext &&
+      by !== undefined &&
+      this.accountContext.principal() === by &&
+      this.accountContext.generation() === generation
+    )
+      this.record.setupBy = by;
   }
   async connect(setup: ZendeskSetup, guard?: () => void) {
     await this.loaded;
@@ -214,6 +243,10 @@ export class ZendeskConnector {
       this.record.site = site;
       this.record.clientId = clientId;
       this.record.access = setup.access;
+      // Explicit null for the guest, so it never reads as an older record.
+      this.record.setupBy = this.accountContext
+        ? this.accountContext.principal()
+        : undefined;
       this.state = 'connecting';
       this.publish();
       const epoch = this.epoch;
@@ -235,6 +268,22 @@ export class ZendeskConnector {
       this.connecting = false;
     }
   }
+  // Signs in again with the stored site and access, so a failed or cancelled
+  // attempt never falls back to a blank form or to read-only.
+  async reconnect(guard?: () => void) {
+    await this.loaded;
+    const { site, access, setupBy } = this.record;
+    const context = this.accountContext;
+    // An older record has no setupBy: only the stored owner may reuse it.
+    const mine =
+      !context ||
+      (setupBy === undefined
+        ? await (context.canManage?.() ?? context.canUse())
+        : setupBy === context.principal());
+    if (!site || !mine)
+      throw Error('Connect Zendesk in Settings → Connections.');
+    return this.connect({ site, access }, guard);
+  }
   async disconnect(guard?: () => void) {
     await this.loaded;
     guard?.();
@@ -247,6 +296,7 @@ export class ZendeskConnector {
       actions: this.record.actions,
       site: this.record.site,
       clientId: this.record.clientId,
+      setupBy: this.record.setupBy,
     };
     this.state = 'disconnected';
     this.message = undefined;
@@ -345,6 +395,38 @@ export class ZendeskConnector {
         );
       },
     };
+  }
+  // Auto run intake reads: not model tools, so no chat, approval or receipt.
+  listViews(signal?: AbortSignal) {
+    return this.intake((remote) => remote.listViews(signal));
+  }
+  viewTickets(id: number, signal?: AbortSignal) {
+    return this.intake((remote) => remote.viewTickets(id, signal));
+  }
+  ticketState(id: number, signal?: AbortSignal) {
+    return this.intake((remote) => remote.ticketState(id, signal));
+  }
+  customerCommentedSince(id: number, since: string, signal?: AbortSignal) {
+    return this.intake((remote) =>
+      remote.customerCommentedSince(id, since, signal),
+    );
+  }
+  private async intake<T>(read: (remote: Remote) => Promise<T>) {
+    const accountGeneration = this.accountContext?.generation();
+    if (this.accountContext && !(await this.accountContext.canUse()))
+      throw Error('Zendesk is not connected.');
+    await this.loaded;
+    const remote = this.remote;
+    if (this.state !== 'connected' || !remote)
+      throw Error('Zendesk is not connected.');
+    const epoch = this.epoch;
+    const value = await this.authorized(remote, epoch, () => read(remote));
+    if (
+      accountGeneration !== this.accountContext?.generation() ||
+      epoch !== this.epoch
+    )
+      throw Error('Zendesk disconnected or the request was cancelled.');
+    return value;
   }
   async close() {
     await this.loaded;

@@ -54,8 +54,6 @@ export type Change = {
   after?: Entry | Section;
 };
 
-// Drag a case row from the sidebar onto the composer to attach it.
-export const CASE_DRAG_TYPE = 'application/x-supahelp-case';
 // Pasting this link into the composer attaches the case (preview format).
 export const caseLink = (n: number) => `supahelp://case/${n}`;
 

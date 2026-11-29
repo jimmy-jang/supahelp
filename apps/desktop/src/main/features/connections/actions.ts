@@ -26,6 +26,11 @@ export const requiresApproval = (tool: Tool) =>
   tool.annotations?.readOnlyHint !== true ||
   (MONEY.test(tool.name) && !READ_VERB.test(tool.name));
 
+// Chats an Auto run controls: no tool that needs approval runs there.
+// ponytail: a module set for the 3 construction sites (zendesk, linear,
+// connections); move it to a constructor option if a 4th appears.
+export const readOnlyChats = new Set<string>();
+
 export class ConnectionActions {
   private label: string | (() => string);
   private get name() {
@@ -140,6 +145,18 @@ export class ConnectionActions {
     pending?: (id: string) => void,
   ) {
     signal?.throwIfAborted();
+    // A result, not a throw: connectorAgent replaces thrown errors with
+    // generic text, and the model needs this one.
+    if (readOnlyChats.has(chatId) && requiresApproval(tool))
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text' as const,
+            text: 'Auto run can only read. Note this for the person in the hand-off.',
+          },
+        ],
+      };
     active();
     const args = structuredClone(supplied);
     if (

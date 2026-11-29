@@ -1,5 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { chmod, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import type {
+  CaseEventKind,
+  Handoff,
+  RequestKey,
+  RunLogItem,
+} from '@supahelp/contracts/auto-run';
 import type {
   CaseChange,
   CaseEntry,
@@ -195,7 +202,7 @@ export class CaseStore {
           .run(PERSONAL);
         this.db.exec('PRAGMA user_version = 2');
       });
-    else if (user_version > 5)
+    else if (user_version > 6)
       throw Error('This case database is from a newer Supahelp.');
     this.schemaVersion = user_version || 2;
     if (
@@ -398,7 +405,7 @@ export class CaseStore {
 
   preparePlaybooks() {
     if (!this.ready) throw Error('case-masking-required');
-    if (this.schemaVersion >= 5) return;
+    if (this.schemaVersion >= 6) return;
     this.transaction(() => {
       if (this.schemaVersion < 3)
         this.db
@@ -409,35 +416,239 @@ export class CaseStore {
         this.db.exec(
           'CREATE TABLE pilot_metrics (id INTEGER PRIMARY KEY CHECK(id = 1), value TEXT NOT NULL)',
         );
-      for (const row of this.db
-        .prepare('SELECT id, value FROM playbooks')
-        .all()) {
-        const record = JSON.parse(String(row.value));
-        if (record.draft) record.draft = markdownPlaybook(record.draft);
-        if (record.published)
-          record.published = markdownPlaybook(record.published);
-        if (record.history)
-          record.history = record.history.map(
-            (h: { at: string; content: unknown }) => ({
-              ...h,
-              content: markdownPlaybook(h.content),
-            }),
+      if (this.schemaVersion < 5)
+        for (const row of this.db
+          .prepare('SELECT id, value FROM playbooks')
+          .all()) {
+          const record = JSON.parse(String(row.value));
+          if (record.draft) record.draft = markdownPlaybook(record.draft);
+          if (record.published)
+            record.published = markdownPlaybook(record.published);
+          if (record.history)
+            record.history = record.history.map(
+              (h: { at: string; content: unknown }) => ({
+                ...h,
+                content: markdownPlaybook(h.content),
+              }),
+            );
+          this.db
+            .prepare('UPDATE playbooks SET value = ? WHERE id = ?')
+            .run(JSON.stringify(record), row.id);
+        }
+      if (this.schemaVersion < 6)
+        this.db.exec(`
+          ALTER TABLE cases ADD COLUMN from_source INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE cases ADD COLUMN request_key TEXT;
+          ALTER TABLE cases ADD COLUMN run_started_at TEXT;
+          ALTER TABLE cases ADD COLUMN handoff TEXT;
+          ALTER TABLE cases ADD COLUMN run_log TEXT;
+          CREATE UNIQUE INDEX cases_request_key ON cases(workspace_id, request_key)
+            WHERE request_key IS NOT NULL;
+          CREATE TABLE case_events (
+            id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id),
+            kind TEXT NOT NULL, actor TEXT, at TEXT NOT NULL
           );
-        this.db
-          .prepare('UPDATE playbooks SET value = ? WHERE id = ?')
-          .run(JSON.stringify(record), row.id);
-      }
-      this.db.exec('PRAGMA user_version = 5');
+          CREATE INDEX case_events_at ON case_events(at);
+          CREATE TABLE auto_run_cursors (source TEXT PRIMARY KEY, checked_at TEXT NOT NULL);
+          CREATE TABLE auto_run_seen (
+            source TEXT NOT NULL, ticket_id INTEGER NOT NULL,
+            PRIMARY KEY (source, ticket_id)
+          );
+        `);
+      this.db.exec('PRAGMA user_version = 6');
     });
-    this.schemaVersion = 5;
+    this.schemaVersion = 6;
   }
   setResolved(caseId: string, done: boolean, at: string) {
-    this.setStatus(caseId, done ? 'done' : 'inv', at);
+    this.setStatus(caseId, done ? 'done' : 'inv', at, {
+      kind: done ? 'resolved' : 'reopened',
+    });
   }
-  setStatus(caseId: string, status: CaseRecord['status'], at: string) {
+  setStatus(
+    caseId: string,
+    status: CaseRecord['status'],
+    at: string,
+    event?: { kind: CaseEventKind; actor?: string },
+  ) {
+    // Only events need schema 6; a plain status write works before it.
+    if (event) this.preparePlaybooks();
+    this.transaction(() => {
+      this.db
+        .prepare('UPDATE cases SET status = ?, updated_at = ? WHERE id = ?')
+        .run(status, at, caseId);
+      if (event) this.addEvent(caseId, event.kind, at, event.actor);
+    });
+  }
+  private addEvent(
+    caseId: string,
+    kind: CaseEventKind,
+    at: string,
+    actor?: string,
+  ) {
     this.db
-      .prepare('UPDATE cases SET status = ?, updated_at = ? WHERE id = ?')
-      .run(status, at, caseId);
+      .prepare(
+        'INSERT INTO case_events (id, case_id, kind, actor, at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run(randomUUID(), caseId, kind, actor ?? null, at);
+  }
+
+  // Stores a request from a watched source. False when its key has a case.
+  insertRequestCase(c: {
+    id: string;
+    title: string;
+    ticket: string;
+    requestKey: RequestKey;
+    text: string;
+    at: string;
+  }): boolean {
+    this.preparePlaybooks();
+    return this.transaction(() => {
+      const { changes } = this.db
+        .prepare(
+          `INSERT INTO cases (id, workspace_id, number, title, status, owner_id,
+            ticket, customer_name, created_at, updated_at, from_source, request_key)
+           VALUES (?, ?, ?, ?, 'new', 'local', ?, '', ?, ?, 1, ?)
+           ON CONFLICT (workspace_id, request_key) WHERE request_key IS NOT NULL
+           DO NOTHING`,
+        )
+        .run(
+          c.id,
+          PERSONAL,
+          this.nextNumber(PERSONAL),
+          c.title,
+          c.ticket,
+          c.at,
+          c.at,
+          c.requestKey,
+        );
+      if (!changes) return false;
+      this.db
+        .prepare(
+          `INSERT INTO entries (id, case_id, section, kind, label, text, position,
+            version, author_id, updated_at, system_owned)
+           VALUES (?, ?, 'problem', 'row', 'Reported', ?, 1, 1, 'local', ?, 1)`,
+        )
+        .run(randomUUID(), c.id, c.text, c.at);
+      this.addEvent(c.id, 'received', c.at);
+      return true;
+    });
+  }
+  // Omitted fields keep their stored value; null clears one.
+  setRun(
+    caseId: string,
+    run: {
+      startedAt?: string | null;
+      handoff?: Handoff | null;
+      log?: RunLogItem[] | null;
+    },
+  ) {
+    this.preparePlaybooks();
+    const columns = Object.entries({
+      run_started_at: run.startedAt,
+      handoff: run.handoff && JSON.stringify(run.handoff),
+      run_log: run.log && JSON.stringify(run.log),
+    }).filter((c): c is [string, string | null] => c[1] !== undefined);
+    if (!columns.length) return;
+    this.db
+      .prepare(
+        `UPDATE cases SET ${columns.map(([name]) => `${name} = ?`).join(', ')} WHERE id = ?`,
+      )
+      .run(...columns.map(([, value]) => value), caseId);
+  }
+  // Includes deleted cases: a deleted request must not be imported again.
+  caseIdForRequest(requestKey: RequestKey): string | undefined {
+    this.preparePlaybooks();
+    const row = this.db
+      .prepare(
+        'SELECT id FROM cases WHERE workspace_id = ? AND request_key = ?',
+      )
+      .get(PERSONAL, requestKey);
+    return opt(row?.id);
+  }
+  requestKey(caseId: string): RequestKey | undefined {
+    this.preparePlaybooks();
+    const row = this.db
+      .prepare('SELECT request_key FROM cases WHERE id = ?')
+      .get(caseId);
+    return opt(row?.request_key) as RequestKey | undefined;
+  }
+  // Queued and running cases, in the order Run was clicked.
+  runCases(): string[] {
+    // Before schema 6 no case has run; launch does not migrate for this.
+    if (!this.ready || this.schemaVersion < 6) return [];
+    return this.db
+      .prepare(
+        `SELECT id FROM cases c
+         WHERE workspace_id = ? AND deleted_at IS NULL AND status IN ('queued', 'running')
+         ORDER BY (SELECT MAX(rowid) FROM case_events e WHERE e.case_id = c.id AND e.kind = 'run'), rowid`,
+      )
+      .all(PERSONAL)
+      .map((r) => String(r.id));
+  }
+  // `from` is included, `to` is not. Oldest first. A removed case has none.
+  events(
+    from: string,
+    to: string,
+  ): { caseId: string; kind: CaseEventKind; at: string }[] {
+    this.preparePlaybooks();
+    return this.db
+      .prepare(
+        `SELECT e.case_id, e.kind, e.at FROM case_events e
+         JOIN cases c ON c.id = e.case_id
+         WHERE c.deleted_at IS NULL AND e.at >= ? AND e.at < ?
+         ORDER BY e.at, e.rowid`,
+      )
+      .all(from, to)
+      .map((r) => ({
+        caseId: String(r.case_id),
+        kind: r.kind as CaseEventKind,
+        at: String(r.at),
+      }));
+  }
+  cursor(source: string): string | undefined {
+    this.preparePlaybooks();
+    const row = this.db
+      .prepare('SELECT checked_at FROM auto_run_cursors WHERE source = ?')
+      .get(source);
+    return opt(row?.checked_at);
+  }
+  setCursor(source: string, at: string) {
+    this.preparePlaybooks();
+    this.db
+      .prepare(
+        `INSERT INTO auto_run_cursors (source, checked_at) VALUES (?, ?)
+         ON CONFLICT (source) DO UPDATE SET checked_at = excluded.checked_at`,
+      )
+      .run(source, at);
+  }
+  // Tickets a watched view has already shown.
+  seen(source: string): Set<number> {
+    this.preparePlaybooks();
+    return new Set(
+      this.db
+        .prepare('SELECT ticket_id FROM auto_run_seen WHERE source = ?')
+        .all(source)
+        .map((r) => Number(r.ticket_id)),
+    );
+  }
+  markSeen(source: string, ticketIds: number[]) {
+    this.preparePlaybooks();
+    const insert = this.db.prepare(
+      'INSERT OR IGNORE INTO auto_run_seen (source, ticket_id) VALUES (?, ?)',
+    );
+    this.transaction(() => {
+      for (const id of ticketIds) insert.run(source, id);
+    });
+  }
+  // A source added again starts like a new one.
+  forgetSources(sources: string[]) {
+    this.preparePlaybooks();
+    this.transaction(() => {
+      for (const table of ['auto_run_cursors', 'auto_run_seen']) {
+        const remove = this.db.prepare(`DELETE FROM ${table} WHERE source = ?`);
+        for (const source of sources) remove.run(source);
+      }
+    });
   }
   linkChat(caseId: string, chatId: string, at: string) {
     this.db
@@ -659,6 +870,15 @@ export class CaseStore {
         number: Number(c.number),
         title: String(c.title),
         status: c.status as CaseRecord['status'],
+        // Absent, not undefined, on other cases and before schema 6.
+        ...(c.from_source ? { fromSource: true as const } : {}),
+        ...(c.run_started_at ? { runStartedAt: String(c.run_started_at) } : {}),
+        ...(c.handoff
+          ? { handoff: JSON.parse(String(c.handoff)) as Handoff }
+          : {}),
+        ...(c.run_log
+          ? { runLog: JSON.parse(String(c.run_log)) as RunLogItem[] }
+          : {}),
         ownerId: String(c.owner_id),
         contributorIds: JSON.parse(String(c.contributor_ids ?? '[]')),
         ticket: String(c.ticket),
@@ -699,6 +919,15 @@ export class CaseStore {
     return row?.case_id;
   }
 
+  private nextNumber(workspaceId: string): number {
+    const { next } = this.db
+      .prepare(
+        'SELECT COALESCE(MAX(number), 0) + 1 AS next FROM cases WHERE workspace_id = ?',
+      )
+      .get(workspaceId) as { next: number };
+    return next;
+  }
+
   // Inserts a case with the next number in its workspace and links the chat.
   insertCase(c: {
     id: string;
@@ -709,14 +938,13 @@ export class CaseStore {
     issue?: string;
     chatId: string;
     at: string;
+    // Needs schema 6: look the key up first, outside any transaction.
+    requestKey?: RequestKey;
   }): number {
-    if (!this.ready) throw Error('case-masking-required');
+    // The 'received' event needs schema 6; migrate outside the transaction.
+    this.preparePlaybooks();
     return this.transaction(() => {
-      const { next } = this.db
-        .prepare(
-          'SELECT COALESCE(MAX(number), 0) + 1 AS next FROM cases WHERE workspace_id = ?',
-        )
-        .get(c.workspaceId) as { next: number };
+      const next = this.nextNumber(c.workspaceId);
       this.db
         .prepare(
           `INSERT INTO cases (id, workspace_id, number, title, status, owner_id,
@@ -734,11 +962,16 @@ export class CaseStore {
           c.at,
           c.at,
         );
+      if (c.requestKey)
+        this.db
+          .prepare('UPDATE cases SET request_key = ? WHERE id = ?')
+          .run(c.requestKey, c.id);
       this.db
         .prepare(
           'INSERT INTO chat_links (chat_id, case_id, attached_at) VALUES (?, ?, ?)',
         )
         .run(c.chatId, c.id, c.at);
+      this.addEvent(c.id, 'received', c.at);
       return next;
     });
   }

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Handoff } from '../../../contracts/auto-run';
 import type { CaseUpdate } from '../../../contracts/cases';
 import type { PlaybookChatAction } from '../../../contracts/playbooks';
 import type {
@@ -12,6 +13,26 @@ import type {
 } from '../../../contracts/chat';
 import { checkedTitle } from '../../../contracts/titles.ts';
 import type { ChatStore } from '../../platform/chat-store';
+import { readOnlyChats } from '../connections/actions.ts';
+
+type ChatProvider = {
+  open(
+    options?: ChatOptions,
+    chatId?: string,
+    run?: { handOff(h: Handoff): Promise<void> },
+  ): ChatSession;
+  cancelTools?(chatId: string): void;
+  caseForChat?(chatId: string): string | undefined;
+  freshTools?(chatId: string): boolean;
+  /** Links a chat to a case the current person may use, or throws. */
+  linkCase?(chatId: string, caseId: string): void;
+};
+type Turn = {
+  controller: AbortController;
+  done: Promise<void>;
+  background: boolean;
+  error?: unknown;
+};
 
 export type ChatOutput =
   | { type: 'text'; text: string }
@@ -81,6 +102,8 @@ const errors: Record<string, string> = {
     'OpenAI authentication failed. Check your selected connection in Models settings.',
   'codex-failure':
     'OpenAI could not finish this reply. Check your connection, balance and usage limits, then start a new chat.',
+  'codex-limit':
+    'Your OpenAI usage or rate limit has been reached. Try again after it resets.',
   'codex-isolation':
     'ChatGPT loaded capabilities outside this chat’s permissions. This session was stopped.',
   'invalid-model': 'Choose an available model in Models settings.',
@@ -95,13 +118,14 @@ export function publicChatError(error: unknown): string {
   );
 }
 
+/** True for text that is already a public message, not a provider's code. */
+export const isPublicChatError = (text: string) =>
+  Object.values(errors).includes(text);
+
 export class ChatService {
   private chats = new Map<string, Conversation>();
   private sessions = new Map<string, ChatSession>();
-  private turns = new Map<
-    string,
-    { controller: AbortController; done: Promise<void> }
-  >();
+  private turns = new Map<string, Turn>();
   private approvals = new Map<
     string,
     { request: FileApproval; settle(approved: boolean): void }[]
@@ -110,21 +134,11 @@ export class ChatService {
   private publishTimer?: ReturnType<typeof setTimeout>;
   private dirty = new Set<Conversation>();
   private store?: Pick<ChatStore, 'list' | 'put' | 'remove'>;
-  private provider: {
-    open(options?: ChatOptions, chatId?: string): ChatSession;
-    cancelTools?(chatId: string): void;
-    caseForChat?(chatId: string): string | undefined;
-    freshTools?(chatId: string): boolean;
-  };
+  private provider: ChatProvider;
   private changed: (snapshot: ChatSnapshot) => void;
 
   constructor(
-    provider: {
-      open(options?: ChatOptions, chatId?: string): ChatSession;
-      cancelTools?(chatId: string): void;
-      caseForChat?(chatId: string): string | undefined;
-      freshTools?(chatId: string): boolean;
-    },
+    provider: ChatProvider,
     changed: (snapshot: ChatSnapshot) => void,
     store?: Pick<ChatStore, 'list' | 'put' | 'remove'>,
   ) {
@@ -200,12 +214,14 @@ export class ChatService {
       throw Error('chat-storage');
     }
     this.refreshTools(id);
+    readOnlyChats.delete(id);
     this.dirty.delete(chat);
     this.chats.delete(id);
     this.publish();
   }
   createLocalChat(title = 'Continue case', playbookId?: string) {
-    if (this.chats.size >= 50) throw Error('chat-limit');
+    if ([...this.chats.values()].filter((chat) => !chat.autoRun).length >= 50)
+      throw Error('chat-limit');
     const id = randomUUID();
     this.chats.set(id, {
       id,
@@ -255,7 +271,13 @@ export class ChatService {
       (typeof input.chatId !== 'string' || !this.chats.has(input.chatId))
     )
       throw Error('unknown-chat');
-    if (!input.chatId && this.sessions.size >= 5) throw Error('session-limit');
+    if (
+      !input.chatId &&
+      // Run chats never count, running or finished; a chat a person took over does.
+      [...this.sessions.keys()].filter((id) => !readOnlyChats.has(id)).length >=
+        5
+    )
+      throw Error('session-limit');
     const id = input.chatId ?? randomUUID();
     if (this.turns.has(id)) throw Error('reply-running');
     const chat = this.chats.get(id) ?? {
@@ -269,6 +291,12 @@ export class ChatService {
       chat.messages.filter((message) => message.role !== 'case').length >= 100
     )
       throw Error('chat-limit');
+    // A person writing takes the chat back from Auto run: its next session
+    // gets the normal tools and approvals.
+    if (readOnlyChats.delete(id)) {
+      this.sessions.get(id)?.close();
+      this.sessions.delete(id);
+    }
     const options = input.options ?? chat.options;
     let session = this.sessions.get(id);
     const text = input.text.trim() ? input.text : '';
@@ -288,6 +316,81 @@ export class ChatService {
     if (options) chat.options = structuredClone(options);
     this.sessions.set(id, session);
     this.chats.set(id, chat);
+    this.start(chat, session, prompt, files, text);
+    return id;
+  }
+
+  /**
+   * Starts an Auto run turn in a new read-only chat linked to the case. Only
+   * the model choice is used from `options`: never a project folder or the
+   * confirmation setting. `done` rejects with the provider's own Error (such
+   * as 'claude-limit'), or Error('reply-stopped') when the turn was stopped.
+   */
+  startBackground(input: {
+    text: string;
+    options: ChatOptions;
+    caseId: string;
+    handOff(h: Handoff): Promise<void>;
+    // Each tool call the model starts.
+    step?(server: string, tool: string): void;
+  }): { id: string; done: Promise<void> } {
+    const { text, options: requested = {} } = input;
+    if (typeof text !== 'string' || !text.trim() || text.length > 12000)
+      throw Error('invalid-message');
+    if (!this.provider.linkCase) throw Error('unknown-case');
+    const options: ChatOptions = {
+      ...(requested.selection ? { selection: requested.selection } : {}),
+      ...(requested.effort ? { effort: requested.effort } : {}),
+    };
+    const id = randomUUID();
+    // Before any tool exists for this chat.
+    readOnlyChats.add(id);
+    try {
+      this.provider.linkCase(id, input.caseId);
+    } catch (error) {
+      readOnlyChats.delete(id);
+      throw error;
+    }
+    const chat: Conversation = {
+      id,
+      title: text.trim().slice(0, 48),
+      messages: [],
+      status: 'idle',
+      model: 'Connecting…',
+      autoRun: true,
+      options,
+    };
+    this.chats.set(id, chat);
+    const session = this.provider.open(options, id, { handOff: input.handOff });
+    this.sessions.set(id, session);
+    const turn = this.start(
+      chat,
+      session,
+      text,
+      [],
+      text,
+      input.step ?? (() => {}),
+    );
+    return {
+      id,
+      done: turn.done.then(() => {
+        if (turn.controller.signal.aborted) throw Error('reply-stopped');
+        if (turn.error) throw turn.error;
+      }),
+    };
+  }
+
+  private start(
+    chat: Conversation,
+    session: ChatSession,
+    prompt: string,
+    files: ChatFile[],
+    text: string,
+    // Set for an Auto run turn.
+    step?: (server: string, tool: string) => void,
+  ) {
+    const id = chat.id;
+    const background = !!step;
     chat.messages.push(
       {
         role: 'user',
@@ -300,32 +403,36 @@ export class ChatService {
     delete chat.notice;
     const controller = new AbortController();
     // Reserve before the async iterator can publish or accept a second send.
-    const turn = { controller, done: Promise.resolve() };
+    const turn: Turn = { controller, done: Promise.resolve(), background };
     this.turns.set(id, turn);
     this.publish(chat);
-    turn.done = this.run(
-      chat,
-      session,
-      controller,
-      prompt,
-      files,
-      text,
-    ).finally(() => {
-      if (this.turns.get(id) === turn) this.turns.delete(id);
-      // Copy: settle() removes entries from this queue.
-      for (const pending of this.approvals.get(id)?.slice() ?? [])
-        pending.settle(false);
-      chat.status = 'idle';
-      delete chat.step;
-      if (this.provider.caseForChat?.(id) || this.provider.freshTools?.(id)) {
-        session.close();
-        if (this.sessions.get(id) === session) this.sessions.delete(id);
-      }
-      this.publish(chat);
-    });
-    return id;
+    turn.done = this.run(chat, session, controller, prompt, files, text, step)
+      .then((error) => {
+        turn.error = error;
+      })
+      .finally(() => {
+        if (this.turns.get(id) === turn) this.turns.delete(id);
+        // Copy: settle() removes entries from this queue.
+        for (const pending of this.approvals.get(id)?.slice() ?? [])
+          pending.settle(false);
+        chat.status = 'idle';
+        delete chat.step;
+        // A run's session always closes: after an account switch its case
+        // lookup reads the next database and finds nothing.
+        if (
+          background ||
+          this.provider.caseForChat?.(id) ||
+          this.provider.freshTools?.(id)
+        ) {
+          session.close();
+          if (this.sessions.get(id) === session) this.sessions.delete(id);
+        }
+        this.publish(chat);
+      });
+    return turn;
   }
 
+  /** Resolves with the reply's error, if it failed and was not stopped. */
   private async run(
     chat: Conversation,
     session: ChatSession,
@@ -333,7 +440,8 @@ export class ChatService {
     prompt: string,
     files: ChatFile[],
     userText: string,
-  ) {
+    step?: (server: string, tool: string) => void,
+  ): Promise<unknown> {
     const response = chat.messages.at(-1)!;
     try {
       for await (const output of session.reply(
@@ -344,9 +452,10 @@ export class ChatService {
       )) {
         if (controller.signal.aborted) break;
         if (output.type === 'model') chat.model = output.model;
-        else if (output.type === 'step')
+        else if (output.type === 'step') {
           chat.step = { server: output.server, tool: output.tool };
-        else {
+          step?.(output.server, output.tool);
+        } else {
           if (response.text.length + output.text.length > 128000)
             throw Error('chat-limit');
           response.text += output.text;
@@ -356,7 +465,10 @@ export class ChatService {
       }
     } catch (error) {
       session.close();
-      if (!controller.signal.aborted) chat.error = publicChatError(error);
+      if (!controller.signal.aborted) {
+        chat.error = publicChatError(error);
+        return error;
+      }
     } finally {
       if (controller.signal.aborted) chat.notice = 'Reply stopped.';
     }
@@ -419,7 +531,12 @@ export class ChatService {
   ) {
     const chat = this.chats.get(chatId);
     const turn = this.turns.get(chatId);
-    if (!chat || !turn || turn.controller.signal.aborted)
+    if (
+      !chat ||
+      !turn ||
+      turn.controller.signal.aborted ||
+      readOnlyChats.has(chatId)
+    )
       throw Error('case-turn-ended');
     chat.resolutionReview = review;
     this.publish(chat);
@@ -443,7 +560,12 @@ export class ChatService {
   ): Promise<boolean> {
     const chat = this.chats.get(chatId),
       turn = this.turns.get(chatId);
-    if (!chat || !turn || turn.controller.signal.aborted)
+    if (
+      !chat ||
+      !turn ||
+      turn.controller.signal.aborted ||
+      readOnlyChats.has(chatId)
+    )
       return Promise.resolve(false);
     const signal = turn.controller.signal;
     const entry = {
@@ -483,7 +605,12 @@ export class ChatService {
   offerPlaybookAction(chatId: string, action: PlaybookChatAction) {
     const chat = this.chats.get(chatId),
       turn = this.turns.get(chatId);
-    if (!chat || !turn || turn.controller.signal.aborted)
+    if (
+      !chat ||
+      !turn ||
+      turn.controller.signal.aborted ||
+      readOnlyChats.has(chatId)
+    )
       throw Error('case-turn-ended');
     chat.playbookAction = action;
     if (action.kind === 'saved') chat.playbookFocusId = action.playbookId;
@@ -543,24 +670,28 @@ export class ChatService {
     }
   }
 
+  /** Without an id, a running Auto run turn keeps its session. */
   refreshTools(chatId?: string) {
     for (const [id, session] of this.sessions) {
-      if (chatId && chatId !== id) continue;
+      if (chatId ? chatId !== id : this.turns.get(id)?.background) continue;
       this.stop(id);
       session.close();
       this.sessions.delete(id);
     }
   }
 
-  async close() {
-    const turns = this.turns;
-    const sessions = this.sessions;
-    this.turns = new Map();
-    this.sessions = new Map();
-    for (const turn of turns.values()) turn.controller.abort();
-    for (const session of sessions.values()) session.close();
+  /** Stops every turn; `keepBackground` (window close) keeps running Auto run turns. */
+  async close({ keepBackground = false } = {}) {
+    const kept = (id: string) =>
+      keepBackground && !!this.turns.get(id)?.background;
+    const turns = [...this.turns].filter(([id]) => !kept(id));
+    const sessions = [...this.sessions].filter(([id]) => !kept(id));
+    for (const [id] of turns) this.turns.delete(id);
+    for (const [id] of sessions) this.sessions.delete(id);
+    for (const [, turn] of turns) turn.controller.abort();
+    for (const [, session] of sessions) session.close();
     this.publish();
-    await Promise.allSettled([...turns.values()].map((turn) => turn.done));
+    await Promise.allSettled(turns.map(([, turn]) => turn.done));
   }
 
   private schedulePublish(chat: Conversation) {

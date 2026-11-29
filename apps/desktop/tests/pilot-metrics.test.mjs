@@ -106,6 +106,8 @@ test('human corrections and their Undo do not change the approved AI counts', as
 test('pilot opt-in excludes legacy records and survives restart; finish/reset never mutate source records', async (t) => {
   const s = await setup(t),
     old = await s.create('old');
+  // Migrate first: new columns are not record changes.
+  s.store.preparePlaybooks();
   const before = s.store.rows();
   assert.equal(s.metrics.get(s.op()).state, 'off');
   s.metrics.start(s.op());
@@ -259,7 +261,7 @@ test('v4 creation rolls back, preserves v3 data and used Playbook projection, an
   assert.throws(() => s.metrics.start(s.op()));
   assert.equal(
     s.sql((db) => db.prepare('PRAGMA user_version').get().user_version),
-    5,
+    6,
   );
   assert.deepEqual(s.store.rows(), before);
   s.sql((db) =>
@@ -270,7 +272,7 @@ test('v4 creation rolls back, preserves v3 data and used Playbook projection, an
   s.metrics.start(s.op());
   assert.equal(
     s.sql((db) => db.prepare('PRAGMA user_version').get().user_version),
-    5,
+    6,
   );
   const id = await s.create('case'),
     p = await s.books.save(
@@ -306,7 +308,7 @@ test('interruption before Start or Finish commit leaves the previous schema/obse
   assert.throws(() => s.metrics.start(s.op()), /interrupted/);
   assert.equal(
     s.sql((db) => db.prepare('PRAGMA user_version').get().user_version),
-    5,
+    6,
   );
   assert.equal(
     s.sql(
@@ -385,7 +387,7 @@ test('exact 24h Undo is included and reversed clocks, extra export fields and un
   }
   s.metrics.delete(s.op());
   s.cases.close();
-  s.sql((db) => db.exec('PRAGMA user_version = 6'));
+  s.sql((db) => db.exec('PRAGMA user_version = 7'));
   assert.throws(() => new CaseStore(s.file), /newer Supahelp/);
 });
 

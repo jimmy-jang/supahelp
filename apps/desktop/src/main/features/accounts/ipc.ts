@@ -219,6 +219,7 @@ export function scopedFeatureIpc(
     'linear:connect',
     'linear:disconnect',
     'zendesk:connect',
+    'zendesk:reconnect',
     'zendesk:disconnect',
     'connections:connect',
     'connections:disconnect',
@@ -333,6 +334,7 @@ export function scopedFeatureIpc(
                 'claude:sign-in',
                 'linear:connect',
                 'zendesk:connect',
+                'zendesk:reconnect',
                 'connections:connect',
               ].includes(channel)
             ) {

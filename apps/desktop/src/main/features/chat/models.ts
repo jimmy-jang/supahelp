@@ -1,3 +1,4 @@
+import type { Handoff } from '../../../contracts/auto-run';
 import type { CaseUpdate } from '../../../contracts/cases';
 import type {
   ChatOptions,
@@ -345,6 +346,15 @@ export class ChatModels {
   caseForChat(chatId: string) {
     return this.cases?.caseForChat(chatId);
   }
+  /** linkChat reads the case first, so only a case this person may use links. */
+  linkCase(chatId: string, caseId: string) {
+    const cases = this.cases;
+    if (!cases) throw Error('unknown-case');
+    cases.linkChat(caseId, chatId, {
+      context: cases.context(),
+      signal: cases.operationSignal(),
+    });
+  }
 
   cancelMasking(provider?: ProviderId) {
     this.documents.cancel(provider);
@@ -357,7 +367,20 @@ export class ChatModels {
   ) {
     return this.documents.draftDocument(kind, data, selection, signal);
   }
-  open(options: ChatOptions = {}, chatId?: string): ChatSession {
+  /**
+   * `run` marks an Auto run session: read tools only, no resolution offer, no
+   * Playbook management, no file approvals and no project folder.
+   */
+  open(
+    options: ChatOptions = {},
+    chatId?: string,
+    run?: { handOff(h: Handoff): Promise<void> },
+  ): ChatSession {
+    if (run)
+      options = {
+        ...(options.selection ? { selection: options.selection } : {}),
+        ...(options.effort ? { effort: options.effort } : {}),
+      };
     const accountContext = this.accountContext,
       originGeneration = accountContext?.generation(),
       contextAbort = new AbortController();
@@ -424,7 +447,7 @@ export class ChatModels {
             return currentTurn.signal;
           };
           if (cases && originContext && currentTurn) {
-            const resolution = this.resolution;
+            const resolution = run ? undefined : this.resolution;
             const agent = caseAgent(
               cases,
               chatId,
@@ -445,6 +468,7 @@ export class ChatModels {
                 offer: (draft) =>
                   resolution.chats.offerResolutionReview(chatId, draft),
               },
+              run,
             );
             if (agent)
               connections.push(
@@ -466,13 +490,16 @@ export class ChatModels {
                 },
                 guard: check,
               },
-              this.playbookChats && {
-                focus: () => this.playbookChats?.playbookFocus(chatId),
-                caseId: () => cases?.caseForChat(chatId),
-                userText: () => currentTurn?.userText ?? '',
-                offer: (action) =>
-                  this.playbookChats!.offerPlaybookAction(chatId, action),
-              },
+              run || !this.playbookChats
+                ? undefined
+                : {
+                    focus: () => this.playbookChats?.playbookFocus(chatId),
+                    caseId: () => cases?.caseForChat(chatId),
+                    userText: () => currentTurn?.userText ?? '',
+                    offer: (action) =>
+                      this.playbookChats!.offerPlaybookAction(chatId, action),
+                  },
+              !!run,
             );
             if (agent)
               connections.push(
@@ -527,7 +554,7 @@ export class ChatModels {
               options,
               connections,
               undefined,
-              chatId && this.playbookChats
+              chatId && this.playbookChats && !run
                 ? (request) =>
                     this.playbookChats!.requestFileApproval(chatId, request)
                 : undefined,

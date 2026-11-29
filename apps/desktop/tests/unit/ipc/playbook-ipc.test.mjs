@@ -77,6 +77,7 @@ test('document IPC rejects hostile senders/fields and resumes a retained case wi
         opened.push(url);
       },
     },
+    () => true,
   );
   t.after(async () => {
     await chats.close();
@@ -127,6 +128,39 @@ test('document IPC rejects hostile senders/fields and resumes a retained case wi
     (await call('cases:resume', { context, caseId: id })).value,
     resumed.value,
   );
+  // A source case that has not run has no chat: opening it makes none, and a
+  // person cannot bring one to it.
+  const op = () => caseOperation(context);
+  const { caseId: request } = await cases.intake(
+    {
+      requestKey: 'zd:acme:48213',
+      title: 'Charged twice',
+      ticket: 'ZD #48213',
+      text: 'I was charged twice.',
+      receivedAt: '2026-11-29T09:00:00Z',
+    },
+    op(),
+  );
+  const chatCount = () => chats.snapshot().chats.length,
+    before = chatCount();
+  assert.deepEqual(await call('cases:resume', { context, caseId: request }), {
+    ok: true,
+    value: null,
+  });
+  for (const [name, input] of [
+    ['chat:create', { text: 'Hi', caseId: request, playbookIds: [] }],
+    ['chat:attachCase', { chatId: resumed.value, caseId: request }],
+  ])
+    assert.equal((await call(name, { context, ...input })).ok, false, name);
+  assert.equal(chatCount(), before);
+  assert.deepEqual(cases.read(request, op()).chatIds, []);
+  // Closed before it ran: handed off with no run chat, so opening makes one.
+  cases.run(request, op());
+  await cases.setRunStatus(request, 'handoff', op(), {
+    handoff: { found: [], notDone: [], next: 'Check the request.' },
+  });
+  const opening = await call('cases:resume', { context, caseId: request });
+  assert.equal(cases.caseForChat(opening.value), request);
   const detach = { context, caseId: id, chatId: resumed.value };
   assert.equal(
     (await call('chat:detachCase', detach, { ...event, senderFrame: {} })).ok,
@@ -343,4 +377,92 @@ test('document IPC rejects hostile senders/fields and resumes a retained case wi
   finish(join(dir, 'stale.md'));
   assert.equal((await pending).ok, false);
   await assert.rejects(readFile(join(dir, 'stale.md')), { code: 'ENOENT' });
+});
+
+test('without Auto run a source case is a person’s like any other', async (t) => {
+  const state = caseEnvironment(),
+    cases = new CaseService(
+      new CaseStore(':memory:'),
+      () => {},
+      state.environment,
+    ),
+    books = new PlaybookService(cases, cases.store.books, () => {}),
+    chats = new ChatService(
+      {
+        open() {
+          throw Error('No model');
+        },
+      },
+      () => {},
+    );
+  const dir = await mkdtemp(join(tmpdir(), 'playbook-ipc-')),
+    frame = {},
+    webContents = { mainFrame: frame, getURL: () => 'file:///app/index.html' },
+    event = { sender: webContents, senderFrame: frame },
+    handlers = new Map();
+  let available = true;
+  registerPlaybooksIpc(
+    { handle: (name, fn) => handlers.set(name, fn) },
+    () => ({ webContents }),
+    'file:///app/index.html',
+    cases,
+    books,
+    new ResolveService(cases, books, () => false),
+    { attachPlaybooks() {} },
+    chats,
+    new PlaybookScreenshots(join(dir, 'images'), {}),
+    async () => undefined,
+    undefined,
+    undefined,
+    () => available,
+  );
+  t.after(async () => {
+    await chats.close();
+    cases.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const context = state.environment.context(),
+    op = () => caseOperation(context),
+    call = (name, input) => handlers.get(name)(event, { context, ...input });
+  let n = 48300;
+  const request = async () =>
+    (
+      await cases.intake(
+        {
+          requestKey: `zd:acme:${++n}`,
+          title: 'Charged twice',
+          ticket: `ZD #${n}`,
+          text: 'I was charged twice.',
+          receivedAt: '2026-11-29T09:00:00Z',
+        },
+        op(),
+      )
+    ).caseId;
+  const fresh = await request(),
+    queued = await request(),
+    resume = await request();
+  cases.run(queued, op());
+  cases.run(resume, op());
+  await cases.setRunStatus(resume, 'resume', op());
+  const open = async (caseId) => {
+    const created = await call('chat:create', {
+      text: 'Hi',
+      caseId,
+      playbookIds: [],
+    });
+    return created.ok && (await call('cases:resume', { caseId })).value;
+  };
+  // Available: each is locked.
+  for (const id of [fresh, queued, resume])
+    assert.equal(await open(id), false, id);
+  available = false;
+  for (const id of [fresh, queued, resume]) {
+    const chatId = await open(id);
+    assert.equal(cases.caseForChat(chatId), id);
+  }
+  for (const id of [fresh, queued, resume])
+    assert.deepEqual(cases.setStatus(id, 'inv', op()), {
+      status: 'inv',
+      pendingSync: false,
+    });
 });
