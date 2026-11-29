@@ -658,6 +658,7 @@ export async function startApplication() {
       openLink: (url) => shell.openExternal(url),
       copyMarkdown: (markdown) => clipboard.writeText(markdown),
     },
+    () => autoRunAvailable(accounts.snapshot()),
   );
   registerLinearIpc(
     featureIpc,

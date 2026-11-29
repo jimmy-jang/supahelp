@@ -56,6 +56,9 @@ export function registerPlaybooksIpc(
     openLink(url: string): Promise<void>;
     copyMarkdown?(markdown: string): void;
   },
+  // Same rule as the auto-run IPC's `available`. Harnesses without Auto run
+  // leave it out.
+  autoRun: () => boolean = () => false,
 ) {
   const prepared = screenshots.prepare();
   let recovered: Promise<void> | undefined;
@@ -411,7 +414,7 @@ export function registerPlaybooksIpc(
   // A person cannot bring a chat to a source case whose composer is locked.
   const openToChat = (caseId: string, op: CaseOperation) => {
     const c = cases.read(caseId, op);
-    if (composerState(c).locked) throw Error('case-changed');
+    if (composerState(c, autoRun()).locked) throw Error('case-changed');
     return c;
   };
   handle('chat:create', ['caseId', 'playbookIds', 'text'], (a, op) => {
@@ -469,7 +472,7 @@ export function registerPlaybooksIpc(
       existing = latestRunChat(c, linked) ?? linked[0]?.id;
     if (existing) return existing;
     // A source case that has not run has no chat, and opening it makes none.
-    if (composerState(c).locked) return null;
+    if (composerState(c, autoRun()).locked) return null;
     const id = chats.createLocalChat();
     cases.linkChat(c.id, id, op);
     return id;

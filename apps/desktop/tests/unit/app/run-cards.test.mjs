@@ -24,19 +24,28 @@ test('composer is locked while new, queued, running and resume', () => {
     ['running', investigating],
     ['resume', 'Resume the case, or wait for the limit to reset.'],
   ])
-    assert.deepEqual(composerState(source(status)), { locked: true, reason });
+    assert.deepEqual(composerState(source(status), true), {
+      locked: true,
+      reason,
+    });
 });
 
 test('composer opens at handoff', () => {
   for (const status of ['handoff', 'inv', 'done', 'dismissed'])
-    assert.deepEqual(composerState(source(status)), { locked: false });
+    assert.deepEqual(composerState(source(status), true), { locked: false });
 });
 
 test('a manual case is never locked', () => {
   for (const status of ['new', 'queued', 'running', 'resume'])
-    assert.deepEqual(composerState({ status, chatIds: [] }), {
+    assert.deepEqual(composerState({ status, chatIds: [] }, true), {
       locked: false,
     });
+});
+
+test('without Auto run a source case is locked only while a run holds it', () => {
+  for (const status of ['new', 'queued', 'resume', 'handoff'])
+    assert.deepEqual(composerState(source(status), false), { locked: false });
+  assert.equal(composerState(source('running'), false).locked, true);
 });
 
 test('a source case opens on its newest run chat', () => {

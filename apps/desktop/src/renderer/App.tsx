@@ -133,6 +133,8 @@ export function App() {
   const [fromCases, setFromCases] = useState<string>();
   // Read again on every view change, so Settings → Auto run edits show up.
   const autoRun = useAutoRun(view.kind);
+  // Source cases lock only while Auto run is on; locked until main answers.
+  const runsOn = autoRun?.available !== false;
   const [find, setFind] = useState<{
     scope: HTMLElement;
     token: number;
@@ -534,11 +536,11 @@ export function App() {
     if (
       caseRecord &&
       !runChatId &&
-      !composerState(caseRecord).locked &&
+      !composerState(caseRecord, runsOn).locked &&
       caseRecord.status !== 'dismissed'
     )
       resumeCaseChat(caseRecord.id);
-  }, [caseRecord?.id, caseRecord?.status]);
+  }, [caseRecord?.id, caseRecord?.status, runsOn]);
   const runCards = (record: CaseRecord) => (
     <RunCards
       key={record.id}
@@ -550,7 +552,9 @@ export function App() {
   );
   // A source case whose composer is locked cannot be brought to a chat.
   const lockedIds = new Set(
-    stored.records.filter((r) => composerState(r).locked).map((r) => r.id),
+    stored.records
+      .filter((r) => composerState(r, runsOn).locked)
+      .map((r) => r.id),
   );
   const attachable = openCases.filter((c) => !lockedIds.has(c.id));
   async function createRealCase() {
@@ -1234,7 +1238,9 @@ export function App() {
                 chatId={realChat.id}
                 messages={realMessages}
                 card={realCard}
-                locked={realCaseRecord && composerState(realCaseRecord).reason}
+                locked={
+                  realCaseRecord && composerState(realCaseRecord, runsOn).reason
+                }
                 onCreateCase={createRealCase}
                 creatingCase={stored.creating}
                 attachedCase={realCase}
@@ -1285,7 +1291,7 @@ export function App() {
                 key={caseRecord.id}
                 messages={[]}
                 card={{ before: 0, node: runCards(caseRecord) }}
-                locked={composerState(caseRecord).reason}
+                locked={composerState(caseRecord, runsOn).reason}
                 error={stored.error ?? documents.error}
                 // Unlocked with no chat only until the effect above opens one.
                 onSend={async () => false}

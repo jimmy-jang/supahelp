@@ -89,7 +89,7 @@ export function RunCards({
       </Card>
     );
   // A queued or running case may still hold an earlier run's hand-off.
-  if (!record.handoff || composerState(record).locked) return null;
+  if (!record.handoff || composerState(record, autoRun).locked) return null;
   return (
     <HandoffCard record={record} handoff={record.handoff} autoRun={autoRun} />
   );

@@ -21,12 +21,20 @@ const LOCKS: Partial<Record<CaseRecord['status'], string>> = {
   resume: 'Resume the case, or wait for the limit to reset.',
 };
 
-// Only a source case is ever locked (D1). Main and the renderer share the rule.
-export function composerState(c: Pick<CaseRecord, 'status' | 'fromSource'>): {
+// Only a source case is ever locked (D1). Without Auto run it is a case like
+// any other, except while a run still holds it. Main and the renderer share
+// the rule.
+export function composerState(
+  c: Pick<CaseRecord, 'status' | 'fromSource'>,
+  autoRun: boolean,
+): {
   locked: boolean;
   reason?: string;
 } {
-  const reason = c.fromSource ? LOCKS[c.status] : undefined;
+  const reason =
+    c.fromSource && (autoRun || c.status === 'running')
+      ? LOCKS[c.status]
+      : undefined;
   return reason ? { locked: true, reason } : { locked: false };
 }
 
