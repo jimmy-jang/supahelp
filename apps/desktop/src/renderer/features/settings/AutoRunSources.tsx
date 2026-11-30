@@ -11,7 +11,7 @@ import { Icon } from '../../components/Icon';
 import {
   filterRows,
   MAX_SOURCES,
-  OPTION_ERRORS,
+  optionError,
   SOURCE_GROUPS,
   SOURCE_TOOLS,
   sourceRows,
@@ -222,6 +222,7 @@ const EMPTY: Record<SourceKind, string> = {
 
 export function SourcePicker({
   kind,
+  team,
   settings,
   skipped,
   link,
@@ -235,6 +236,7 @@ export function SourcePicker({
   onReconnect,
 }: {
   kind: SourceKind;
+  team: boolean;
   settings: AutoRunSettings;
   skipped: (source: AutoRunSource) => number;
   link: Link;
@@ -341,7 +343,7 @@ export function SourcePicker({
       )}
       {error && (
         <p role="alert" className="m-0 text-ink-2">
-          {OPTION_ERRORS[error] ?? error}{' '}
+          {optionError(error, team)}{' '}
           {error === 'zendesk-reconnect' ? (
             <Button
               kind="secondary"

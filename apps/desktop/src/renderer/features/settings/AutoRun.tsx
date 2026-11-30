@@ -22,6 +22,7 @@ import {
   saveSettings,
   SOURCE_TOOLS,
   sourceName,
+  sourcesHeading,
   units,
   type SourceKind,
 } from './autoRunModel';
@@ -153,6 +154,7 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
       <SourcePicker
         key={view.kind}
         kind={view.kind}
+        team={team}
         settings={state.settings}
         skipped={(source) => state.skipped[sourceKey(source)] ?? 0}
         link={linkOf(view.kind)}
@@ -220,7 +222,9 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
           </Group>
           <section className="flex flex-col gap-2">
             <h2 className="m-0 flex items-center gap-1.5 px-0.5 text-meta font-normal text-ink-3">
-              <span className="font-medium text-ink-2">Your sources</span>
+              <span className="font-medium text-ink-2">
+                {sourcesHeading(team)}
+              </span>
               <span className="flex-1 text-[11px]">{mine.length}</span>
               {!readOnly && (
                 <Button

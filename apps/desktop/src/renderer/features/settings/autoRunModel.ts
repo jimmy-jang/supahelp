@@ -162,6 +162,16 @@ export const OPTION_ERRORS: Record<string, string> = {
     'Zendesk views are not available yet. Supahelp is waiting for Zendesk to allow access to them. Your Zendesk connection still works in chats.',
 };
 
+// A listing error in words. A team's pages name no "you" or "your".
+export const optionError = (code: string, team: boolean) => {
+  const text = OPTION_ERRORS[code] ?? code;
+  return team
+    ? text.replace('Your Zendesk connection', 'The Zendesk connection')
+    : text;
+};
+export const sourcesHeading = (team: boolean) =>
+  team ? 'Sources' : 'Your sources';
+
 // Main's codes as text; everything else already is text.
 const SAVE_ERRORS: Record<string, string> = {
   'settings-changed':

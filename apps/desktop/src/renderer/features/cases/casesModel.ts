@@ -259,11 +259,14 @@ export function claimControls(
   };
 }
 
-// Why the composer is closed: the shared rule, and in a team a source case
-// someone else owns is read-only while Auto run is on.
+// Why the composer is closed. Anyone who can write is locked exactly where
+// main's composerState locks (T21), so a teammate's chat on a handed-off case
+// never locks mid-conversation. In a team, a source case someone else owns says
+// whose it is where only the owner could act, and stays read-only for viewers
+// while Auto run is on.
 export function lockReason(
   c: Shown & Pick<CaseRecord, 'ownerName'>,
-  who: { team: boolean; me: string; runsOn: boolean },
+  who: { team: boolean; me: string; runsOn: boolean; canWrite: boolean },
 ): string | undefined {
   const reason = composerState(c, who.runsOn).reason;
   if (
@@ -273,7 +276,8 @@ export function lockReason(
     !c.ownerId ||
     c.ownerId === who.me ||
     c.status === 'queued' ||
-    c.status === 'running'
+    c.status === 'running' ||
+    (who.canWrite && !reason)
   )
     return reason;
   return `${c.ownerName || 'Teammate'} owns this case.`;
@@ -321,4 +325,26 @@ export function runLogTools(log: RunLogItem[] | undefined) {
   return n
     ? { title: `Checked ${n} tool${n === 1 ? '' : 's'}`, items }
     : undefined;
+}
+
+// A team source case with no chat on this Mac that opens on its card, so no
+// empty chat is made: its run chat is elsewhere, it is closed to typing, or it
+// is someone else's handed-off work. Continue starts a chat where this person
+// may type (T21); it assigns nothing.
+export function openOnCard(
+  c: Parameters<typeof chatElsewhere>[0] &
+    Parameters<typeof lockReason>[0] &
+    Pick<CaseRecord, 'handoff'>,
+  chats: { id: string; autoRun?: boolean }[],
+  who: Parameters<typeof lockReason>[1],
+) {
+  const line = who.team ? chatElsewhere(c, chats) : undefined;
+  const lock = lockReason(c, who);
+  const theirs = c.ownerId !== who.me && !!(c.handoff || c.runStartedAt);
+  const stays =
+    who.team &&
+    !!c.fromSource &&
+    !chats.some((chat) => c.chatIds.includes(chat.id)) &&
+    !!(line || lock || theirs);
+  return { line, stays, canContinue: stays && !lock && who.canWrite };
 }

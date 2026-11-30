@@ -52,7 +52,7 @@ export function RunCards({
   lost?: string;
   // The investigation chat is on another Mac; says whose.
   elsewhere?: string;
-  // Opens a new chat about the case, where this person may type.
+  // Opens a new chat about the case, where this person may type (T21).
   onContinue?: () => void;
   onTaken: (caseId: string, name: string) => void;
   onDismissed: () => void;
@@ -147,6 +147,8 @@ export function RunCards({
         canOpen={autoRun && !team}
         // On the Mac that ran it, the chat already shows the steps.
         tools={elsewhere ? runLogTools(record.runLog) : undefined}
+        // A failed Run or Resume stays in view when this card replaces its own.
+        actionError={error}
       />
     );
   };
@@ -172,9 +174,9 @@ export function RunCards({
           {error}
         </p>
       )}
-      {elsewhere && (
+      {(elsewhere || onContinue) && (
         <div className="flex flex-wrap items-center gap-2 text-meta text-ink-2">
-          <span>{elsewhere}</span>
+          {elsewhere && <span>{elsewhere}</span>}
           {onContinue && (
             <Button kind="secondary" onClick={onContinue}>
               Continue
@@ -191,11 +193,13 @@ function HandoffCard({
   handoff,
   canOpen,
   tools,
+  actionError,
 }: {
   record: CaseRecord;
   handoff: Handoff;
   canOpen: boolean;
   tools?: ReturnType<typeof runLogTools>;
+  actionError: string;
 }) {
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -221,7 +225,11 @@ function HandoffCard({
     </ul>
   );
   return (
-    <Card record={record} title={handoffTitle(handoff)} error={error}>
+    <Card
+      record={record}
+      title={handoffTitle(handoff)}
+      error={error || actionError}
+    >
       {tools && (
         <details className="text-meta text-ink-2">
           <summary className="cursor-pointer">{tools.title}</summary>

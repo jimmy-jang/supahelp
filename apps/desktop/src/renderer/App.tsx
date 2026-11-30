@@ -32,6 +32,7 @@ import {
   countCases,
   filterLabel,
   lockReason,
+  openOnCard,
   sourceName,
   type CaseFilter,
 } from './features/cases/casesModel';
@@ -143,10 +144,8 @@ export function App() {
   const canWrite = !team || stored.collaboration.canEdit;
   // The lost claim's winner, shown on that case until another one opens.
   const [lost, setLost] = useState<{ id: string; name: string }>();
-  const lockOf = (record: CaseRecord) =>
-    lockReason(record, { team, me, runsOn });
-  const hasLocalChat = (record: CaseRecord) =>
-    live.chats.some((chat) => record.chatIds.includes(chat.id));
+  const who = { team, me, runsOn, canWrite };
+  const lockOf = (record: CaseRecord) => lockReason(record, who);
   const [find, setFind] = useState<{
     scope: HTMLElement;
     token: number;
@@ -307,15 +306,8 @@ export function App() {
     setView({ kind: 'chat', id });
   };
   const resumeCaseChat = (caseId: string) => {
-    // A team source case that is someone else's, or whose run chat is on
-    // another Mac, opens on its card: no empty chat is made for it.
     const record = stored.records.find((r) => r.id === caseId);
-    if (
-      team &&
-      record?.fromSource &&
-      !hasLocalChat(record) &&
-      (chatElsewhere(record, live.chats) || lockOf(record))
-    )
+    if (record && openOnCard(record, live.chats, who).stays)
       return setView({ kind: 'case', id: caseId });
     void documents.resumeCase(caseId).then((id) => {
       if (id) setView({ kind: 'chat', id });
@@ -614,7 +606,7 @@ export function App() {
       lost={lost?.id === record.id ? lost.name : undefined}
       elsewhere={team ? chatElsewhere(record, live.chats) : undefined}
       onContinue={
-        !hasLocalChat(record) && !lockOf(record)
+        openOnCard(record, live.chats, who).canContinue
           ? () => void continueCase(record)
           : undefined
       }
@@ -1379,7 +1371,12 @@ export function App() {
                 messages={[]}
                 card={{ before: 0, node: runCards(caseRecord) }}
                 locked={lockOf(caseRecord)}
-                error={stored.error ?? documents.error ?? live.error}
+                // A failed first message; Personal sends nothing from here.
+                error={
+                  stored.error ??
+                  documents.error ??
+                  (team ? live.error : undefined)
+                }
                 // Personal: unlocked with no chat only until the effect above
                 // opens one. A team case chatting elsewhere starts one here.
                 onSend={(text, options, attachments) =>

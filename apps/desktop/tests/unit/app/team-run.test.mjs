@@ -8,12 +8,17 @@ import {
   filterLabel,
   groupCases,
   lockReason,
+  openOnCard,
   raceBanner,
   runInfo,
   runLine,
   runLogTools,
   shownStatus,
 } from '../../../src/renderer/features/cases/casesModel.ts';
+import {
+  optionError,
+  sourcesHeading,
+} from '../../../src/renderer/features/settings/autoRunModel.ts';
 import { personRows } from '../../../src/renderer/features/insights/insightsModel.ts';
 
 const MINUTE = 60_000;
@@ -104,23 +109,120 @@ test('non-owner sees the synced hand-off card', () => {
     ],
   });
   assert.equal(runLogTools(undefined), undefined);
-  // Read-only for everyone but the owner, while Auto run is on.
-  const as = (me, runsOn = true, c2 = c) =>
-    lockReason(c2, { team: true, me, runsOn });
-  assert.equal(as('priya'), 'Sam Lee owns this case.');
-  assert.equal(as('sam'), undefined);
-  assert.equal(as('priya', false), undefined);
-  assert.equal(as('priya', true, { ...c, fromSource: false }), undefined);
+});
+
+test('T21: a writer who does not own a case is locked only where everyone is', () => {
+  const as = (c, extra = {}) =>
+    lockReason(c, {
+      team: true,
+      me: 'priya',
+      runsOn: true,
+      canWrite: true,
+      ...extra,
+    });
+  // The writer's lock is main's composer rule, status by status and owner or not.
+  for (const status of [
+    'new',
+    'queued',
+    'running',
+    'resume',
+    'handoff',
+    'inv',
+    'wcust',
+    'done',
+    'dismissed',
+  ])
+    for (const runsOn of [true, false])
+      for (const me of ['sam', 'priya'])
+        assert.equal(
+          !!as(record(status), { me, runsOn }),
+          composerState(record(status), runsOn).locked,
+          `${status} ${me} ${runsOn}`,
+        );
+  assert.equal(as(record('handoff')), undefined);
+  assert.equal(as(record('new')), 'Run this request to start.');
   assert.equal(
-    lockReason(c, { team: false, me: 'local', runsOn: true }),
+    as(record('running')),
+    'Supahelp is investigating. The chat opens when it hands off.',
+  );
+  // Only the owner can resume, so others are told whose case it is.
+  assert.equal(as(record('resume')), 'Sam Lee owns this case.');
+  assert.equal(
+    as(record('resume'), { me: 'sam' }),
+    'Resume the case, or wait for the limit to reset.',
+  );
+  // A viewer stays read-only on someone else's case.
+  assert.equal(
+    as(record('handoff'), { canWrite: false }),
+    'Sam Lee owns this case.',
+  );
+  assert.equal(
+    as(record('handoff', { fromSource: false }), { canWrite: false }),
     undefined,
   );
   assert.equal(
-    as('priya', true, record('running')),
-    'Supahelp is investigating. The chat opens when it hands off.',
+    as(record('handoff'), { team: false, me: 'local', canWrite: false }),
+    undefined,
   );
-  assert.equal(as('priya', true, record('new')), 'Run this request to start.');
-  assert.equal(as('priya', true, record('resume')), 'Sam Lee owns this case.');
+});
+
+test('T21: who opens on the card, and who gets Continue', () => {
+  const ran = record('handoff', { runStartedAt: ago(MINUTE), handoff: {} });
+  const open = (c, extra = {}, chats = []) =>
+    openOnCard(c, chats, {
+      team: true,
+      me: 'priya',
+      runsOn: true,
+      canWrite: true,
+      ...extra,
+    });
+  const line = "The investigation chat is on Sam's Mac";
+  // A teammate: the card, no empty chat, and Continue without being assigned.
+  assert.deepEqual(open(ran), { line, stays: true, canContinue: true });
+  // The owner on another Mac: the same.
+  assert.deepEqual(open(ran, { me: 'sam' }), {
+    line,
+    stays: true,
+    canContinue: true,
+  });
+  assert.deepEqual(open(ran, { canWrite: false }), {
+    line,
+    stays: true,
+    canContinue: false,
+  });
+  // Handed off before it ran: no chat anywhere, still Continue for a teammate.
+  const never = record('handoff', { handoff: {} });
+  assert.deepEqual(open(never), {
+    line: undefined,
+    stays: true,
+    canContinue: true,
+  });
+  // The owner's own case with no chat anywhere opens as any case does.
+  assert.equal(open(never, { me: 'sam' }).stays, false);
+  // Once a chat is here, it opens.
+  assert.equal(
+    open({ ...ran, chatIds: ['m'] }, {}, [{ id: 'm' }]).stays,
+    false,
+  );
+  // Locked statuses stay on the card without Continue.
+  assert.deepEqual(open(record('resume')), {
+    line: undefined,
+    stays: true,
+    canContinue: false,
+  });
+  assert.equal(open(ran, { team: false, me: 'local' }).stays, false);
+  assert.equal(open({ ...ran, fromSource: false }).stays, false);
+});
+
+test('Settings strings a team reaches never say your', () => {
+  const code = 'zendesk-views-unavailable';
+  assert.match(optionError(code, false), /Your Zendesk connection still works/);
+  assert.match(optionError(code, true), /The Zendesk connection still works/);
+  for (const each of ['zendesk-reconnect', 'zendesk-views-forbidden', code])
+    assert.doesNotMatch(optionError(each, true), /\b(you|your|my|me)\b/i);
+  assert.equal(optionError('Something else.', true), 'Something else.');
+  assert.equal(sourcesHeading(false), 'Your sources');
+  assert.equal(sourcesHeading(true), 'Sources');
 });
 
 test('assigned filter shows only my open cases', () => {

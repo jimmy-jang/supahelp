@@ -149,6 +149,9 @@ export function CasePanel({
       { team: true, available: autoRun, canWrite: canEdit, me: myId ?? '' },
     );
   const assignable = !!handOff && !actions?.assigning;
+  // The server refuses hand-off and bring-in on a dismissed team case.
+  const closed =
+    shared && (record.workflowStatus ?? record.status) === 'dismissed';
   // T15: the owner picking themselves stops a queued, running or paused run.
   const canStop = !!claim && claim.stopRun && !!canAssign && assignable;
   const [copied, setCopied] = useState<string>();
@@ -389,6 +392,8 @@ export function CasePanel({
             ) : (
               <span className="text-ink-3">{shared ? 'Nobody yet' : '—'}</span>
             )
+          ) : closed ? (
+            <PersonValue person={owner} />
           ) : (
             <CaseLookup
               property="Owner"
@@ -444,7 +449,10 @@ export function CasePanel({
                 personItem(person(id), 'Contributor'),
               ),
               // The server refuses bring-in on a case nobody owns.
-              ...(bringIn && !actions?.assigning && !(shared && unclaimed)
+              ...(bringIn &&
+              !actions?.assigning &&
+              !closed &&
+              !(shared && unclaimed)
                 ? people
                     .filter(
                       (p) =>
