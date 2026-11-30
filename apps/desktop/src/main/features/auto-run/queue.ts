@@ -52,6 +52,9 @@ export class RunQueue {
   // Set by recover(); undefined while closed.
   private context?: ContextStamp;
   private waiting: string[] = [];
+  // Stranded runs synced() already released while this queue is open: a
+  // refused hand-off then waits for the next recover(), never a resend loop.
+  private released = new Set<string>();
   private live = new Map<string, Live>();
   private pumping = false;
   private again = false;
@@ -97,6 +100,7 @@ export class RunQueue {
    */
   async recover(): Promise<void> {
     let context = this.deps.context();
+    this.released.clear();
     // Open already for this context: keep it, or live runs would look stale.
     if (JSON.stringify(this.context) === JSON.stringify(context))
       context = this.context!;
@@ -170,7 +174,11 @@ export class RunQueue {
         const stranded = ids.filter((id) => {
           if (this.live.has(id)) return false;
           try {
-            return this.deps.cases.read(id, op).status === 'running';
+            const c = this.deps.cases.read(id, op);
+            const key = `${id}/${c.ownerRevision ?? 0}/${c.runStartedAt ?? ''}`;
+            if (c.status !== 'running' || this.released.has(key)) return false;
+            this.released.add(key);
+            return true;
           } catch {
             return false;
           }

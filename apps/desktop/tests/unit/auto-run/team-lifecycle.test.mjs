@@ -1229,3 +1229,33 @@ test('sign-out sends a hand-off already waiting in the outbox', async (t) => {
   await accounts.signOut();
   assert.deepEqual(order.slice(0, 2), ['sent: handoff', 'token removed']);
 });
+
+test('a stranded run whose hand-off is refused is released once', async (t) => {
+  const api = server();
+  api.add(caseId(1));
+  const a = await mac(t, api, { id: '1' });
+  await a.open();
+  let lost = false;
+  a.lose = (op) => op.status === 'running' && !lost && (lost = true);
+  await run(a, caseId(1));
+  await until(() => !a.queue.active() && lost, 'the unconfirmed start');
+  // Every hand-off is refused with a code the outbox drops silently.
+  a.refuse = (op) =>
+    op.type === 'run-status' && op.status === 'handoff'
+      ? apiError(400, 'invalid-input')
+      : undefined;
+  await a.sync.sync();
+  for (let i = 0; i < 200; i++) await tick();
+  await a.sync.sync();
+  for (let i = 0; i < 50; i++) await tick();
+  assert.equal(api.ops('run-status', 'handoff').length, 1);
+  assert.equal(api.records.get(caseId(1)).status, 'running');
+  // The next open tries again, once.
+  a.refuse = () => undefined;
+  await a.queue.recover();
+  await until(
+    () => api.records.get(caseId(1)).status === 'handoff',
+    'the hand-off',
+  );
+  assert.equal(api.ops('run-status', 'handoff').length, 2);
+});
