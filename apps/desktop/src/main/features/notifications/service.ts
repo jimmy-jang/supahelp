@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { ContextStamp } from '../../../contracts/accounts';
 import type { ConnectionAction } from '../../../contracts/connections';
 import type {
   CaseNotification,
@@ -16,6 +17,12 @@ type State = {
   events?: Record<string, CaseNotification[]>;
   preferences?: Record<string, NotificationPreferences>;
 };
+/** Where local Auto run events of a context are kept: one feed per team workspace. */
+export function autoRunScope(context: ContextStamp) {
+  return context.context.kind === 'team'
+    ? `${context.accountId}/team/${context.context.workspaceId}`
+    : `${context.accountId ?? 'anonymous'}/personal`;
+}
 // Persist checkpoints before display: a process crash may miss a banner but never repeats one.
 export class NotificationDelivery {
   private store: ConnectionStore<State>;
@@ -135,6 +142,8 @@ export class NotificationDelivery {
         ...(s.events?.[scope] ?? []),
       ].slice(0, 100);
       (s.events ??= {})[scope] = events;
+      // A new feed (a team workspace's first run) still shows its banner.
+      s.seen[scope] ??= [];
       await this.store.save(s);
       return {
         events,

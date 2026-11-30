@@ -345,19 +345,6 @@ export class ChatService {
     const id = randomUUID();
     // Before any tool exists for this chat.
     readOnlyChats.add(id);
-    let session: ChatSession | undefined;
-    try {
-      session = this.provider.open(options, id, { handOff: input.handOff });
-      this.provider.linkCase(id, input.caseId);
-    } catch (error) {
-      readOnlyChats.delete(id);
-      try {
-        session?.close();
-      } catch {
-        // The original setup error is what the case should report.
-      }
-      throw error;
-    }
     const chat: Conversation = {
       id,
       title: text.trim().slice(0, 48),
@@ -367,7 +354,22 @@ export class ChatService {
       autoRun: true,
       options,
     };
-    this.chats.set(id, chat);
+    let session: ChatSession | undefined;
+    try {
+      session = this.provider.open(options, id, { handOff: input.handOff });
+      // A team case links through the chat itself, so it must exist first.
+      this.chats.set(id, chat);
+      this.provider.linkCase(id, input.caseId);
+    } catch (error) {
+      readOnlyChats.delete(id);
+      this.chats.delete(id);
+      try {
+        session?.close();
+      } catch {
+        // The original setup error is what the case should report.
+      }
+      throw error;
+    }
     this.sessions.set(id, session);
     const turn = this.start(
       chat,

@@ -359,8 +359,9 @@ test('live status keeps every Auto run status', () => {
     );
 });
 
-// Team Run, Dismiss and Resume are claims (team.test.mjs); the run itself is not yet.
-test('team workspaces have no Auto run runs yet', async (t) => {
+// Team runs are covered in team-lifecycle.test.mjs; Insights events stay
+// Personal (a team's Insights come from its server).
+test('team workspaces read no local Insights events', async (t) => {
   const s = setup(t);
   const op = {
     ...s.op(),
@@ -370,7 +371,5 @@ test('team workspaces have no Auto run runs yet', async (t) => {
       context: { kind: 'team', organizationId: 'org', workspaceId: 'w' },
     },
   };
-  const unavailable = /sync-unavailable-operation/;
-  assert.throws(() => s.cases.markInProgress('a', op), unavailable);
-  await assert.rejects(s.cases.setRunStatus('a', 'queued', op), unavailable);
+  await assert.rejects(s.cases.insightEvents(op), /sync-unavailable-operation/);
 });

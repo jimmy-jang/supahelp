@@ -408,10 +408,23 @@ export class AccountService {
     this.publish();
     void this.refresh();
   }
+  /**
+   * T19: runs before the sign-in is removed, so a team run can hand off
+   * online. Its owner bounds it; a failure never stops sign-out.
+   */
+  beforeSignOut?: () => Promise<void>;
   async signOut() {
     this.authenticationChanging = true;
     try {
       const request = ++this.refreshRequest;
+      if (this.beforeSignOut) {
+        const generation = this.generation();
+        await this.beforeSignOut().catch(() => {});
+        // A sign-in, another sign-out or a workspace switch started meanwhile
+        // is the newer request; this one leaves it alone.
+        if (request !== this.refreshRequest || generation !== this.generation())
+          return;
+      }
       const signingOut = this.auth?.signOut().then(
         () => true,
         () => false,

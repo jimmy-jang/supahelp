@@ -87,6 +87,24 @@ function claimError(error: unknown) {
   return error;
 }
 
+// A release hand-off, masked and cut back to the stored limits.
+function maskedHandoff(value: Handoff): Handoff {
+  const mask = (text: string, max: number) =>
+    maskCasePatterns(text).slice(0, max);
+  return {
+    ...value,
+    found: value.found.map((line) => mask(line, 500)),
+    notDone: value.notDone.map((line) => mask(line, 500)),
+    next: mask(value.next, 1000),
+    ...(value.draftReply === undefined
+      ? {}
+      : { draftReply: mask(value.draftReply, 4000) }),
+    ...(value.stoppedDetail === undefined
+      ? {}
+      : { stoppedDetail: mask(value.stoppedDetail, 500) }),
+  };
+}
+
 export function checkedCaseEntry(input: unknown): EntryValue {
   if (
     !input ||
@@ -714,35 +732,10 @@ export class CaseService {
     op: CaseOperation,
     extra: { handoff?: Handoff; log?: RunLogItem[] } = {},
   ): Promise<boolean> {
-    this.personalOnly(op);
+    if (op.context.context.kind === 'team')
+      return this.teamRunStatus(caseId, status, op, extra);
     this.authorize(caseId, op);
-    // Cut back to the stored limits: masking can lengthen a string.
-    const clean = async (text: string, max: number) =>
-      (await this.mask([{ id: 'run', text }], op))[0].text.slice(0, max);
-    const lines = (list: string[]) =>
-      Promise.all(list.map((line) => clean(line, 500)));
-    const raw = extra.handoff;
-    const handoff: Handoff | undefined = raw && {
-      found: await lines(raw.found),
-      notDone: await lines(raw.notDone),
-      next: await clean(raw.next, 1000),
-      ...(raw.draftReply === undefined
-        ? {}
-        : { draftReply: await clean(raw.draftReply, 4000) }),
-      ...(raw.stoppedReason ? { stoppedReason: raw.stoppedReason } : {}),
-      ...(raw.stoppedDetail === undefined
-        ? {}
-        : { stoppedDetail: await clean(raw.stoppedDetail, 500) }),
-    };
-    const log =
-      extra.log &&
-      (await Promise.all(
-        extra.log.map(async ({ tool, at, device }) => ({
-          tool: await clean(tool, 200),
-          at,
-          ...(device ? { device: await clean(device, 200) } : {}),
-        })),
-      ));
+    const { handoff, log } = await this.cleanRun(extra, op, 200);
     // Check again: masking yields, and a person may have acted meanwhile.
     this.authorize(caseId, op);
     // Migrate outside the transaction below.
@@ -784,15 +777,157 @@ export class CaseService {
     return applied;
   }
 
+  // Masked and cut back to the stored limits: masking can lengthen a string.
+  private async cleanRun(
+    extra: { handoff?: Handoff; log?: RunLogItem[] },
+    op: CaseOperation,
+    deviceMax: number,
+  ) {
+    const clean = async (text: string, max: number) =>
+      (await this.mask([{ id: 'run', text }], op))[0].text
+        .slice(0, max)
+        .toWellFormed();
+    const lines = (list: string[]) =>
+      Promise.all(list.map((line) => clean(line, 500)));
+    const raw = extra.handoff;
+    const handoff: Handoff | undefined = raw && {
+      found: await lines(raw.found),
+      notDone: await lines(raw.notDone),
+      next: await clean(raw.next, 1000),
+      ...(raw.draftReply === undefined
+        ? {}
+        : { draftReply: await clean(raw.draftReply, 4000) }),
+      ...(raw.stoppedReason ? { stoppedReason: raw.stoppedReason } : {}),
+      ...(raw.stoppedDetail === undefined
+        ? {}
+        : { stoppedDetail: await clean(raw.stoppedDetail, 500) }),
+    };
+    const log =
+      extra.log &&
+      (await Promise.all(
+        extra.log.map(async ({ tool, at, device }) => ({
+          tool: await clean(tool, 200),
+          at,
+          ...(device ? { device: await clean(device, deviceMax) } : {}),
+        })),
+      ));
+    return { handoff, log };
+  }
+
+  // Team runs on this install: the status this install last wrote, so a
+  // hand-off expects what the server holds before the next page shows it.
+  private written = new Map<string, 'running'>();
+  // A `running` that may have landed: its reply never came.
+  private unconfirmed = new Set<string>();
+
+  /**
+   * Team: `running` is sent now (online only). A hand-off or a pause is
+   * queued encrypted; the server refuses it, and the outbox drops it, once
+   * the owner, owner revision, status or device moved on.
+   */
+  private async teamRunStatus(
+    caseId: string,
+    status: 'running' | 'resume' | 'handoff' | 'queued',
+    op: CaseOperation,
+    extra: { handoff?: Handoff; log?: RunLogItem[] },
+  ) {
+    const team = this.team!;
+    const device = this.device;
+    if (!device) throw Error('device-unavailable');
+    // `queued` is a person's Resume: `resume()`.
+    if (status === 'queued') throw Error('sync-unavailable-operation');
+    const lease = team.guard(op, true);
+    const c = this.read(caseId, op);
+    const here = (r: CaseRecord) =>
+      r.ownerId === lease.accountId && r.runDevice?.id === device.id;
+    if (!here(c)) return false;
+    if (status === 'running') {
+      const landed = (r: CaseRecord) =>
+        this.unconfirmed.has(caseId) &&
+        here(r) &&
+        r.status === 'running' &&
+        r.ownerRevision === c.ownerRevision;
+      const started = () => {
+        this.unconfirmed.delete(caseId);
+        this.written.set(caseId, 'running');
+        return true;
+      };
+      if (landed(c)) return started();
+      if (c.status !== 'queued') return false;
+      try {
+        await team.sync.sendNow(op.context, 'run-status', caseId, {
+          status: 'running',
+          expectedStatus: 'queued',
+          ownerRevision: c.ownerRevision ?? 0,
+          device,
+        });
+      } catch (error) {
+        if ((error as { code?: unknown }).code === 'case-changed') {
+          await team.sync.sync().catch(() => {});
+          if (landed(this.read(caseId, op))) return started();
+          this.unconfirmed.delete(caseId);
+          return false;
+        }
+        const failure = claimError(error);
+        if ((failure as Error).message === 'claim-unconfirmed') {
+          this.unconfirmed.add(caseId);
+          throw Error('run-unconfirmed');
+        }
+        throw failure;
+      }
+      started();
+      await team.sync.sync().catch(() => {});
+      return true;
+    }
+    const expected = this.written.get(caseId) ?? c.status;
+    if (expected !== 'queued' && expected !== 'running') return false;
+    const { handoff, log } = await this.cleanRun(extra, op, 120);
+    // Masking yields: a synced change of owner wins.
+    const now = this.read(caseId, op);
+    if (!here(now) || now.ownerRevision !== c.ownerRevision) return false;
+    team.guard(op, true);
+    team.sync.queue('run-status', caseId, {
+      status,
+      expectedStatus: expected,
+      ownerRevision: c.ownerRevision ?? 0,
+      device,
+      ...(handoff ? { handoff } : {}),
+      ...(log?.length ? { runLog: log } : {}),
+    });
+    this.written.delete(caseId);
+    this.unconfirmed.delete(caseId);
+    return true;
+  }
+
   requestKey(caseId: string, op: CaseOperation) {
     if (op.context.context.kind === 'team')
       return this.read(caseId, op).requestKey;
     this.authorize(caseId, op);
     return this.store.requestKey(caseId);
   }
-  /** Queued and running cases, in the order Run was clicked. */
+  /**
+   * Queued and running cases, in the order Run was clicked. A team returns
+   * this person's cases whose run is on this install and whose hand-off is
+   * not already waiting in the outbox.
+   */
   async runCases(op: CaseOperation) {
-    this.personalOnly(op);
+    if (op.context.context.kind === 'team') {
+      const lease = this.team!.guard(op);
+      const device = this.device;
+      if (!device) return [];
+      const sync = this.team!.sync;
+      // ponytail: a team keeps no Run order locally; cases come in list order.
+      return sync
+        .cases()
+        .filter(
+          (c) =>
+            c.ownerId === lease.accountId &&
+            c.runDevice?.id === device.id &&
+            (c.status === 'queued' || c.status === 'running') &&
+            !sync.outbox(c.id).some((o) => o.type === 'run-status'),
+        )
+        .map((c) => c.id);
+    }
     this.guard(op);
     // A legacy database holds no run, and its upgrade is the person's to start.
     if (this.store.legacy) return [];
@@ -802,17 +937,24 @@ export class CaseService {
     return this.store.runCases();
   }
   /**
-   * For the runner only, and only before the personal database switches: the
-   * account context may already be the next one, so it is not checked.
-   * Hand off interrupted runs. On an orderly close the queue also knows
-   * which cases were starting and had yet to reach `running`.
+   * For the runner only, and only before the personal database or the team
+   * cache switches: the account context may already be the next one, so it is
+   * not checked. Hand off interrupted runs. On an orderly close the queue also
+   * knows which cases were starting and had yet to reach `running`. A team
+   * hand-off is queued in the outbox of the workspace the queue ran in.
    */
   releaseRuns(
     caseIds: string[],
     handoff: (c: CaseRecord) => Handoff,
     includeStarting = false,
+    context?: ContextStamp,
   ) {
-    if (!caseIds.length || !this.store.ready) return;
+    if (!caseIds.length) return;
+    if (context?.context.kind === 'team') {
+      this.releaseTeamRuns(caseIds, handoff, includeStarting, context);
+      return;
+    }
+    if (!this.store.ready) return;
     this.store.preparePlaybooks();
     const at = this.now();
     for (const id of caseIds) {
@@ -822,33 +964,74 @@ export class CaseService {
         (c.status !== 'running' && !(includeStarting && c.status === 'queued'))
       )
         continue;
-      const value = checkedHandoff(handoff(c));
-      const mask = (text: string, max: number) =>
-        maskCasePatterns(text).slice(0, max);
+      const value = maskedHandoff(checkedHandoff(handoff(c)));
       this.store.transaction(() => {
         this.store.setStatus(id, 'handoff', at, { kind: 'handed_off' });
         this.store.setRun(id, {
           ...(c.status === 'queued' ? { startedAt: null, log: null } : {}),
-          handoff: {
-            ...value,
-            found: value.found.map((line) => mask(line, 500)),
-            notDone: value.notDone.map((line) => mask(line, 500)),
-            next: mask(value.next, 1000),
-            ...(value.draftReply === undefined
-              ? {}
-              : { draftReply: mask(value.draftReply, 4000) }),
-            ...(value.stoppedDetail === undefined
-              ? {}
-              : { stoppedDetail: mask(value.stoppedDetail, 500) }),
-          },
+          handoff: value,
         });
       });
     }
     this.emit();
   }
 
+  private releaseTeamRuns(
+    caseIds: string[],
+    handoff: (c: CaseRecord) => Handoff,
+    includeStarting: boolean,
+    context: ContextStamp,
+  ) {
+    const sync = this.team?.sync;
+    const device = this.device;
+    if (!sync || !device) return;
+    try {
+      // The team cache must still be the one the runs belong to.
+      sync.assertContext(context);
+      const lease = sync.guard(true);
+      for (const id of caseIds) {
+        const c = sync.caseRecord(id);
+        if (
+          !c ||
+          c.ownerId !== lease.accountId ||
+          c.runDevice?.id !== device.id
+        )
+          continue;
+        const expected = this.written.get(id) ?? c.status;
+        if (
+          expected !== 'running' &&
+          !(includeStarting && expected === 'queued')
+        )
+          continue;
+        sync.queue('run-status', id, {
+          status: 'handoff',
+          expectedStatus: expected,
+          ownerRevision: c.ownerRevision ?? 0,
+          device,
+          handoff: maskedHandoff(checkedHandoff(handoff(c))),
+        });
+        this.written.delete(id);
+        this.unconfirmed.delete(id);
+      }
+    } catch {
+      // Locked or gone: the server keeps it running; recover() on this
+      // install hands it off later.
+    }
+  }
+
   markInProgress(caseId: string, op: CaseOperation) {
-    this.personalOnly(op);
+    if (op.context.context.kind === 'team') {
+      const c = this.read(caseId, op);
+      const lease = this.team!.guard(op, true);
+      // Only the owner's message moves it.
+      if (c.status !== 'handoff' || c.ownerId !== lease.accountId) return;
+      this.team!.sync.queue('case-status', caseId, {
+        status: 'inv',
+        expectedStatus: 'handoff',
+        ownerRevision: c.ownerRevision ?? 0,
+      });
+      return;
+    }
     if (this.read(caseId, op).status !== 'handoff') return;
     this.store.setStatus(caseId, 'inv', this.now());
     this.emit();
@@ -858,8 +1041,7 @@ export class CaseService {
   chatSent(chatId: string) {
     try {
       const context = this.context();
-      if (context.context.kind !== 'personal') return;
-      const caseId = this.store.caseForChat(chatId);
+      const caseId = this.caseForChat(chatId);
       if (caseId)
         this.markInProgress(caseId, { context, signal: this.pending.signal });
     } catch {
@@ -1023,16 +1205,22 @@ export class CaseService {
       const existing = this.caseForChat(chat.id);
       if (existing) return existing;
       if (!this.teamChats) throw Error('sync-unavailable-operation');
-      const [title] = await this.mask(
+      const [title, ticket] = await this.mask(
         [
           {
             id: 'title',
             text: chat.title.trim().slice(0, 120) || 'Untitled case',
           },
+          { id: 'ticket', text: ticketIn(this.userText(chat)) },
         ],
         op,
       );
-      const id = this.team!.create(title.text, op);
+      // The server keeps the key only when no case holds it yet.
+      const requestKey = this.ticketKey(ticket.text);
+      const id = this.team!.create(title.text, op, {
+        ticket: ticket.text,
+        requestKey,
+      });
       this.teamChats.link(chat.id, id);
       await this.team!.sync.sync();
       this.assertContext(op.context);
@@ -1045,10 +1233,7 @@ export class CaseService {
       this.authorize(existing, op);
       return existing;
     }
-    const userText = chat.messages
-      .filter((m) => m.role === 'user')
-      .map((m) => m.text)
-      .join(' ');
+    const userText = this.userText(chat);
     const issueReference = linearIssueIn(userText);
     const [title, ticket, issue] = await this.mask(
       [
@@ -1069,15 +1254,9 @@ export class CaseService {
     }
     // The ticket's request key stops intake opening a second case for it. Made
     // from the masked ticket, so nothing masked reaches the key.
-    const number = /^ZD #(\d+)$/.exec(ticket.text)?.[1];
-    const site = this.environment.zendeskSubdomain?.();
-    let requestKey: RequestKey | undefined =
-      number && site ? `zd:${site}:${Number(number)}` : undefined;
+    let requestKey = this.ticketKey(ticket.text);
     // A source case that came first keeps the key.
-    if (
-      requestKey &&
-      (!parseRequestKey(requestKey) || this.store.caseIdForRequest(requestKey))
-    )
+    if (requestKey && this.store.caseIdForRequest(requestKey))
       requestKey = undefined;
     const id = randomUUID();
     this.store.insertCase({
@@ -1093,6 +1272,19 @@ export class CaseService {
     });
     this.emit();
     return id;
+  }
+  private userText(chat: { messages: { role: string; text: string }[] }) {
+    return chat.messages
+      .filter((m) => m.role === 'user')
+      .map((m) => m.text)
+      .join(' ');
+  }
+  // The request key of a masked `ZD #n` ticket on the connected Zendesk site.
+  private ticketKey(ticket: string): RequestKey | undefined {
+    const number = /^ZD #(\d+)$/.exec(ticket)?.[1];
+    const site = this.environment.zendeskSubdomain?.();
+    const key = number && site ? `zd:${site}:${Number(number)}` : undefined;
+    return key && parseRequestKey(key) ? (key as RequestKey) : undefined;
   }
   caseForChat(chatId: string) {
     if (this.context().context.kind === 'team') {

@@ -37,7 +37,7 @@ export function projectDocuments(
           number: 0,
           title: op.title!,
           ownerId: lease.accountId,
-          ticket: '',
+          ticket: op.ticket ?? '',
           status: 'new',
           customer: { name: '', confirmed: false },
           chatIds: [],
@@ -67,6 +67,21 @@ export function projectDocuments(
         c.status !== 'done'
       ) {
         c.status = op.status!;
+        c.updatedAt = queuedAt(op);
+      }
+      // A run's own hand-off or pause, shown only while the server would still
+      // accept it: same owner, owner revision and status.
+      if (
+        op.type === 'run-status' &&
+        c.ownerId === lease.accountId &&
+        (c.ownerRevision ?? 0) === op.ownerRevision &&
+        c.status === op.expectedStatus
+      ) {
+        c.status = op.status!;
+        if (op.status === 'handoff') {
+          c.handoff = op.handoff;
+          if (op.runLog) c.runLog = op.runLog;
+        }
         c.updatedAt = queuedAt(op);
       }
       if (op.type === 'entry') {

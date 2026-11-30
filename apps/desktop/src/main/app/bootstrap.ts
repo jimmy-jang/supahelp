@@ -42,7 +42,10 @@ import { registerConnectionsIpc } from '../features/connections/ipc';
 import { Connections } from '../features/connections/service';
 import { registerLinearIpc } from '../features/linear/ipc';
 import { LinearConnector } from '../features/linear/service';
-import { NotificationDelivery } from '../features/notifications/service';
+import {
+  autoRunScope,
+  NotificationDelivery,
+} from '../features/notifications/service';
 import { registerPilotMetricsIpc } from '../features/pilot-metrics/ipc';
 import { PilotMetrics } from '../features/pilot-metrics/service';
 import { registerPlaybooksIpc } from '../features/playbooks/ipc';
@@ -166,14 +169,16 @@ export async function startApplication() {
       // Hand off active runs before the personal database switches.
       intake.stop();
       const signedOut = context.accountId === null && !!queue.account();
-      // A failure here must not stop the switch.
-      await queue
+      // A failure here must not stop the switch. A team hand-off waits in that
+      // workspace's outbox; one bounded send is tried before the cache closes.
+      const released = await queue
         .close(
           signedOut
             ? 'Supahelp sign-in removed'
             : 'Workspace switched during the run',
         )
-        .catch(() => {});
+        .catch(() => false);
+      if (released) await flushTeam(3_000);
       for (const n of nativeNotifications.values()) n.close();
       nativeNotifications.clear();
       cases.cancelPending();
@@ -508,6 +513,8 @@ export async function startApplication() {
     .catch(() => {});
   notificationDelivery = notifications;
   const knownCaseAuthority = new Map<string, string>();
+  // Set once the run queue exists (it is built further down).
+  let runsSynced = () => {};
   const sync = new SyncService({
     directory: path.join(app.getPath('userData'), 'team'),
     encryption,
@@ -529,6 +536,8 @@ export async function startApplication() {
       knownCaseAuthority.clear();
       for (const c of current.values())
         knownCaseAuthority.set(c.id, `${c.ownerId}/${c.ownerRevision ?? 0}`);
+      // A changed owner stops a run here; a won claim is picked up.
+      runsSynced();
       cases.emit();
       books.refreshTeam();
     },
@@ -729,6 +738,21 @@ export async function startApplication() {
     const timer = setTimeout(run, ms);
     return () => clearTimeout(timer);
   };
+  // One bounded attempt to send what waits in the team outbox; it stays
+  // queued, encrypted, otherwise.
+  const flushTeam = async (ms: number) => {
+    let cancel = () => {};
+    await Promise.race([
+      sync
+        .sync()
+        .then(() => sync.sync())
+        .catch(() => {}),
+      new Promise<void>((resolve) => {
+        cancel = setTimer(resolve, ms);
+      }),
+    ]);
+    cancel();
+  };
   const intake = new Intake({
     cases,
     settings: autoRunSettings,
@@ -775,20 +799,27 @@ export async function startApplication() {
     runOne: (caseId, signal) => runner.runOne(caseId, signal),
     missing: (caseId, op) => runner.missing(caseId, op),
     context: () => accounts.snapshot().context,
-    notify: (caseId, text, accountId) =>
+    notify: (caseId, text, context) =>
       void notifications
-        .notify(`${accountId ?? 'anonymous'}/personal`, caseId, text)
+        .notify(autoRunScope(context), caseId, text)
         .catch(() => {}),
     setTimer,
   });
+  // T19: a team run hands off online before sign-out removes the sign-in.
+  accounts.beforeSignOut = () =>
+    queue.signOut(async () => {
+      // The first may be a pass that started before the hand-off was queued.
+      await sync.sync();
+      await sync.sync();
+    });
   cases.runLive = (caseId) => queue.holds(caseId);
+  runsSynced = () => queue.synced();
   // Intake polls only while Auto run is available; a team asks its server
-  // first. Recovery is Personal only: it hands off interrupted runs and starts
-  // waiting cases.
+  // first. Recovery hands off interrupted runs and starts waiting cases; a
+  // team recovers only this person's runs on this install.
   const startAutoRun = () => {
     void autoRun.refresh();
     intake.start();
-    if (accounts.snapshot().context.context.kind !== 'personal') return;
     void queue.recover().catch(() => {});
   };
   // Registered beside featureIpc, not through it: auto-run:get must answer
@@ -904,10 +935,12 @@ export async function startApplication() {
         nativeNotifications.clear();
         cases.cancelPending();
         screenshots.clear();
-        // Hand off active runs before closing the database.
+        // Hand off active runs before closing the database. A team hand-off
+        // stays queued if this bounded send does not get it out.
         void queue
           .close()
-          .catch(() => {})
+          .catch(() => false)
+          .then((released) => (released ? flushTeam(3_000) : undefined))
           .then(() => {
             // Connections still close if this throws.
             try {

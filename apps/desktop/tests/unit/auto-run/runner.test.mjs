@@ -183,8 +183,9 @@ function setup(t, store = new CaseStore(':memory:')) {
       runOne: (caseId, signal) => s.runner.runOne(caseId, signal),
       missing: (caseId, op) => s.runner.missing(caseId, op),
       context: () => environment.context(),
-      notify: (caseId, text, accountId) =>
-        s.notes.push({ caseId, text, accountId }),
+      // The run's context; its account is what the notes compare.
+      notify: (caseId, text, context) =>
+        s.notes.push({ caseId, text, accountId: context.accountId }),
       setTimer: s.setTimer,
     });
   s.queue = s.newQueue();

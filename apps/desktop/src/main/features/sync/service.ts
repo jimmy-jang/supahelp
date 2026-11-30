@@ -473,6 +473,11 @@ export class SyncService {
       book ? [structuredClone(book)] : [],
     );
   }
+  /** Operations for one document still waiting in the outbox. */
+  outbox(id: string) {
+    this.guard();
+    return this.projection().operations(id);
+  }
   caseRecord(id: string) {
     const lease = this.guard();
     const { caseRecord } = this.projection().read(id, lease);
@@ -904,6 +909,20 @@ export class SyncService {
             wrote = true;
           } catch (error) {
             const code = (error as { code?: string }).code;
+            const status = (error as { status?: unknown }).status;
+            // A run status the server refused: the owner, status or device moved
+            // on, and a person's change wins. Dropped silently; the local chat
+            // keeps the work.
+            if (
+              op.type === 'run-status' &&
+              typeof status === 'number' &&
+              status >= 400 &&
+              status < 500 &&
+              status !== 401
+            ) {
+              forget(op);
+              continue;
+            }
             if (code === 'sync-limit') {
               quotaHit = true;
               this.status.warning =
@@ -915,6 +934,8 @@ export class SyncService {
                 'sync-deleted',
                 'sync-remediated',
                 'case-changed',
+                'case-taken',
+                'forbidden',
                 'case-status-owner',
                 'operation-conflict',
                 'bootstrap-required',
@@ -929,6 +950,8 @@ export class SyncService {
                 if (
                   [
                     'case-changed',
+                    'case-taken',
+                    'forbidden',
                     'case-status-owner',
                     'operation-conflict',
                     'invalid-input',

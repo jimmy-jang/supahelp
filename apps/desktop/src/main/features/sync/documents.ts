@@ -31,10 +31,19 @@ export class TeamDocuments {
     if (!c) throw Error('unknown-case');
     return c;
   }
-  create(title: string, op: CaseOperation) {
+  create(
+    title: string,
+    op: CaseOperation,
+    // A manual case linked to a ticket: its masked ticket and request key.
+    link: { ticket?: string; requestKey?: string } = {},
+  ) {
     this.guard(op, true);
     const id = randomUUID();
-    this.sync.queue('create-case', id, { title: checkedTitle(title) });
+    this.sync.queue('create-case', id, {
+      title: checkedTitle(title),
+      ...(link.ticket ? { ticket: link.ticket } : {}),
+      ...(link.requestKey ? { requestKey: link.requestKey } : {}),
+    });
     return id;
   }
   remove(id: string, op: CaseOperation) {

@@ -375,3 +375,23 @@ test('a finished background turn closes its session even when its case is gone',
   chats.refreshTools(run.id);
   assert.equal(closed, 1);
 });
+
+test('a team case links through the background chat itself', async (t) => {
+  const { chats, release } = setup();
+  t.after(() => chats.close());
+  // As models.linkCase reaches teamChats.link for a team case.
+  chats.provider.linkCase = (chatId, caseId) =>
+    chats.linkTeamCase(chatId, caseId);
+  const run = background(chats, 'team-case');
+  assert.equal(chats.teamCase(run.id), 'team-case');
+  assert.deepEqual(chats.teamCaseChats('team-case'), [run.id]);
+  release();
+  await run.done;
+  // A refused link leaves no chat behind.
+  chats.provider.linkCase = () => {
+    throw Error('unknown-case');
+  };
+  const before = chats.snapshot().chats.length;
+  assert.throws(() => background(chats, 'not-mine'), /unknown-case/);
+  assert.equal(chats.snapshot().chats.length, before);
+});

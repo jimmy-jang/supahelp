@@ -5,7 +5,10 @@ import type { AccountService } from '../accounts/service';
 import { publicCaseError } from '../cases/errors.ts';
 import { maskCasePatterns } from '../cases/masking.ts';
 import type { CaseService } from '../cases/service';
-import type { NotificationDelivery } from '../notifications/service';
+import {
+  autoRunScope,
+  type NotificationDelivery,
+} from '../notifications/service.ts';
 import type { SyncService, SyncTransport } from '../sync/service';
 const uuid = (v: unknown): v is string =>
   typeof v === 'string' &&
@@ -261,11 +264,19 @@ export function registerCollaborationIpc(
             if (!t.cancelAnswer) throw Error('Unavailable');
             return t.cancelAnswer(w, input.id, s);
           });
-        if (kind === 'read-notification')
-          await sync.online((t, w, s) => {
-            if (!t.readEvent) throw Error('Unavailable');
-            return t.readEvent(w, input.id, s);
-          });
+        // Local Auto run events of this workspace stay on this computer.
+        const scope = autoRunScope(context);
+        let local = await notifications.local(scope);
+        if (kind === 'read-notification') {
+          if (local.events.some((e) => e.id === input.id)) {
+            await notifications.read(scope, input.id);
+            local = await notifications.local(scope);
+          } else
+            await sync.online((t, w, s) => {
+              if (!t.readEvent) throw Error('Unavailable');
+              return t.readEvent(w, input.id, s);
+            });
+        }
         if (kind === 'preferences')
           await sync.online((t, _w, s) => {
             if (!t.preferences) throw Error('Unavailable');
@@ -284,10 +295,15 @@ export function registerCollaborationIpc(
             value.events,
             value.preferences,
           );
+        const visible = new Set(cases.snapshot().cases.map((c) => c.id));
         return {
           ok: true,
           value: {
             ...value,
+            events: [
+              ...value.events,
+              ...local.events.filter((e) => visible.has(e.documentId)),
+            ],
             candidates: value.candidates.map((a) => ({ ...a, text: '' })),
           },
         };

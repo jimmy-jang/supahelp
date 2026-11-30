@@ -1,4 +1,5 @@
 import type { ContextStamp } from '../../../contracts/accounts';
+import type { CaseRecord } from '../../../contracts/cases';
 import type { CaseOperation, CaseService } from '../cases/service';
 import {
   stoppedHandoff,
@@ -10,6 +11,12 @@ export const SLOTS = 3;
 // ponytail: a case waiting for a missing source, connection or sign-in is
 // checked again on this timer; a change event would start it sooner.
 export const RETRY_EVERY = 5_000;
+// Sign-out waits at most this long for a team run to hand off (T19).
+export const SIGN_OUT_WAIT = 5_000;
+
+// Who holds a team run: a synced change of any of these stops it.
+const authority = (c: CaseRecord) =>
+  `${c.ownerId}/${c.ownerRevision ?? 0}/${c.runDevice?.id ?? ''}`;
 
 type Deps = {
   cases: Pick<
@@ -20,8 +27,8 @@ type Deps = {
   // Why a queued case cannot start yet; undefined when it can.
   missing: (caseId: string, op: CaseOperation) => Promise<string | undefined>;
   context: () => ContextStamp;
-  // `accountId` is the account the run belonged to.
-  notify: (caseId: string, text: string, accountId: string | null) => void;
+  // `context` is the workspace the run belonged to.
+  notify: (caseId: string, text: string, context: ContextStamp) => void;
   // Returns the cancel function.
   setTimer: (run: () => void, ms: number) => () => void;
 };
@@ -30,6 +37,8 @@ type Live = {
   controller: AbortController;
   settled?: Promise<void>;
   finishing?: boolean;
+  // A team run: its owner, owner revision and device when it started.
+  authority?: string;
 };
 
 /** Runs queued cases, 3 at a time, in the order Run was clicked. */
@@ -78,12 +87,11 @@ export class RunQueue {
   }
 
   /**
-   * Opens the personal queue. Interrupted runs hand off; waiting cases start
-   * in Run order.
+   * Opens the queue. Interrupted runs hand off; waiting cases start in Run
+   * order. A team opens only this person's runs on this install.
    */
   async recover(): Promise<void> {
     let context = this.deps.context();
-    if (context.context.kind !== 'personal') return;
     // Open already for this context: keep it, or live runs would look stale.
     if (JSON.stringify(this.context) === JSON.stringify(context))
       context = this.context!;
@@ -91,8 +99,11 @@ export class RunQueue {
     const ids = await this.deps.cases.runCases(this.op(context));
     if (this.context !== context) return;
     const lost = ids.filter((id) => !this.live.has(id));
-    this.deps.cases.releaseRuns(lost, (c) =>
-      stoppedHandoff(c, 'stopped', 'Supahelp closed during the run'),
+    this.deps.cases.releaseRuns(
+      lost,
+      (c) => stoppedHandoff(c, 'stopped', 'Supahelp closed during the run'),
+      false,
+      context,
     );
     for (const id of lost)
       if (!this.waiting.includes(id)) this.waiting.push(id);
@@ -119,6 +130,66 @@ export class RunQueue {
     this.enqueue(caseId);
   }
 
+  /**
+   * After every team sync. A run whose owner, owner revision or device
+   * changed, or whose status left queued or running, stops and writes
+   * nothing. A claim this install won is picked up even when its reply was
+   * lost; fill() starts only what is still queued.
+   */
+  synced() {
+    const context = this.context;
+    if (context?.context.kind !== 'team') return;
+    const op = this.op(context);
+    for (const [id, run] of this.live) {
+      if (!run.authority || run.finishing || run.controller.signal.aborted)
+        continue;
+      try {
+        const c = this.deps.cases.read(id, op);
+        if (
+          authority(c) !== run.authority ||
+          (c.status !== 'queued' && c.status !== 'running')
+        )
+          run.controller.abort();
+      } catch (error) {
+        if (error instanceof Error && error.message === 'unknown-case')
+          run.controller.abort();
+      }
+    }
+    void this.deps.cases
+      .runCases(op)
+      .then((ids) => {
+        if (this.context === context) for (const id of ids) this.enqueue(id);
+      })
+      .catch(() => {});
+  }
+
+  /**
+   * Sign-out (T19): a team run hands off and is sent while the sign-in still
+   * works. Bounded by SIGN_OUT_WAIT; no wait at all without a live team run.
+   */
+  signOut(flush: () => Promise<unknown>): Promise<void> {
+    // A second sign-out click waits for the same release.
+    if (this.releasing) return this.releasing;
+    if (this.context?.context.kind !== 'team' || !this.live.size)
+      return Promise.resolve();
+    let cancel = () => {};
+    const releasing = Promise.race<void>([
+      this.close('Supahelp sign-in removed')
+        .then(flush)
+        .then(() => {})
+        .catch(() => {}),
+      new Promise<void>((resolve) => {
+        cancel = this.deps.setTimer(resolve, SIGN_OUT_WAIT);
+      }),
+    ]).finally(() => {
+      cancel();
+      this.releasing = undefined;
+    });
+    this.releasing = releasing;
+    return releasing;
+  }
+  private releasing?: Promise<void>;
+
   /** Stop active runs and hold the requests that were still waiting. */
   private async pauseForLimit(context: ContextStamp) {
     const waiting = this.waiting;
@@ -141,9 +212,11 @@ export class RunQueue {
 
   /**
    * Quit or an account switch. Hand off active runs before their personal
-   * database closes or switches. Cases still waiting stay queued.
+   * database or team cache closes or switches. Cases still waiting stay
+   * queued. True when a team run was handed off (into its outbox).
    */
-  async close(detail = 'Supahelp closed during the run'): Promise<void> {
+  async close(detail = 'Supahelp closed during the run'): Promise<boolean> {
+    const context = this.context;
     this.context = undefined;
     this.cancelRetry?.();
     this.waiting = [];
@@ -165,7 +238,9 @@ export class RunQueue {
       live.map(([id]) => id),
       (c) => stoppedHandoff(c, 'stopped', detail),
       true,
+      context,
     );
+    return context?.context.kind === 'team' && live.length > 0;
   }
 
   private pump() {
@@ -190,8 +265,10 @@ export class RunQueue {
         const context = this.context;
         if (!context || this.live.size >= SLOTS) return;
         let missing: string | undefined;
+        let record: CaseRecord;
         try {
-          if (this.deps.cases.read(id, this.op(context)).status !== 'queued') {
+          record = this.deps.cases.read(id, this.op(context));
+          if (record.status !== 'queued') {
             this.drop(id);
             continue;
           }
@@ -209,7 +286,11 @@ export class RunQueue {
         )
           continue;
         this.drop(id);
-        this.start(id, context);
+        this.start(
+          id,
+          context,
+          context.context.kind === 'team' ? authority(record) : undefined,
+        );
       }
     } while (this.again);
   }
@@ -218,8 +299,8 @@ export class RunQueue {
     this.waiting = this.waiting.filter((other) => other !== id);
   }
 
-  private start(id: string, context: ContextStamp) {
-    const run: Live = { controller: new AbortController() };
+  private start(id: string, context: ContextStamp, owner?: string) {
+    const run: Live = { controller: new AbortController(), authority: owner };
     const { signal } = run.controller;
     this.live.set(id, run);
     const current = () => !signal.aborted && this.context === context;
@@ -244,7 +325,7 @@ export class RunQueue {
             result.kind === 'limit'
               ? "Auto run paused at the provider's usage limit"
               : `${this.deps.cases.read(id, this.op(context)).title} is handed off`,
-            context.accountId,
+            context,
           );
       })
       .catch(async (error) => {
@@ -254,6 +335,11 @@ export class RunQueue {
             ['case-changed', 'unknown-case'].includes(error.message))
         )
           return;
+        // A team `running` the server never answered: still queued; try again.
+        if (error instanceof Error && error.message === 'run-unconfirmed') {
+          this.deps.setTimer(() => this.enqueue(id), RETRY_EVERY);
+          return;
+        }
         const op = this.op(context);
         try {
           const record = this.deps.cases.read(id, op);
@@ -262,11 +348,7 @@ export class RunQueue {
               handoff: stoppedHandoff(record, 'provider-error'),
             })
           )
-            this.deps.notify(
-              id,
-              `${record.title} is handed off`,
-              context.accountId,
-            );
+            this.deps.notify(id, `${record.title} is handed off`, context);
         } catch {
           // The case or its workspace is no longer writable.
         }
