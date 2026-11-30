@@ -25,7 +25,13 @@ export async function installDevice(
   name = deviceName(),
 ): Promise<RunDevice> {
   const read = async () => {
-    const id = (await readFile(file, 'utf8').catch(() => '')).trim();
+    // Only a missing file means no id; any other error keeps the id it holds.
+    const id = (
+      await readFile(file, 'utf8').catch((error: { code?: string }) => {
+        if (error.code === 'ENOENT') return '';
+        throw error;
+      })
+    ).trim();
     return ID.test(id) ? id : undefined;
   };
   let id = await read();

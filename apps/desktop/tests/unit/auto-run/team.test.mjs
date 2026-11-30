@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -1135,4 +1135,44 @@ test('auto-run IPC claims in a team and queues only a won run', async (t) => {
   assert.equal(offline.ok, false);
   assert.doesNotMatch(offline.error, /\byou\b/i);
   assert.equal(api.records.get('c3').status, 'new');
+});
+
+test('a claim that timed out is unconfirmed, not a failure', async (t) => {
+  const api = server();
+  api.add('c1');
+  const a = mac(t, api, { id: '1' });
+  await a.ready();
+  await a.sync.sync();
+  api.refuse = () =>
+    new DOMException('The operation timed out.', 'TimeoutError');
+  await assert.rejects(a.cases.run('c1', a.op()), /^Error: claim-unconfirmed$/);
+});
+
+test("this install's case that already ended is not a won Run", async (t) => {
+  const api = server();
+  api.add('c1');
+  const a = mac(t, api, { id: '1', name: 'Ana Lee' });
+  await a.ready();
+  await a.sync.sync();
+  await a.cases.run('c1', a.op());
+  for (const status of ['handoff', 'resume', 'done']) {
+    api.records.get('c1').status = status;
+    await a.sync.sync();
+    await assert.rejects(a.cases.run('c1', a.op()), /case-changed/, status);
+  }
+  api.records.get('c1').status = 'running';
+  await a.sync.sync();
+  assert.deepEqual(await a.cases.run('c1', a.op()), { status: 'queued' });
+});
+
+test('an id file that cannot be read now is kept, not replaced', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'device-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'device-id');
+  const { id } = await installDevice(file, 'Studio');
+  // Write-only: reading fails, writing would succeed.
+  await chmod(file, 0o200);
+  await assert.rejects(installDevice(file, 'Studio'), { code: 'EACCES' });
+  await chmod(file, 0o600);
+  assert.equal((await readFile(file, 'utf8')).trim(), id);
 });

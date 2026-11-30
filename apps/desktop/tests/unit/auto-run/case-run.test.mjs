@@ -359,7 +359,6 @@ test('live status keeps every Auto run status', () => {
     );
 });
 
-// Team intake is covered in team.test.mjs; runs and dismissals are Task 4b.
 // Team Run, Dismiss and Resume are claims (team.test.mjs); the run itself is not yet.
 test('team workspaces have no Auto run runs yet', async (t) => {
   const s = setup(t);

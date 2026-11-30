@@ -76,9 +76,13 @@ function claimError(error: unknown) {
   const code = (error as { code?: unknown }).code;
   // The server's Auto run gate: off for this workspace.
   if (code === 'forbidden') return Error('unavailable');
-  // No answer (fetch failed, or the server was unavailable): the claim may
+  // No answer (fetch failed or timed out, or the server was unavailable): the claim may
   // or may not have landed.
-  if (error instanceof TypeError || code === 'unavailable')
+  if (
+    error instanceof TypeError ||
+    (error as { name?: unknown }).name === 'TimeoutError' ||
+    code === 'unavailable'
+  )
     return Error('claim-unconfirmed');
   return error;
 }
@@ -613,13 +617,19 @@ export class CaseService {
     if (!device) throw Error('device-unavailable');
     // Won: this person holds it, and a run is on this install.
     const outcome = (c: CaseRecord, accountId: string) => {
+      const here = c.ownerId === accountId && c.runDevice?.id === device.id;
+      if (type === 'run' && here) {
+        // A run on this install that has since ended is not a win.
+        if (c.status !== 'queued' && c.status !== 'running')
+          throw Error('case-changed');
+        return { status: 'queued' as const };
+      }
       if (
+        type === 'dismiss' &&
         c.ownerId === accountId &&
-        (type === 'run'
-          ? c.runDevice?.id === device.id
-          : c.status === 'dismissed')
+        c.status === 'dismissed'
       )
-        return type === 'run' ? { status: 'queued' as const } : undefined;
+        return undefined;
       if (c.ownerId === null || !c.ownerName) throw Error('case-changed');
       return { takenBy: c.ownerName };
     };
