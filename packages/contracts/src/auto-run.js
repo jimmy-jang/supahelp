@@ -1,4 +1,7 @@
 // Auto run request keys, settings and hand-offs. Pure validation only.
+// The server refuses shared text holding one of these; the desktop replaces
+// what its masking left before a team send. Not global: `test` keeps no state.
+export const EMAIL_SHAPED = /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i;
 const SUBDOMAIN = /^[a-z0-9-]{1,63}$/;
 const SLACK_ID = /^[A-Z0-9]{5,30}$/;
 const SLACK_TS = /^\d{10}\.\d{6}$/;

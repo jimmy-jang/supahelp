@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EMAIL_SHAPED } from '@supahelp/contracts/auto-run';
 import {
   deviceName,
   installDevice,
@@ -517,6 +518,36 @@ test('customer text is masked before it is sent', async (t) => {
   assert.match(op.title, /\[EMAIL\]/);
 });
 
+test('nothing the server refuses as an email address is sent', async (t) => {
+  // The masker leaves this one: its domain has an underscore.
+  const raw = 'svc@build_host.internal.io';
+  const api = server();
+  const m = mac(t, api);
+  await m.cases.intake(
+    {
+      requestKey: 'zd:acme:6',
+      title: `Down for ${raw}`,
+      ticket: `#${raw}`,
+      text: `Mail ${raw} or ${raw}`,
+      receivedAt: new Date().toISOString(),
+    },
+    m.op(),
+  );
+  const [op] = createsOf(api);
+  assert.doesNotMatch(JSON.stringify(op), EMAIL_SHAPED);
+  assert.equal(op.title, 'Down for [EMAIL]');
+  assert.equal(op.ticket, '#[EMAIL]');
+  assert.equal(op.requestText, 'Mail [EMAIL] or [EMAIL]');
+  // Personal masking is unchanged.
+  m.context = {
+    generation: 2,
+    accountId: m.lease.accountId,
+    context: { kind: 'personal' },
+  };
+  const [kept] = await m.cases.mask([{ id: 'a', text: raw }], m.op());
+  assert.equal(kept.text, raw);
+});
+
 test('an item the server refuses is resent once as a placeholder', async (t) => {
   const api = server();
   api.settings.sources = [VIEW];
@@ -535,6 +566,7 @@ test('an item the server refuses is resent once as a placeholder', async (t) => 
   const text = 'This request could not be stored. Open it in the source.';
   assert.equal(creates[1].title, text);
   assert.equal(creates[1].requestText, text);
+  assert.equal(creates[1].ticket, text);
   assert.equal(creates[1].requestKey, creates[0].requestKey);
   assert.equal(api.cases.length, 1);
   assert.deepEqual([...api.seen.get(ZD)], [8]);

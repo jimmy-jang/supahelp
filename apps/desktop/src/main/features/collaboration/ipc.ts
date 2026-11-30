@@ -3,7 +3,7 @@ import type { ModelSelection } from '../../../contracts/chat';
 import { notificationDefaults } from '../../../contracts/sync.ts';
 import type { AccountService } from '../accounts/service';
 import { publicCaseError } from '../cases/errors.ts';
-import { maskCasePatterns } from '../cases/masking.ts';
+import { maskForTeam } from '../cases/masking.ts';
 import type { CaseService } from '../cases/service';
 import {
   autoRunScope,
@@ -223,7 +223,7 @@ export function registerCollaborationIpc(
             documentId: input.caseId,
             entryId: input.entryId,
             base: input.base,
-            text: maskCasePatterns(input.text),
+            text: maskForTeam(input.text),
             enrollment: lease.enrollment,
           };
           await sync.online((t, w, s) => {
@@ -266,11 +266,14 @@ export function registerCollaborationIpc(
           });
         // Local Auto run events of this workspace stay on this computer.
         const scope = autoRunScope(context);
-        let local = await notifications.local(scope);
+        // Unreadable local events are left out; the team command still counts.
+        const localEvents = () =>
+          notifications.local(scope).catch(() => ({ events: [] }));
+        let local = await localEvents();
         if (kind === 'read-notification') {
           if (local.events.some((e) => e.id === input.id)) {
             await notifications.read(scope, input.id);
-            local = await notifications.local(scope);
+            local = await localEvents();
           } else
             await sync.online((t, w, s) => {
               if (!t.readEvent) throw Error('Unavailable');

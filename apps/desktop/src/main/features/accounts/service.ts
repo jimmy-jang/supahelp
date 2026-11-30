@@ -418,12 +418,12 @@ export class AccountService {
     try {
       const request = ++this.refreshRequest;
       if (this.beforeSignOut) {
-        const generation = this.generation();
         await this.beforeSignOut().catch(() => {});
-        // A sign-in, another sign-out or a workspace switch started meanwhile
-        // is the newer request; this one leaves it alone.
-        if (request !== this.refreshRequest || generation !== this.generation())
-          return;
+        // A sign-in or another sign-out started meanwhile is the newer request;
+        // this one leaves it alone. A workspace switch does not stop sign-out.
+        if (request !== this.refreshRequest) return;
+        // An earlier click that gave way has just cleared this.
+        this.authenticationChanging = true;
       }
       const signingOut = this.auth?.signOut().then(
         () => true,

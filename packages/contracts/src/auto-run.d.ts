@@ -1,6 +1,7 @@
 // Auto run wire types. A request key is `zd:<subdomain>:<ticketId>` or
 // `sl:<team>:<channel>:<ts>`.
 export type RequestKey = string;
+export declare const EMAIL_SHAPED: RegExp;
 export type RequestRef =
   | { kind: 'zendesk'; subdomain: string; ticketId: number }
   | { kind: 'slack'; team: string; channel: string; ts: string };

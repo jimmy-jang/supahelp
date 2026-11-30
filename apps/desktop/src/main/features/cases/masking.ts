@@ -1,3 +1,5 @@
+import { EMAIL_SHAPED } from '@supahelp/contracts/auto-run';
+
 export type CaseMaskingField = { id: string; text: string };
 
 function card(value: string) {
@@ -118,3 +120,11 @@ export function maskCasePatterns(text: string): string {
     );
   return maskNumbers(masked);
 }
+
+// The server refuses these wherever the patterns above leave one, so every
+// team send replaces the rest. Personal text keeps them.
+export const maskForTeam = (text: string) =>
+  maskCasePatterns(text).replace(
+    new RegExp(EMAIL_SHAPED.source, 'gi'),
+    '[EMAIL]',
+  );

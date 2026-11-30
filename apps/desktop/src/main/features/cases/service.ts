@@ -23,7 +23,11 @@ import type {
 import type { ModelSelection } from '../../../contracts/chat';
 import { checkedTitle } from '../../../contracts/titles.ts';
 import type { Encryption } from '../../platform/auth-store';
-import { maskCasePatterns, type CaseMaskingField } from './masking.ts';
+import {
+  maskCasePatterns,
+  maskForTeam,
+  type CaseMaskingField,
+} from './masking.ts';
 import { isManualCaseStatus } from '@supahelp/contracts/cases';
 import { liveStatus, type LiveInputs } from './status.ts';
 import { PERSONAL, type CaseRows, type CaseStore } from './store.ts';
@@ -90,9 +94,8 @@ function claimError(error: unknown) {
 }
 
 // A release hand-off, masked and cut back to the stored limits.
-function maskedHandoff(value: Handoff): Handoff {
-  const mask = (text: string, max: number) =>
-    maskCasePatterns(text).slice(0, max);
+function maskedHandoff(value: Handoff, masking = maskCasePatterns): Handoff {
+  const mask = (text: string, max: number) => masking(text).slice(0, max);
   return {
     ...value,
     found: value.found.map((line) => mask(line, 500)),
@@ -469,7 +472,11 @@ export class CaseService {
       ],
       op,
     );
-    const send = (fields: { title: string; requestText: string }) => {
+    const send = (fields: {
+      title: string;
+      ticket: string;
+      requestText: string;
+    }) => {
       team.guard(op, true);
       return team.sync.sendNow(op.context, 'create-case', randomUUID(), {
         requestKey: request.requestKey,
@@ -481,7 +488,7 @@ export class CaseService {
             .trim()
             .slice(0, 120)
             .toWellFormed() || 'Untitled case',
-        ticket: ticket.text.slice(0, 200).toWellFormed(),
+        ticket: fields.ticket.slice(0, 200).toWellFormed(),
         requestText: fields.requestText.slice(0, 4000).toWellFormed(),
         receivedAt: new Date(request.receivedAt).toISOString(),
         base: 0,
@@ -490,11 +497,19 @@ export class CaseService {
     };
     let receipt;
     try {
-      receipt = await send({ title: title.text, requestText: text.text });
+      receipt = await send({
+        title: title.text,
+        ticket: ticket.text,
+        requestText: text.text,
+      });
     } catch (error) {
       if ((error as { code?: unknown }).code !== 'invalid-input') throw error;
       // Something masking missed; this placeholder keeps the source moving.
-      receipt = await send({ title: UNSTORED, requestText: UNSTORED });
+      receipt = await send({
+        title: UNSTORED,
+        ticket: UNSTORED,
+        requestText: UNSTORED,
+      });
     }
     void team.sync.sync().catch(() => {});
     return { caseId: undefined, created: receipt.version > 0 };
@@ -1022,7 +1037,7 @@ export class CaseService {
           expectedStatus: expected,
           ownerRevision: c.ownerRevision ?? 0,
           device,
-          handoff: maskedHandoff(checkedHandoff(handoff(c))),
+          handoff: maskedHandoff(checkedHandoff(handoff(c)), maskForTeam),
         });
         this.written.delete(id);
         this.unconfirmed.delete(id);
@@ -1203,9 +1218,11 @@ export class CaseService {
   // Pattern masking only (emails, phones, cards, secrets, credential links); names and addresses are kept.
   async mask(fields: CaseMaskingField[], op: CaseOperation) {
     this.guard(op);
+    const masking =
+      op.context.context.kind === 'team' ? maskForTeam : maskCasePatterns;
     return fields.map((field) => ({
       id: field.id,
-      text: maskCasePatterns(field.text),
+      text: masking(field.text),
     }));
   }
 

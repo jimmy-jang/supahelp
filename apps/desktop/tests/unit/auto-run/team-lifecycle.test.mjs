@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EMAIL_SHAPED } from '@supahelp/contracts/auto-run';
 import {
   RunQueue,
   SIGN_OUT_WAIT,
@@ -843,6 +844,48 @@ test('an owner message in a handed-off team case moves it to In progress', async
   await until(() => api.records.get(caseId(1)).status === 'inv', 'In progress');
 });
 
+// The masker leaves this one: its domain has an underscore.
+const REFUSED = 'svc@build_host.internal.io';
+
+test('a team run sends nothing the server refuses as an email address', async (t) => {
+  const api = server();
+  api.add(caseId(1));
+  api.add(caseId(2), { requestKey: 'zd:acme:6' });
+  const a = await mac(t, api, { id: '1' });
+  await a.open();
+  await run(a, caseId(1));
+  await until(() => a.turns.length === 1, 'the run chat');
+  assert.equal((await a.turns[0].note(`Seen on ${REFUSED}`)).error, false);
+  const line = `Ask ${REFUSED}`;
+  await a.cases.setRunStatus(caseId(1), 'handoff', a.queue.operation(), {
+    handoff: {
+      found: [line],
+      notDone: [line],
+      next: line,
+      draftReply: line,
+      stoppedReason: 'stopped',
+      stoppedDetail: line,
+    },
+    log: [{ tool: line, at: new Date().toISOString(), device: line }],
+  });
+  await drained(a);
+  assert.equal(api.records.get(caseId(1)).handoff.next, 'Ask [EMAIL]');
+  assert.equal(api.records.get(caseId(1)).runLog[0].tool, 'Ask [EMAIL]');
+  // The release path: a switch, sign-out or quit.
+  await run(a, caseId(2));
+  await until(() => a.turns.length === 2, 'the second run chat');
+  await a.queue.close(line);
+  await drained(a);
+  assert.equal(api.records.get(caseId(2)).handoff.stoppedDetail, 'Ask [EMAIL]');
+  // A case made by hand from a chat.
+  await a.cases.create(
+    { id: 'chat-x', title: `Mail from ${REFUSED}`, messages: [] },
+    a.op(),
+  );
+  for (const { op } of api.calls)
+    assert.doesNotMatch(JSON.stringify(op), EMAIL_SHAPED);
+});
+
 test('a manual team case linked to a ticket sends its request key', async (t) => {
   const api = server();
   const a = await mac(t, api, { id: '1' });
@@ -1033,7 +1076,7 @@ test('a sign-in started during the sign-out wait is not undone', async () => {
   assert.equal(order.includes('token removed'), false);
 });
 
-test('a workspace switch during the sign-out wait is not undone', async () => {
+test('sign-out completes after a workspace switch during its wait', async () => {
   const order = [];
   let release;
   const accounts = accountService(
@@ -1043,11 +1086,32 @@ test('a workspace switch during the sign-out wait is not undone', async () => {
   const signingOut = accounts.signOut();
   await tick();
   await accounts.select({ kind: 'personal' });
-  const selected = accounts.snapshot().context;
   release();
   await signingOut;
-  assert.equal(order.includes('token removed'), false);
-  assert.deepEqual(accounts.snapshot().context, selected);
+  assert.equal(order.includes('token removed'), true);
+  assert.equal(accounts.snapshot().status, 'signed-out');
+  assert.equal(accounts.snapshot().context.accountId, null);
+});
+
+test('a refresh cannot undo the second of two sign-out clicks', async () => {
+  const order = [];
+  let release;
+  const wait = new Promise((resolve) => (release = resolve));
+  let cleared;
+  const accounts = accountService(order, () => wait);
+  // The first click gives way; the second is still clearing the account.
+  accounts.cache = { clear: () => new Promise((r) => (cleared = r)) };
+  const first = accounts.signOut();
+  const second = accounts.signOut();
+  await tick();
+  release();
+  await first;
+  for (let i = 0; i < 5; i++) await tick();
+  await accounts.refresh();
+  cleared();
+  await second;
+  assert.equal(accounts.snapshot().status, 'signed-out');
+  assert.equal(accounts.snapshot().view, null);
 });
 
 test('a second sign-out click waits for the same team hand-off', async (t) => {
