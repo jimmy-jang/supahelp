@@ -1259,3 +1259,33 @@ test('a stranded run whose hand-off is refused is released once', async (t) => {
   );
   assert.equal(api.ops('run-status', 'handoff').length, 2);
 });
+
+test('a stranded run that could not be queued while read-only is retried', async (t) => {
+  const api = server();
+  api.add(caseId(1));
+  const a = await mac(t, api, { id: '1' });
+  await a.open();
+  let lost = false;
+  a.lose = (op) => op.status === 'running' && !lost && (lost = true);
+  await run(a, caseId(1));
+  await until(() => !a.queue.active() && lost, 'the unconfirmed start');
+  // Pull the stranded `running` without letting this sync release it.
+  const synced = a.queue.synced;
+  a.queue.synced = () => {};
+  await a.sync.sync();
+  a.queue.synced = synced;
+  assert.equal(a.record(caseId(1)).status, 'running');
+  // Read-only: nothing can be queued.
+  a.sync.status.state = 'read-only';
+  a.queue.synced();
+  for (let i = 0; i < 50; i++) await tick();
+  assert.deepEqual(a.outbox(), []);
+  // Writable again: the next sync releases it.
+  a.sync.status.state = 'synced';
+  await a.sync.sync();
+  await until(
+    () => api.records.get(caseId(1)).status === 'handoff',
+    'the hand-off',
+  );
+  assert.equal(api.ops('run-status', 'handoff').length, 1);
+});

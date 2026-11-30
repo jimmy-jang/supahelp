@@ -944,19 +944,18 @@ export class CaseService {
    * not checked. Hand off interrupted runs. On an orderly close the queue also
    * knows which cases were starting and had yet to reach `running`. A team
    * hand-off is queued in the outbox of the workspace the queue ran in.
+   * Returns the team cases whose hand-off was queued.
    */
   releaseRuns(
     caseIds: string[],
     handoff: (c: CaseRecord) => Handoff,
     includeStarting = false,
     context?: ContextStamp,
-  ) {
-    if (!caseIds.length) return;
-    if (context?.context.kind === 'team') {
-      this.releaseTeamRuns(caseIds, handoff, includeStarting, context);
-      return;
-    }
-    if (!this.store.ready) return;
+  ): string[] {
+    if (!caseIds.length) return [];
+    if (context?.context.kind === 'team')
+      return this.releaseTeamRuns(caseIds, handoff, includeStarting, context);
+    if (!this.store.ready) return [];
     this.store.preparePlaybooks();
     const at = this.now();
     for (const id of caseIds) {
@@ -976,6 +975,7 @@ export class CaseService {
       });
     }
     this.emit();
+    return [];
   }
 
   /** True while a team run's status or hand-off waits in that workspace's outbox. */
@@ -997,7 +997,8 @@ export class CaseService {
   ) {
     const sync = this.team?.sync;
     const device = this.device;
-    if (!sync || !device) return;
+    const queued: string[] = [];
+    if (!sync || !device) return queued;
     try {
       // The team cache must still be the one the runs belong to.
       sync.assertContext(context);
@@ -1025,11 +1026,13 @@ export class CaseService {
         });
         this.written.delete(id);
         this.unconfirmed.delete(id);
+        queued.push(id);
       }
     } catch {
-      // Locked or gone: the server keeps it running; recover() on this
-      // install hands it off later.
+      // Locked, read-only or gone: the server keeps it running; a later
+      // sync or recover() on this install hands it off.
     }
+    return queued;
   }
 
   markInProgress(caseId: string, op: CaseOperation) {

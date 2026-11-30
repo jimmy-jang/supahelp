@@ -171,24 +171,27 @@ export class RunQueue {
         // Running here with no run live or starting, and no hand-off waiting:
         // a lost `running` reply, a failed last write, or a run from before a
         // switch. It hands off as recover() does.
+        const keys = new Map<string, string>();
         const stranded = ids.filter((id) => {
           if (this.live.has(id)) return false;
           try {
             const c = this.deps.cases.read(id, op);
             const key = `${id}/${c.ownerRevision ?? 0}/${c.runStartedAt ?? ''}`;
             if (c.status !== 'running' || this.released.has(key)) return false;
-            this.released.add(key);
+            keys.set(id, key);
             return true;
           } catch {
             return false;
           }
         });
-        this.deps.cases.releaseRuns(
+        // Marked only once queued: a read-only or locked cache retries later.
+        for (const id of this.deps.cases.releaseRuns(
           stranded,
           (c) => stoppedHandoff(c, 'stopped', 'Supahelp closed during the run'),
           false,
           context,
-        );
+        ))
+          this.released.add(keys.get(id)!);
         for (const id of ids) if (!stranded.includes(id)) this.enqueue(id);
       })
       .catch(() => {});
