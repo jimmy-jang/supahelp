@@ -386,6 +386,10 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
       caseId: string,
       context: ContextStamp,
     ): Promise<Reply<CaseRequester | undefined>>;
+    openCaseRequester(
+      caseId: string,
+      context: ContextStamp,
+    ): Promise<Reply<void>>;
     getCasePeople(input: {
       context: ContextStamp;
     }): Promise<Reply<import('./cases.ts').CasePerson[]>>;

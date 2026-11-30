@@ -3,6 +3,8 @@ import type {
   CaseCustomerSelection,
   CaseRequester,
 } from '../../../contracts/cases';
+import { Button } from '../../components/Button';
+import { Icon } from '../../components/Icon';
 import { useAccount } from '../accounts/AccountProvider';
 import { CaseLookup } from './CaseLookup';
 import { useCustomers } from './useCustomers';
@@ -43,10 +45,12 @@ export function CaseCustomer({
     isCurrent,
   } = useAccount();
   const { directory, error, retry } = useCustomers(true);
+  const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [reference, setReference] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
+  const [profileError, setProfileError] = useState<string>();
   const [requester, setRequester] = useState<{
     generation: number;
     value?: CaseRequester;
@@ -91,25 +95,44 @@ export function CaseCustomer({
         selection,
         context,
       );
-      if (!isCurrent(context)) return;
+      if (!isCurrent(context)) return false;
       if (!reply.ok) {
         setSaveError(reply.error);
-        return;
+        return false;
       }
       setName('');
       setReference('');
       retry();
+      return true;
     } catch {
       if (isCurrent(context))
         setSaveError('Could not save customer. Try again.');
+      return false;
     } finally {
       if (isCurrent(context)) setSaving(false);
     }
   }
 
+  async function openProfile() {
+    setProfileError(undefined);
+    const reply = await window.supahelp
+      .openCaseRequester(caseId, context)
+      .catch(() => undefined);
+    if (!reply?.ok && isCurrent(context))
+      setProfileError(
+        'Could not open the Zendesk requester profile. Try again.',
+      );
+  }
+
+  function returnToSearch() {
+    setCreating(false);
+    setSaveError(undefined);
+  }
+
   const source =
     currentRequester?.value?.source === 'zendesk' ? 'Zendesk' : 'Slack';
   const requesterName = currentRequester?.value?.name;
+  const profileAvailable = currentRequester?.value?.profileAvailable;
   return (
     <>
       <CaseLookup
@@ -132,50 +155,85 @@ export function CaseCustomer({
               : () => void save({ customerId: item.id }),
         }))}
         empty="No saved customers."
-        actions={
-          <form
-            className="flex flex-col gap-1 px-1"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!saving && name.trim()) void save({ name, reference });
-            }}
-          >
-            <input
-              aria-label="Customer name"
-              placeholder="Customer name"
-              className="h-7 rounded-item bg-field px-2 outline-none focus:ring-1 focus:ring-busy"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              maxLength={120}
-              required
-            />
-            <input
-              aria-label="Customer reference (optional)"
-              placeholder="Customer reference (optional)"
-              className="h-7 rounded-item bg-field px-2 outline-none focus:ring-1 focus:ring-busy"
-              value={reference}
-              onChange={(event) => setReference(event.target.value)}
-              maxLength={120}
-            />
-            <button
-              type="submit"
-              disabled={saving || !name.trim()}
-              className="h-7 self-start rounded-item px-2 text-left hover:bg-hover disabled:opacity-50"
+        onCreate={
+          saving
+            ? undefined
+            : (query) => {
+                setName(
+                  /^[\p{L}][\p{L}\p{M} .,'’-]*$/u.test(query)
+                    ? query.slice(0, 120)
+                    : '',
+                );
+                setReference('');
+                setSaveError(undefined);
+                setCreating(true);
+              }
+        }
+        onClose={() => {
+          if (creating) returnToSearch();
+        }}
+        form={
+          creating && (
+            <form
+              aria-label="Create customer"
+              className="flex flex-col gap-3 p-2"
+              onClick={(event) => event.stopPropagation()}
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const form = event.currentTarget;
+                if (!saving && name.trim() && (await save({ name, reference })))
+                  form.closest<HTMLElement>('[popover]')?.hidePopover();
+              }}
             >
-              Add and link customer
-            </button>
-          </form>
+              <p className="m-0 font-medium">Create customer</p>
+              <label className="grid gap-1 text-meta text-ink-2">
+                Name
+                <input
+                  aria-label="Customer name"
+                  autoFocus
+                  className="h-8 rounded-item bg-field px-2 text-ink outline-none focus:ring-1 focus:ring-busy"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  maxLength={120}
+                  required
+                />
+              </label>
+              <label className="grid gap-1 text-meta text-ink-2">
+                Reference (optional)
+                <input
+                  aria-label="Customer reference (optional)"
+                  className="h-8 rounded-item bg-field px-2 text-ink outline-none focus:ring-1 focus:ring-busy"
+                  value={reference}
+                  onChange={(event) => setReference(event.target.value)}
+                  maxLength={120}
+                />
+              </label>
+              {saveError && (
+                <p role="alert" className="m-0 text-meta text-bad">
+                  {saveError}
+                </p>
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <Button kind="ghost" disabled={saving} onClick={returnToSearch}>
+                  Back
+                </Button>
+                <Button type="submit" disabled={saving || !name.trim()}>
+                  {saving ? 'Creating…' : 'Create and link'}
+                </Button>
+              </div>
+            </form>
+          )
         }
       />
       {!customer && confirmed}
-      {saving && (
+      {saving && !creating && (
         <span role="status" className="text-meta text-ink-3">
           Saving…
         </span>
       )}
-      {(error || saveError) && (
+      {(error || (!creating && saveError) || profileError) && (
         <span role="alert" className="basis-full text-meta text-bad">
-          {saveError ?? error}{' '}
+          {(!creating && saveError) || error || profileError}{' '}
           {error && (
             <button type="button" className="underline" onClick={retry}>
               Refresh customers
@@ -183,13 +241,27 @@ export function CaseCustomer({
           )}
         </span>
       )}
-      {requesterName && (
-        <span className="basis-full text-meta text-ink-2">
-          {source === 'Slack' ? 'Slack author' : 'Zendesk requester'} ·{' '}
-          {requesterName}
+      {(requesterName || profileAvailable) && (
+        <span className="flex basis-full flex-wrap items-center gap-x-1.5 text-meta text-ink-2">
+          <span>
+            {source === 'Slack' ? 'Slack author' : 'Zendesk requester'}
+            {requesterName && ` · ${requesterName}`}
+          </span>
+          {profileAvailable && (
+            <button
+              type="button"
+              aria-label="Open requester in Zendesk"
+              title="Open requester in Zendesk"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-item hover:bg-hover"
+              onClick={() => void openProfile()}
+            >
+              <Icon name="ext" size={14} />
+            </button>
+          )}
         </span>
       )}
       {!requesterName &&
+        !profileAvailable &&
         (currentRequester?.value || currentRequester?.error) && (
           <span className="basis-full text-meta text-ink-3">
             {currentRequester.error ?? `Requester unavailable from ${source}.`}{' '}

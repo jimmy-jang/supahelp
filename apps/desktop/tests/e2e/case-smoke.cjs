@@ -724,17 +724,40 @@ app.whenReady().then(async () => {
         true,
       );
       await openLookup('customer');
-      await waitFor(() =>
-        evaluate(
+      assert.equal(
+        await evaluate(
           `!!document.querySelector(':popover-open input[aria-label="Customer name"]')`,
         ),
+        false,
       );
+      assert.equal(
+        await evaluate(
+          `!!document.querySelector('button[aria-label="Open requester in Zendesk"]')`,
+        ),
+        false,
+      );
+      const customerSearch =
+        ':popover-open input[aria-label="Search customer"]';
+      const customerName = ':popover-open input[aria-label="Customer name"]';
       await evaluate(`(() => {
-        const field = document.querySelector(':popover-open input[aria-label="Customer name"]');
+        const field = document.querySelector(${JSON.stringify(customerSearch)});
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Fixture customer');
         field.dispatchEvent(new Event('input', { bubbles: true }));
       })()`);
-      await click('Add and link customer');
+      await click('Create customer');
+      await waitFor(() =>
+        evaluate(
+          `document.querySelector(${JSON.stringify(customerName)})?.value === 'Fixture customer'`,
+        ),
+      );
+      await click('Back');
+      await waitFor(() =>
+        evaluate(
+          `document.querySelector(${JSON.stringify(customerSearch)})?.value === 'Fixture customer'`,
+        ),
+      );
+      await click('Create customer');
+      await click('Create and link');
       await waitFor(() =>
         evaluate(
           `document.querySelector('button[title="Look up customer"]').textContent.includes('Fixture customer')`,

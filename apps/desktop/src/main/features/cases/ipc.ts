@@ -19,6 +19,7 @@ export function registerCasesIpc(
   chats: ChatService,
   selection: () => Promise<ModelSelection>,
   removalBlocked?: (caseId: string, chatIds: string[]) => boolean,
+  openExternal?: (url: string) => Promise<void>,
 ) {
   let editing:
     | { requestId: string; context: ContextStamp; controller: AbortController }
@@ -269,6 +270,13 @@ export function registerCasesIpc(
   handle('cases:requester', (value) => {
     const { caseId, context } = input(value, ['caseId', 'context']);
     return cases.requester(caseId, operation(context));
+  });
+  handle('cases:requester:open', async (value) => {
+    const { caseId, context } = input(value, ['caseId', 'context']);
+    if (!openExternal) throw Error('requester-profile-unavailable');
+    const url = await cases.requesterProfile(caseId, operation(context));
+    cases.assertContext(context);
+    await openExternal(url);
   });
   handle('cases:create', async (value) => {
     const args = input(value, ['chatId', 'context']),

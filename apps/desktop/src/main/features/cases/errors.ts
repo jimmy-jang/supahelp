@@ -59,6 +59,8 @@ const messages: Record<string, string> = {
   'case-recovery':
     'The case upgrade could not finish. Your records are preserved. Check Models and secure storage, then reopen Supahelp.',
   'unknown-case': 'This case is not available in the current workspace.',
+  'requester-profile-unavailable':
+    'The Zendesk requester profile is unavailable.',
   'invalid-customer':
     'Use a name and an optional reference of up to 120 characters each.',
   'unknown-customer':

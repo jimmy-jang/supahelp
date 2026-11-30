@@ -314,6 +314,8 @@ const api: SupahelpApi = {
     call('cases:customers:set', { caseId, selection, context }),
   getCaseRequester: (caseId, context) =>
     call('cases:requester', { caseId, context }),
+  openCaseRequester: (caseId, context) =>
+    call('cases:requester:open', { caseId, context }),
   editCaseEntry: (input) => call('cases:edit', input),
   cancelCaseEdit: (input) => call('cases:cancelEdit', input),
   createCase: (input) => call('cases:create', input),

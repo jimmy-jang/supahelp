@@ -87,7 +87,7 @@ export function CaseRow({
           <div className="flex min-w-0 items-center gap-2">
             {record.fromSource ? (
               <ConnectionLogo
-                id={sourceName(record) === 'Zendesk' ? 'zendesk' : 'slack'}
+                id={sourceName(record).toLowerCase()}
                 className="size-3.5 rounded-[3px]"
               />
             ) : (

@@ -165,7 +165,9 @@ test('an existing imported case resolves its requester and can reopen offline', 
   let reads = 0;
   environment.lookupRequester = (request) => {
     assert.deepEqual(request, ref);
-    return ++reads === 1 ? undefined : 'Requester Name';
+    return ++reads === 1
+      ? undefined
+      : { name: 'Requester Name', zendeskUserId: 456 };
   };
   const store = new CaseStore(':memory:');
   const cases = new CaseService(store, () => {}, environment);
@@ -185,11 +187,17 @@ test('an existing imported case resolves its requester and can reopen offline', 
   assert.deepEqual(await cases.requester(caseId, op), {
     source: 'zendesk',
     name: 'Requester Name',
+    profileAvailable: true,
   });
   assert.deepEqual(await cases.requester(caseId, op), {
     source: 'zendesk',
     name: 'Requester Name',
+    profileAvailable: true,
   });
+  assert.equal(
+    await cases.requesterProfile(caseId, op),
+    'https://test.zendesk.com/agent/users/456',
+  );
   assert.equal(reads, 2);
   assert.equal(cases.read(caseId, op).customer.confirmed, false);
   assert.deepEqual(await cases.customers(op), { customers: [], links: [] });
@@ -207,7 +215,7 @@ test('Slack uses only the saved source workspace, channel, and exact message aut
   };
   const op = caseOperation();
   const zendesk = {
-    requesterName: () => assert.fail('unexpected Zendesk read'),
+    requester: () => assert.fail('unexpected Zendesk read'),
   };
   let team = 'TOTHER';
   const connections = {
@@ -243,9 +251,9 @@ test('Slack uses only the saved source workspace, channel, and exact message aut
   );
   assert.deepEqual(calls, []);
   team = ref.team;
-  assert.equal(
+  assert.deepEqual(
     await lookupRequester(ref, op.signal, zendesk, connections),
-    'Pat Example',
+    { name: 'Pat Example' },
   );
   assert.deepEqual(calls, [
     ['read_thread', { channel: ref.channel, ts: ref.ts }],

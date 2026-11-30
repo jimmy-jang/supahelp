@@ -56,6 +56,8 @@ export type CaseOperation = {
   guard?: () => void;
   committed?: (update: CaseUpdate) => void;
 };
+type RequesterDetails = { name?: string; zendeskUserId?: number };
+
 export type CaseEnvironment = {
   context(): ContextStamp;
   assertContext(context: ContextStamp): void;
@@ -65,7 +67,7 @@ export type CaseEnvironment = {
   lookupRequester?: (
     request: RequestRef,
     signal: AbortSignal,
-  ) => string | undefined | Promise<string | undefined>;
+  ) => RequesterDetails | undefined | Promise<RequesterDetails | undefined>;
 };
 
 export function checkedCaseEntry(input: unknown): EntryValue {
@@ -961,47 +963,81 @@ export class CaseService {
     caseId: string,
     op: CaseOperation,
   ): Promise<CaseRequester | undefined> {
+    const details = await this.requesterDetails(caseId, op);
+    if (!details) return;
+    return {
+      source: details.ref.kind,
+      ...(details.name ? { name: details.name } : {}),
+      ...(details.zendeskUserId ? { profileAvailable: true } : {}),
+    };
+  }
+
+  async requesterProfile(caseId: string, op: CaseOperation) {
+    const details = await this.requesterDetails(caseId, op);
+    this.authorize(caseId, op);
+    if (details?.ref.kind !== 'zendesk' || !details.zendeskUserId)
+      throw Error('requester-profile-unavailable');
+    return `https://${details.ref.subdomain}.zendesk.com/agent/users/${details.zendeskUserId}`;
+  }
+
+  private async requesterDetails(caseId: string, op: CaseOperation) {
     if (op.context.context.kind !== 'personal')
       throw Error('customer-personal-only');
     await this.prepare(op);
     this.authorize(caseId, op);
     if (!this.store.case(caseId)?.fromSource) return;
     const ref = parseRequestKey(this.store.requestKey(caseId));
-    if (!ref) return;
+    if (ref?.kind !== 'zendesk' && ref?.kind !== 'slack') return;
 
     const cached = this.store
       .customerDb()
       .prepare('SELECT encrypted FROM case_requesters WHERE case_id = ?')
       .get(caseId);
+    let legacyName: string | undefined;
     if (cached) {
-      const name = await this.environment.encryption.decryptString(
+      const value = await this.environment.encryption.decryptString(
         Buffer.from(cached.encrypted as Uint8Array),
       );
       this.authorize(caseId, op);
-      return { source: ref.kind, name };
+      // Legacy rows contain a single line with just the requester's name.
+      if (value.startsWith('\n')) {
+        const details = JSON.parse(value) as RequesterDetails;
+        return { ...details, ref };
+      }
+      if (ref.kind === 'slack') return { ref, name: value };
+      legacyName = value;
     }
 
-    let name: string | undefined;
+    let result: RequesterDetails | undefined;
     try {
-      name = (await this.environment.lookupRequester?.(ref, op.signal))
-        ?.replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 120);
+      result = await this.environment.lookupRequester?.(ref, op.signal);
     } catch {
       // A disconnected source or a deleted request stays eligible for retry.
     }
     this.authorize(caseId, op);
-    if (!name) return { source: ref.kind };
-    const encrypted = await this.encryptCustomerValue(name);
+    const name = result?.name?.replace(/\s+/g, ' ').trim().slice(0, 120);
+    const userId = result?.zendeskUserId;
+    const zendeskUserId =
+      ref.kind === 'zendesk' &&
+      userId &&
+      Number.isSafeInteger(userId) &&
+      userId > 0
+        ? userId
+        : undefined;
+    if (!name && !zendeskUserId) return { ref, name: legacyName };
+    const details = { name: name || legacyName, zendeskUserId };
+    const encrypted = await this.encryptCustomerValue(
+      `\n${JSON.stringify(details)}`,
+    );
     this.authorize(caseId, op);
     this.store
       .customerDb()
       .prepare(`
         INSERT INTO case_requesters (case_id, encrypted) VALUES (?, ?)
-        ON CONFLICT (case_id) DO NOTHING
+        ON CONFLICT (case_id) DO UPDATE SET encrypted = excluded.encrypted
       `)
       .run(caseId, encrypted);
-    return { source: ref.kind, name };
+    return { ...details, ref };
   }
 
   private async encryptCustomerValue(value: string | Omit<Customer, 'id'>) {

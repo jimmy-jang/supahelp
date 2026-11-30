@@ -15,7 +15,7 @@ import { QuestionControls } from '../collaboration/QuestionControls';
 import { caseMarkdown, SECTIONS, sectionTitle } from './caseDoc';
 import { CaseEntryEditor } from './CaseEntryEditor';
 import { CaseLookup } from './CaseLookup';
-import { runInfo, shownStatus } from './casesModel';
+import { runInfo, shownStatus, sourceName } from './casesModel';
 import { STATUS } from './status';
 import { StatusPill } from './StatusPill';
 import { caseLink, type Case, type Entry, type SectionKey } from './types';
@@ -134,12 +134,23 @@ export function CasePanel({
   const handOff = shared ? (id: string) => assign('handoff', id) : onHandOff;
   const [copied, setCopied] = useState<string>();
   const [ticketError, setTicketError] = useState<string>();
-  const openZendeskTicket = async (caseId: string) => {
+  const ticketSource = record?.mailSource
+    ? sourceName(record)
+    : record?.zendeskTicketAvailable
+      ? 'Zendesk'
+      : undefined;
+  const openSource = async (caseId: string) => {
     setTicketError(undefined);
     const reply = await window.supahelp
       .openAutoRunSource(caseId)
       .catch(() => undefined);
-    if (!reply?.ok) setTicketError('Could not open Zendesk ticket. Try again.');
+    if (!reply?.ok)
+      setTicketError(
+        record?.mailSource
+          ? (reply?.error ??
+              `Could not open ${ticketSource} message. Try again.`)
+          : 'Could not open Zendesk ticket. Try again.',
+      );
   };
   // Sections added with "+ Add section" (preview only; not saved).
   const [added, setAdded] = useState<SectionKey[]>([]);
@@ -474,13 +485,17 @@ export function CasePanel({
               })}
             empty="No ticket references in this workspace."
           />
-          {record?.zendeskTicketAvailable && !shared && (
+          {record && ticketSource && !shared && (
             <button
               type="button"
-              aria-label={`Open Zendesk ticket ${kase.ticket.replace(/^ZD\s+/, '')}`}
-              title="Open in Zendesk"
+              aria-label={
+                record.mailSource
+                  ? `Open ${ticketSource} message`
+                  : `Open Zendesk ticket ${kase.ticket.replace(/^ZD\s+/, '')}`
+              }
+              title={`Open in ${ticketSource}`}
               className="inline-flex size-6 shrink-0 items-center justify-center rounded-item text-ink-2 hover:bg-hover"
-              onClick={() => void openZendeskTicket(record.id)}
+              onClick={() => void openSource(record.id)}
             >
               <Icon name="ext" size={14} />
             </button>
