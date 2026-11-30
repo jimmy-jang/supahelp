@@ -13,19 +13,25 @@ import { stepLabel } from '../chat/step-label';
 import { sourceName as watchedName, toolOf } from '../settings/autoRunModel';
 import { CaseRow } from './CaseRow';
 import {
-  FILTER_LABELS,
+  claimControls,
   countCases,
   emptyCasesText,
+  filterLabel,
   groupCases,
+  runLine,
   type CaseFilter,
 } from './casesModel';
 import { filterCases, type OwnerFilter } from './filterCases';
 import type { Case } from './types';
 
-// `auto-run:get`, read again whenever `refresh` changes. Undefined until it answers.
+// `auto-run:get`, read again whenever `refresh` changes. Undefined until it
+// answers for the current account context.
 export function useAutoRun(refresh: unknown) {
   const { snapshot, isCurrent } = useAccount();
-  const [state, setState] = useState<AutoRunSnapshot>();
+  const [state, setState] = useState<{
+    generation: number;
+    value?: AutoRunSnapshot;
+  }>();
   // Bumped when main says availability or a team's settings changed.
   const [changed, setChanged] = useState(0);
   useEffect(
@@ -38,19 +44,29 @@ export function useAutoRun(refresh: unknown) {
     void window.supahelp
       .getAutoRun()
       .then((r) => {
-        if (active && isCurrent(context)) setState(r.ok ? r.value : undefined);
+        if (active && isCurrent(context))
+          setState({
+            generation: context.generation,
+            value: r.ok ? r.value : undefined,
+          });
       })
       .catch(() => {});
     return () => {
       active = false;
     };
   }, [snapshot.context.generation, refresh, changed]);
-  return state;
+  // Another workspace's answer never stands in for this one's.
+  return state?.generation === snapshot.context.generation
+    ? state.value
+    : undefined;
 }
 
 // Run, Dismiss and Resume, for the Cases rows and the case chat cards. `act`
-// resolves true when main accepted.
-export function useRunActions() {
+// resolves true when main accepted. In a team another person may have claimed
+// the case first: `onTaken` names them and `act` resolves false.
+export function useRunActions(
+  onTaken?: (caseId: string, name: string) => void,
+) {
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState('');
   const act = async (id: string, action: 'run' | 'dismiss' | 'resume') => {
@@ -63,8 +79,13 @@ export function useRunActions() {
         : action === 'dismiss'
           ? window.supahelp.dismissAutoRunCase(id)
           : window.supahelp.resumeAutoRunCase(id));
-      if (!r.ok) setError(r.error);
-      return r.ok;
+      if (!r.ok) {
+        setError(r.error);
+        return false;
+      }
+      const takenBy = (r.value as { takenBy?: string } | undefined)?.takenBy;
+      if (takenBy) onTaken?.(id, takenBy);
+      return !takenBy;
     } catch {
       setError(
         'That could not be confirmed. Check the case before trying again.',
@@ -104,7 +125,11 @@ export function CasesSidebar({
     scope.kind === 'team'
       ? snapshot.view?.workspaces.find((w) => w.id === scope.workspaceId)?.name
       : 'Personal';
-  const n = countCases(records);
+  const team = scope.kind === 'team';
+  const n = countCases(
+    records,
+    team ? (snapshot.context.accountId ?? undefined) : undefined,
+  );
   const attn: CaseFilter[] = ['handoff', 'resume'];
   return (
     <aside
@@ -125,6 +150,7 @@ export function CasesSidebar({
           'queued',
           'resume',
           'progress',
+          ...(team ? (['mine'] as const) : []),
           'done',
         ] as const
       ).map((f) => (
@@ -135,7 +161,7 @@ export function CasesSidebar({
           onClick={() => onFilter(f)}
           className={`${item} ${filter === f ? 'bg-surface shadow-1' : 'hover:bg-hover'}`}
         >
-          {FILTER_LABELS[f]}
+          {filterLabel(f, snapshot.view?.account.name)}
           <span
             className={`ml-auto text-meta ${attn.includes(f) && n[f] ? 'font-semibold text-attn' : 'text-ink-3'}`}
           >
@@ -265,7 +291,9 @@ export function CasesView({
   chats,
   draftCaseIds,
   autoRun,
+  canWrite,
   onOpenCase,
+  onTaken,
   onRenameItem,
   onRemoveItem,
 }: {
@@ -278,13 +306,23 @@ export function CasesView({
   chats: Conversation[];
   draftCaseIds?: ReadonlySet<string>;
   autoRun: boolean;
+  // False for a team viewer.
+  canWrite: boolean;
   onOpenCase: (id: string) => void;
+  onTaken: (caseId: string, name: string) => void;
 } & Parameters<typeof useItemActions>[0]) {
   const { snapshot: account } = useAccount();
   const itemActions = useItemActions({ onRenameItem, onRemoveItem });
-  const { busy, error, act } = useRunActions();
+  const { busy, error, act } = useRunActions(onTaken);
   const personal = account.context.context.kind === 'personal';
   const personId = personal ? 'local' : account.context.accountId;
+  // A team running row ages while the list stays open.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (personal) return;
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [personal]);
   // D16: never "You".
   const me = localName(account);
   const byId = new Map(cases.map((c) => [c.id, c]));
@@ -296,6 +334,7 @@ export function CasesView({
     records.filter((r) => allowed.has(r.id)),
     filter,
     '',
+    personId ?? undefined,
   );
   const step = (r: CaseRecord) => {
     const chat = chats.find(
@@ -323,12 +362,23 @@ export function CasesView({
               </b>
               <span>{g.cases.length}</span>
               {(autoRun || g.status !== 'new') && HINTS[g.status] && (
-                <span>· {HINTS[g.status]}</span>
+                <span>
+                  ·{' '}
+                  {!personal && g.status === 'new'
+                    ? 'Whoever clicks Run owns the case, and it runs on their Mac.'
+                    : HINTS[g.status]}
+                </span>
               )}
             </h2>
             <div className="flex flex-col divide-y divide-line overflow-hidden rounded-card bg-surface shadow-1">
               {g.cases.map((r) => {
                 const kase = byId.get(r.id);
+                const claim = claimControls(r, {
+                  team: !personal,
+                  available: autoRun,
+                  canWrite,
+                  me: personId ?? '',
+                });
                 return (
                   <CaseRow
                     key={r.id}
@@ -340,12 +390,19 @@ export function CasesView({
                         : (kase?.doc.ownerName ?? 'Teammate')
                     }
                     step={step(r)}
+                    runner={
+                      !personal && r.status === 'running'
+                        ? runLine(r, now)
+                        : undefined
+                    }
                     draft={draftCaseIds?.has(r.id)}
                     actions={itemActions('case', r.id)}
                     busy={busy.has(r.id)}
                     onOpen={() => onOpenCase(r.id)}
                     onAct={
-                      autoRun ? (action) => void act(r.id, action) : undefined
+                      claim.run || claim.resume
+                        ? (action) => void act(r.id, action)
+                        : undefined
                     }
                   />
                 );

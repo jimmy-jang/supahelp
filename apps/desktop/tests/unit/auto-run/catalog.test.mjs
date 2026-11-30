@@ -431,6 +431,7 @@ function ipc(
     views = [{ id: 11, title: 'Billing view' }],
     cancel = new AbortController(),
     lookupTimeout,
+    teamFails = false,
   } = {},
 ) {
   const context = {
@@ -476,6 +477,11 @@ function ipc(
     'file:///app/index.html',
     {
       available: () => state.available(),
+      async teamInsights(stamp, from, to) {
+        if (teamFails) throw new TypeError('fetch failed');
+        calls.push(['team-insights', stamp, from, to]);
+        return { resolved: 7, perPerson: [] };
+      },
       accounts: {
         snapshot,
         assertCurrentContext(stamp) {
@@ -728,13 +734,20 @@ test('insights work in the Personal workspace without auto run', async (t) => {
   assert.deepEqual(calls, [['insights', { context, signal }]]);
 });
 
-test('insights are refused in a team workspace', async (t) => {
-  const { call, calls } = ipc(t, { kind: 'team' });
+test('insights in a team are the server numbers, with or without auto run', async (t) => {
+  const { call, calls, context } = ipc(t, { kind: 'team' });
+  const reply = await call('insights', RANGE);
+  assert.deepEqual(reply, { ok: true, value: { resolved: 7, perPerson: [] } });
+  assert.deepEqual(calls, [['team-insights', context, RANGE.from, RANGE.to]]);
+});
+
+test('team insights that cannot be read say so', async (t) => {
+  const { call } = ipc(t, { kind: 'team', teamFails: true });
   assert.deepEqual(await call('insights', RANGE), {
     ok: false,
-    error: 'Insights is available in your Personal workspace.',
+    error:
+      'Team Insights could not load. Check the connection, then try again.',
   });
-  assert.equal(calls.length, 0);
 });
 
 test('insights take a bounded {from, to} range', async (t) => {

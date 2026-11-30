@@ -2,6 +2,7 @@ import type {
   AutoRunSettings,
   AutoRunSource,
   InsightsResult,
+  TeamInsights,
 } from '@supahelp/contracts/auto-run';
 import type { Reply } from './chat.ts';
 export type {
@@ -10,10 +11,12 @@ export type {
   CaseEventKind,
   Handoff,
   InsightsResult,
+  PersonInsights,
   RequestKey,
   RequestRef,
   RunLogItem,
   StopReason,
+  TeamInsights,
 } from '@supahelp/contracts/auto-run';
 
 // `zd:<site>:view:<id>` or `sl:<team>:<channel>`.
@@ -61,9 +64,10 @@ export type AutoRunApi = {
   openAutoRunSource(caseId: string): Promise<Reply<void>>;
   // Availability or a team's settings changed: call getAutoRun again.
   onAutoRunChanged(listener: () => void): () => void;
-  // ISO timestamps. Personal workspace only, with or without Auto run.
+  // ISO timestamps. With or without Auto run: Personal counts this Mac's
+  // events; a team answers with its server's numbers, per person too.
   getInsights(range: {
     from: string;
     to: string;
-  }): Promise<Reply<InsightsResult>>;
+  }): Promise<Reply<InsightsResult | TeamInsights>>;
 };

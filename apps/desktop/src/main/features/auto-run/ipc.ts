@@ -1,12 +1,10 @@
 import { parseRequestKey } from '@supahelp/contracts/auto-run';
 import type { BrowserWindow, IpcMain } from 'electron';
-import type {
-  AccountSnapshot,
-  ContextStamp,
-} from '../../../contracts/accounts';
+import type { ContextStamp } from '../../../contracts/accounts';
 import type {
   AutoRunSnapshot,
   SourceOption,
+  TeamInsights,
 } from '../../../contracts/auto-run';
 import type { ModelSelection } from '../../../contracts/chat';
 import { isTrustedSender } from '../../ipc/trusted-sender.ts';
@@ -21,7 +19,6 @@ import { sourceKey, type AutoRunSettingsStore } from './settings.ts';
 
 type Deps = {
   accounts: {
-    snapshot(): Pick<AccountSnapshot, 'context' | 'view'>;
     assertCurrentContext(stamp: unknown): void;
   };
   settings: AutoRunSettingsStore;
@@ -40,6 +37,13 @@ type Deps = {
     'run' | 'dismiss' | 'requestKey' | 'operationSignal' | 'insightEvents'
   >;
   queue: Pick<RunQueue, 'enqueue' | 'resume'>;
+  // GET /insights for `context`: the team server's own numbers.
+  teamInsights: (
+    context: ContextStamp,
+    from: string,
+    to: string,
+    signal: AbortSignal,
+  ) => Promise<TeamInsights>;
   openExternal: (url: string) => Promise<void>;
   // Milliseconds of Slack name lookups before the rest show as IDs (tests).
   lookupTimeout?: number;
@@ -68,7 +72,8 @@ const messages: Record<string, string> = {
   unavailable: 'Auto run is not available in this workspace.',
   'zendesk-disconnected': 'Connect Zendesk to list views.',
   'slack-disconnected': 'Connect Slack to list channels.',
-  'insights-personal': 'Insights is available in your Personal workspace.',
+  'insights-unavailable':
+    'Team Insights could not load. Check the connection, then try again.',
   forbidden: 'Only workspace owners and admins change Auto run settings.',
   'device-unavailable':
     "Supahelp could not save this computer's id. Check that its data folder is writable, then restart Supahelp.",
@@ -236,15 +241,18 @@ export function registerAutoRunIpc(
       if (!url) throw Error('invalid-input');
       await deps.openExternal(url);
     },
-    // Ships to everyone in Personal, with or without Auto run.
+    // Ships to everyone, with or without Auto run (T13).
     insights: async (input, _guard, context) => {
-      if (accounts.snapshot().context.context.kind !== 'personal')
-        throw Error('insights-personal');
       const { from, to } = plain(input, ['from', 'to']);
       if (!timestamp(from) || !timestamp(to)) throw Error('invalid-input');
       const span = Date.parse(to) - Date.parse(from);
       if (span < 0 || span > MAX_RANGE) throw Error('invalid-input');
-      const op = { context, signal: deps.cases.operationSignal() };
+      const signal = deps.cases.operationSignal();
+      if (context.context.kind === 'team')
+        return await deps.teamInsights(context, from, to, signal).catch(() => {
+          throw Error('insights-unavailable');
+        });
+      const op = { context, signal };
       return insights(await deps.cases.insightEvents(op), from, to);
     },
     get: () => snapshot(),

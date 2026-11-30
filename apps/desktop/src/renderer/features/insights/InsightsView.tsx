@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
-import type { InsightsResult } from '../../../contracts/auto-run';
+import type {
+  InsightsResult,
+  PersonInsights,
+  TeamInsights,
+} from '../../../contracts/auto-run';
+import { Avatar } from '../../components/Avatar';
+import { Button } from '../../components/Button';
 import { useAccount } from '../accounts/AccountProvider';
-import { formatDuration } from './insightsModel';
+import { formatDuration, personRows } from './insightsModel';
 
 const DAY = 24 * 60 * 60 * 1000;
 const WEEKS = 4;
@@ -34,7 +40,64 @@ const weekLabel = (iso: string) =>
     month: 'short',
   });
 
-function Numbers({ value }: { value: InsightsResult }) {
+const COLUMNS = [
+  'Runs',
+  'Resolved',
+  'Median time to Run',
+  'Median time to hand off',
+  'Median time to resolve',
+  'Reopened',
+];
+
+function ByPerson({ people }: { people: PersonInsights[] }) {
+  return (
+    <>
+      <h2 className={heading}>By person</h2>
+      <div className={`${card} overflow-x-auto`}>
+        <table className="w-full border-collapse tabular-nums">
+          <thead>
+            <tr className="border-b border-line text-meta text-ink-3">
+              <th scope="col" className="px-4 py-2 text-left font-medium">
+                Person
+              </th>
+              {COLUMNS.map((column) => (
+                <th
+                  key={column}
+                  scope="col"
+                  className="px-4 py-2 text-right font-medium"
+                >
+                  {column}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {personRows(people).map((row) => (
+              <tr key={row.id}>
+                <th scope="row" className="px-4 py-2.5 text-left font-normal">
+                  <span className="flex items-center gap-2 whitespace-nowrap">
+                    <Avatar name={row.name} />
+                    {row.name}
+                  </span>
+                </th>
+                {row.cells.map((cell, i) => (
+                  <td
+                    key={COLUMNS[i]}
+                    className="px-4 py-2.5 text-right whitespace-nowrap"
+                  >
+                    {cell}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+function Numbers({ value }: { value: InsightsResult | TeamInsights }) {
   const most = Math.max(1, ...value.perWeek.map((w) => w.resolved));
   return (
     <>
@@ -105,20 +168,23 @@ function Numbers({ value }: { value: InsightsResult }) {
           </li>
         ))}
       </ol>
+      {'perPerson' in value && value.perPerson.length > 0 && (
+        <ByPerson people={value.perPerson} />
+      )}
     </>
   );
 }
 
-// The rail's Insights view (docs/mockups/auto-run.html). Personal only. Keyed by
-// the account context, so another account never sees these numbers.
+// The rail's Insights view (docs/mockups/auto-run.html): this Mac's numbers in
+// Personal, the server's in a team. Keyed by the account context, so another
+// account never sees these numbers.
 export function InsightsView() {
   const { snapshot, isCurrent } = useAccount();
-  const team = snapshot.context.context.kind === 'team';
-  const [value, setValue] = useState<InsightsResult>();
+  const [value, setValue] = useState<InsightsResult | TeamInsights>();
   const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (team) return;
     const context = snapshot.context;
     let active = true;
     const now = Date.now();
@@ -138,30 +204,33 @@ export function InsightsView() {
     return () => {
       active = false;
     };
-  }, [snapshot.context.generation]);
+  }, [snapshot.context.generation, attempt]);
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[960px] px-6 pt-2 pb-10">
-        {team ? (
-          <p className="text-ink-2">
-            Insights is available in your Personal workspace.
-          </p>
+        <p className="mt-0 text-meta text-ink-2">Last {WEEKS} weeks</p>
+        {error ? (
+          <div className="flex flex-col items-start gap-2">
+            <p role="alert" className="m-0 text-bad">
+              {error}
+            </p>
+            <Button
+              kind="secondary"
+              onClick={() => {
+                setError('');
+                setAttempt((n) => n + 1);
+              }}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : value ? (
+          <Numbers value={value} />
         ) : (
-          <>
-            <p className="mt-0 text-meta text-ink-2">Last {WEEKS} weeks</p>
-            {error ? (
-              <p role="alert" className="m-0 text-bad">
-                {error}
-              </p>
-            ) : value ? (
-              <Numbers value={value} />
-            ) : (
-              <p role="status" className="m-0 text-ink-3">
-                Loading…
-              </p>
-            )}
-          </>
+          <p role="status" className="m-0 text-ink-3">
+            Loading…
+          </p>
         )}
       </div>
     </div>

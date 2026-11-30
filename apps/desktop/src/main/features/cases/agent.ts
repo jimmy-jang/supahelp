@@ -371,6 +371,10 @@ export function caseAgent(
             issue: c.issue,
             customer: c.customer,
             entries: c.entries,
+            // A chat started on another Mac continues from the synced hand-off.
+            ...(op.context.context.kind === 'team' && c.handoff
+              ? { handoff: c.handoff }
+              : {}),
             resolutionAvailable: canResolve,
             resolutionDraft: draft && {
               version: draft.version,

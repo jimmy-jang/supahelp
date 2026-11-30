@@ -1,13 +1,23 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Handoff } from '../../../contracts/auto-run';
-import { composerState, type CaseRecord } from '../../../contracts/cases';
+import {
+  assignedNew,
+  composerState,
+  type CaseRecord,
+} from '../../../contracts/cases';
+import { Avatar } from '../../components/Avatar';
 import { Button } from '../../components/Button';
+import { ConnectionLogo } from '../../components/ConnectionLogo';
 import { Icon } from '../../components/Icon';
 import { useAccount } from '../accounts/AccountProvider';
 import { useRunActions } from './CasesView';
 import {
+  claimControls,
+  firstName,
   handoffTitle,
   limitTitle,
+  raceBanner,
+  runLogTools,
   shownStatus,
   sourceName,
 } from './casesModel';
@@ -18,96 +28,174 @@ import { StatusPill } from './StatusPill';
 export function RunCards({
   record,
   autoRun,
+  team,
+  me,
+  canWrite,
   provider,
+  lost,
+  elsewhere,
+  onContinue,
+  onTaken,
   onDismissed,
 }: {
   record: CaseRecord;
   // Run, Dismiss, Resume and Open show only while Auto run is available.
   autoRun: boolean;
+  team: boolean;
+  // This person: 'local', or the account id in a team.
+  me: string;
+  // False for a team viewer.
+  canWrite: boolean;
   // The Auto run model's provider, when known.
   provider?: string;
+  // Who claimed this case first, after a lost Run, Dismiss or Resume.
+  lost?: string;
+  // The investigation chat is on another Mac; says whose.
+  elsewhere?: string;
+  // Opens a new chat about the case, where this person may type.
+  onContinue?: () => void;
+  onTaken: (caseId: string, name: string) => void;
   onDismissed: () => void;
 }) {
   const { snapshot: account } = useAccount();
-  const { busy, error, act } = useRunActions();
+  const { busy, error, act } = useRunActions(onTaken);
   const pending = busy.has(record.id);
+  const claim = claimControls(record, {
+    team,
+    available: autoRun,
+    canWrite,
+    me,
+  });
   if (!record.fromSource) return null;
-  if (record.status === 'new')
+  const card = () => {
+    if (record.status === 'new' && !assignedNew(record))
+      return (
+        <Card record={record} title="Nobody has run this yet" error={error}>
+          <p className="m-0 text-ink-2">
+            Run investigates this request in the background on{' '}
+            {team
+              ? `${firstName(account.view?.account.name)}'s Mac`
+              : 'this Mac'}{' '}
+            with read-only tools, then hands it back with what it found and a
+            draft reply.{team && ' Whoever runs it owns the case.'}
+          </p>
+          {claim.run && (
+            <Actions>
+              <Button
+                disabled={pending}
+                onClick={() => void act(record.id, 'run')}
+              >
+                <Icon name="bolt" size={14} />
+                Run
+              </Button>
+              <Button
+                kind="secondary"
+                disabled={pending}
+                onClick={() =>
+                  void act(record.id, 'dismiss').then(
+                    (ok) => ok && onDismissed(),
+                  )
+                }
+              >
+                Dismiss
+              </Button>
+              <span className="text-meta text-ink-3">
+                Dismiss closes it without a run.
+              </span>
+            </Actions>
+          )}
+        </Card>
+      );
+    if (record.status === 'resume')
+      return (
+        <Card
+          record={record}
+          title={limitTitle(
+            provider,
+            team ? record.ownerName : account.view?.account.name,
+          )}
+          error={error}
+        >
+          <p className="m-0 text-ink-2">
+            Resume queues the case again. Try it after the usage limit resets.
+          </p>
+          {claim.resume && (
+            <Actions>
+              <Button
+                disabled={pending}
+                onClick={() => void act(record.id, 'resume')}
+              >
+                Resume
+              </Button>
+            </Actions>
+          )}
+        </Card>
+      );
+    // A queued or running case may still hold an earlier run's hand-off.
+    if (composerState(record, autoRun).locked) return null;
+    if (!record.handoff)
+      return record.status === 'handoff' ? (
+        <Card record={record} title="Ready for review" error={error}>
+          <p className="m-0 text-ink-2">Review the case and continue here.</p>
+        </Card>
+      ) : null;
     return (
-      <Card record={record} title="Nobody has run this yet" error={error}>
-        <p className="m-0 text-ink-2">
-          Run investigates this request in the background on this Mac with
-          read-only tools, then hands it back with what it found and a draft
-          reply.
-        </p>
-        {autoRun && (
-          <Actions>
-            <Button
-              disabled={pending}
-              onClick={() => void act(record.id, 'run')}
-            >
-              <Icon name="bolt" size={14} />
-              Run
-            </Button>
-            <Button
-              kind="secondary"
-              disabled={pending}
-              onClick={() =>
-                void act(record.id, 'dismiss').then((ok) => ok && onDismissed())
-              }
-            >
-              Dismiss
-            </Button>
-            <span className="text-meta text-ink-3">
-              Dismiss closes it without a run.
-            </span>
-          </Actions>
-        )}
-      </Card>
-    );
-  if (record.status === 'resume')
-    return (
-      <Card
+      <HandoffCard
         record={record}
-        title={limitTitle(provider, account.view?.account.name)}
-        error={error}
-      >
-        <p className="m-0 text-ink-2">
-          Resume queues the case again. Try it after the usage limit resets.
-        </p>
-        {autoRun && (
-          <Actions>
-            <Button
-              disabled={pending}
-              onClick={() => void act(record.id, 'resume')}
-            >
-              Resume
-            </Button>
-          </Actions>
-        )}
-      </Card>
+        handoff={record.handoff}
+        // Opening the source is Personal only.
+        canOpen={autoRun && !team}
+        // On the Mac that ran it, the chat already shows the steps.
+        tools={elsewhere ? runLogTools(record.runLog) : undefined}
+      />
     );
-  // A queued or running case may still hold an earlier run's hand-off.
-  if (composerState(record, autoRun).locked) return null;
-  if (!record.handoff)
-    return record.status === 'handoff' ? (
-      <Card record={record} title="Ready for review" error={error}>
-        <p className="m-0 text-ink-2">Review the case and continue here.</p>
-      </Card>
-    ) : null;
+  };
+  const body = card();
+  const [lead, rest] = lost ? raceBanner(lost) : [];
   return (
-    <HandoffCard record={record} handoff={record.handoff} autoRun={autoRun} />
+    <>
+      {lost && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-card bg-attn-soft px-3.5 py-2.5"
+        >
+          <Avatar name={lost} />
+          <span className="min-w-0">
+            <b className="font-semibold">{lead}</b> {rest}
+          </span>
+        </div>
+      )}
+      {body}
+      {/* The card that held the button may be gone by the time it fails. */}
+      {error && !body && (
+        <p role="alert" className="m-0 text-meta text-bad">
+          {error}
+        </p>
+      )}
+      {elsewhere && (
+        <div className="flex flex-wrap items-center gap-2 text-meta text-ink-2">
+          <span>{elsewhere}</span>
+          {onContinue && (
+            <Button kind="secondary" onClick={onContinue}>
+              Continue
+            </Button>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
 function HandoffCard({
   record,
   handoff,
-  autoRun,
+  canOpen,
+  tools,
 }: {
   record: CaseRecord;
   handoff: Handoff;
-  autoRun: boolean;
+  canOpen: boolean;
+  tools?: ReturnType<typeof runLogTools>;
 }) {
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -134,6 +222,30 @@ function HandoffCard({
   );
   return (
     <Card record={record} title={handoffTitle(handoff)} error={error}>
+      {tools && (
+        <details className="text-meta text-ink-2">
+          <summary className="cursor-pointer">{tools.title}</summary>
+          <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">
+            {tools.items.map((item, i) => (
+              <li key={i} className="flex min-w-0 items-center gap-2">
+                <ConnectionLogo
+                  id={item.logo}
+                  className="size-3.5 rounded-[3px]"
+                />
+                <span className="min-w-0 truncate font-mono text-[11.5px]">
+                  {item.tool}
+                </span>
+                <span className="ml-auto text-ink-3">
+                  {new Date(item.at).toLocaleTimeString([], {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <dl className="m-0 grid grid-cols-[100px_minmax(0,1fr)] gap-x-4 gap-y-1.5 break-words select-text">
         {handoff.found.length > 0 && (
           <Row label="Found">{lines(handoff.found)}</Row>
@@ -150,7 +262,7 @@ function HandoffCard({
           </Row>
         )}
       </dl>
-      {(draft || autoRun) && (
+      {(draft || canOpen) && (
         <Actions>
           {draft && (
             <Button
@@ -166,7 +278,7 @@ function HandoffCard({
               Copy reply
             </Button>
           )}
-          {autoRun && (
+          {canOpen && (
             <Button kind="secondary" onClick={() => void open()}>
               <Icon name="ext" size={14} />
               Open in {source}

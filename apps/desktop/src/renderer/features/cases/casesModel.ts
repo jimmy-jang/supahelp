@@ -1,5 +1,14 @@
-import type { Handoff, StopReason } from '../../../contracts/auto-run.ts';
-import type { CaseRecord } from '../../../contracts/cases.ts';
+import type {
+  Handoff,
+  RunLogItem,
+  StopReason,
+} from '../../../contracts/auto-run.ts';
+import {
+  assignedNew,
+  composerState,
+  latestRunChat,
+  type CaseRecord,
+} from '../../../contracts/cases.ts';
 import { matchesQuery } from './filterCases.ts';
 import type { StatusKey } from './types.ts';
 
@@ -11,8 +20,9 @@ export type CaseFilter =
   | 'queued'
   | 'resume'
   | 'progress'
+  | 'mine'
   | 'done';
-type Bucket = Exclude<CaseFilter, 'all'>;
+type Bucket = Exclude<CaseFilter, 'all' | 'mine'>;
 
 // Spec order. "In progress" is every other open status.
 const GROUPS: [Bucket, string][] = [
@@ -32,13 +42,23 @@ export const FILTER_LABELS: Record<CaseFilter, string> = {
   running: 'Investigating',
   queued: 'Queued',
   progress: 'In progress',
+  // Team only; the person's name follows (filterLabel).
+  mine: 'Assigned',
   done: 'Resolved',
 };
 
-type Shown = Pick<CaseRecord, 'status' | 'fromSource'>;
-// D1: only a source case is New. A manual case stored `new` shows as In progress.
+// Never "You": a person is named.
+export const firstName = (name?: string) => name?.split(' ')[0] || 'Teammate';
+
+export const filterLabel = (filter: CaseFilter, name?: string) =>
+  filter === 'mine' ? `Assigned to ${firstName(name)}` : FILTER_LABELS[filter];
+
+type Shown = Pick<CaseRecord, 'status' | 'fromSource'> &
+  Partial<Pick<CaseRecord, 'ownerId'>>;
+// D1: only a source case is New. A manual case stored `new` shows as In
+// progress, and so does a team case assigned before anyone ran it (T14).
 export const shownStatus = (c: Shown): StatusKey =>
-  c.status === 'new' && !c.fromSource ? 'inv' : c.status;
+  c.status === 'new' && (!c.fromSource || assignedNew(c)) ? 'inv' : c.status;
 
 // Undefined for Dismissed, which no list shows.
 export function bucketOf(c: Shown): Bucket | undefined {
@@ -52,17 +72,20 @@ export function bucketOf(c: Shown): Bucket | undefined {
 }
 
 // "All open" is every group but Resolved; the Resolved filter lists every
-// resolved case, so older ones stay reachable.
+// resolved case, so older ones stay reachable. `mine` is `me`'s open cases.
 export function groupCases(
   cases: CaseRecord[],
   filter: CaseFilter,
   query: string,
+  me?: string,
 ): { status: string; label: string; cases: CaseRecord[] }[] {
-  const found = cases.filter((c) =>
-    matchesQuery(query, [c.title, c.customer.name, c.ticket]),
+  const found = cases.filter(
+    (c) =>
+      (filter !== 'mine' || c.ownerId === me) &&
+      matchesQuery(query, [c.title, c.customer.name, c.ticket]),
   );
   return GROUPS.filter(([b]) =>
-    filter === 'all' ? b !== 'done' : filter === b,
+    filter === 'all' || filter === 'mine' ? b !== 'done' : filter === b,
   )
     .map(([status, label]) => ({
       status,
@@ -84,16 +107,21 @@ export function emptyCasesText(
   return `No ${FILTER_LABELS[filter].toLowerCase()} cases.`;
 }
 
-// Sidebar counts. "All open" leaves out Resolved.
-export function countCases(cases: CaseRecord[]): Record<CaseFilter, number> {
+// Sidebar counts. "All open" and `me`'s cases leave out Resolved.
+export function countCases(
+  cases: CaseRecord[],
+  me?: string,
+): Record<CaseFilter, number> {
   const n = Object.fromEntries(
-    [...GROUPS.map(([b]) => b), 'all'].map((k) => [k, 0]),
+    [...GROUPS.map(([b]) => b), 'all', 'mine'].map((k) => [k, 0]),
   ) as Record<CaseFilter, number>;
   for (const c of cases) {
     const b = bucketOf(c);
     if (!b) continue;
     n[b]++;
-    if (b !== 'done') n.all++;
+    if (b === 'done') continue;
+    n.all++;
+    if (me && c.ownerId === me) n.mine++;
   }
   return n;
 }
@@ -160,13 +188,137 @@ export const handoffTitle = (
     : 'Investigation finished';
 
 // The case panel's Run line, for a source case. The Mac's name is known once a
-// run has logged a tool call.
+// run has logged a tool call. A team names the run's device only while the run
+// is still on it.
 export function runInfo(
-  c: Pick<CaseRecord, 'status' | 'runStartedAt' | 'runLog'>,
+  c: Pick<CaseRecord, 'status' | 'runStartedAt' | 'runLog' | 'runDevice'>,
+  team = false,
 ): string {
+  if (team) {
+    const on = (name?: string) => (name ? ` on ${name}` : '');
+    if (c.status === 'queued') return `Queued${on(c.runDevice?.name)}`;
+    if (c.status === 'running') return `Running${on(c.runDevice?.name)}`;
+    return c.runStartedAt ? `Ran${on(c.runLog?.[0]?.device)}` : 'Not run';
+  }
   if (c.status === 'queued') return 'Queued on this Mac';
   if (c.status === 'running') return 'Running on this Mac';
   return c.runStartedAt
     ? `Ran on ${c.runLog?.[0]?.device || 'this Mac'}`
     : 'Not run';
+}
+
+// A run is capped at 10 minutes, so one still running after 12 is stale.
+const STALE = 12 * 60_000;
+
+// A team running row. Display only: nothing is decided by this Mac's clock.
+export function runLine(
+  c: Pick<CaseRecord, 'ownerName' | 'runStartedAt'>,
+  now: number,
+): string {
+  const line = `On ${firstName(c.ownerName)}'s Mac`;
+  const age = c.runStartedAt ? now - Date.parse(c.runStartedAt) : 0;
+  return age > STALE
+    ? `${line} · started ${Math.floor(age / 60_000)} min ago, not finished`
+    : line;
+}
+
+// The two sentences a lost Run, Dismiss or Resume shows (T9). The first is set
+// in bold.
+export const raceBanner = (name: string): [string, string] => [
+  `${name} started this first.`,
+  `The case is ${firstName(name)}'s now and opens read-only.`,
+];
+
+// Which of Run/Dismiss, Resume and assign this person gets. The server decides
+// who wins; this only decides what is offered.
+export function claimControls(
+  c: Shown,
+  who: {
+    team: boolean;
+    // Undefined until main has answered.
+    available: boolean | undefined;
+    canWrite: boolean;
+    me: string;
+  },
+) {
+  const { team, available, canWrite, me } = who;
+  const unclaimed =
+    !!c.fromSource && c.status === 'new' && (!team || !c.ownerId);
+  const mine = c.ownerId === me;
+  return {
+    run: canWrite && !!available && unclaimed,
+    resume: canWrite && !!available && c.status === 'resume' && (!team || mine),
+    // T14: only while Auto run is off.
+    assignNew: team && canWrite && available === false && unclaimed,
+    // T15: the owner picking themselves stops the run.
+    stopRun:
+      team &&
+      canWrite &&
+      mine &&
+      ['queued', 'running', 'resume'].includes(c.status),
+  };
+}
+
+// Why the composer is closed: the shared rule, and in a team a source case
+// someone else owns is read-only while Auto run is on.
+export function lockReason(
+  c: Shown & Pick<CaseRecord, 'ownerName'>,
+  who: { team: boolean; me: string; runsOn: boolean },
+): string | undefined {
+  const reason = composerState(c, who.runsOn).reason;
+  if (
+    !who.team ||
+    !who.runsOn ||
+    !c.fromSource ||
+    !c.ownerId ||
+    c.ownerId === who.me ||
+    c.status === 'queued' ||
+    c.status === 'running'
+  )
+    return reason;
+  return `${c.ownerName || 'Teammate'} owns this case.`;
+}
+
+// A team source case that ran, whose run chat is not among this Mac's `chats`.
+export function chatElsewhere(
+  c: Pick<
+    CaseRecord,
+    | 'fromSource'
+    | 'runStartedAt'
+    | 'runDevice'
+    | 'ownerName'
+    | 'chatIds'
+    | 'collaborationChanges'
+  >,
+  chats: { id: string; autoRun?: boolean }[],
+): string | undefined {
+  if (!c.fromSource || !c.runStartedAt || latestRunChat(c, chats)) return;
+  // The server drops runDevice on a hand-off; the new owner's Mac never ran it,
+  // and no field records whose did.
+  // Both times are the server's.
+  const moved =
+    !c.runDevice &&
+    c.collaborationChanges?.some(
+      (x) => x.type === 'handoff' && x.at > c.runStartedAt!,
+    );
+  return `The investigation chat is on ${moved ? 'another' : `${firstName(c.ownerName)}'s`} Mac`;
+}
+
+// The synced run log as the hand-off card shows it. Supahelp's own case and
+// Playbook tools are not tools "checked".
+export function runLogTools(log: RunLogItem[] | undefined) {
+  const items = (log ?? [])
+    .filter((item) => !item.tool.startsWith('supahelp-'))
+    .map((item) => {
+      const [server, ...tool] = item.tool.split('/');
+      return {
+        logo: server.replaceAll('_', '-'),
+        tool: tool.join('/'),
+        at: item.at,
+      };
+    });
+  const n = new Set(items.map((item) => item.logo)).size;
+  return n
+    ? { title: `Checked ${n} tool${n === 1 ? '' : 's'}`, items }
+    : undefined;
 }

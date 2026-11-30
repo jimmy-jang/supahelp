@@ -835,6 +835,11 @@ export async function startApplication() {
     connections,
     cases,
     queue,
+    teamInsights: (context, from, to, signal) =>
+      sync.onlineFor(context, (t, w, s) => {
+        if (!t.insights) throw Error('sync-disabled');
+        return t.insights(w, from, to, AbortSignal.any([s, signal]));
+      }),
     openExternal: (url) => shell.openExternal(url),
   });
   registerChatIpc({

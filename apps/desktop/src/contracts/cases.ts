@@ -22,18 +22,28 @@ const LOCKS: Partial<Record<CaseRecord['status'], string>> = {
   resume: 'Resume the case, or wait for the limit to reset.',
 };
 
+// A team New source case that already has an owner: assigned while Auto run was
+// off (T14), so it is a case like any other and cannot be Run. Personal owns
+// its New cases ('local') from the start.
+export const assignedNew = (
+  c: Pick<CaseRecord, 'status' | 'fromSource'> &
+    Partial<Pick<CaseRecord, 'ownerId'>>,
+) =>
+  c.status === 'new' && !!c.fromSource && !!c.ownerId && c.ownerId !== 'local';
+
 // Only a source case is ever locked (D1). Without Auto run it is a case like
 // any other, except while a run still holds it. Main and the renderer share
 // the rule.
 export function composerState(
-  c: Pick<CaseRecord, 'status' | 'fromSource'>,
+  c: Pick<CaseRecord, 'status' | 'fromSource'> &
+    Partial<Pick<CaseRecord, 'ownerId'>>,
   autoRun: boolean,
 ): {
   locked: boolean;
   reason?: string;
 } {
   const reason =
-    c.fromSource && (autoRun || c.status === 'running')
+    c.fromSource && !assignedNew(c) && (autoRun || c.status === 'running')
       ? LOCKS[c.status]
       : undefined;
   return reason ? { locked: true, reason } : { locked: false };

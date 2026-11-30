@@ -2,7 +2,11 @@ import { localName } from '../accounts/snapshots';
 import { MANUAL_CASE_STATUSES } from '@supahelp/contracts/cases';
 import { useEffect, useState, type ReactNode } from 'react';
 import { sharedCaseLink } from '../../../contracts/case-links';
-import type { CaseEntry, CaseRecord } from '../../../contracts/cases';
+import {
+  assignedNew,
+  type CaseEntry,
+  type CaseRecord,
+} from '../../../contracts/cases';
 import type { PlaybookRecord } from '../../../contracts/playbooks';
 import { Avatar } from '../../components/Avatar';
 import { DocPanel, DocSection } from '../../components/DocPanel';
@@ -15,7 +19,7 @@ import { QuestionControls } from '../collaboration/QuestionControls';
 import { caseMarkdown, SECTIONS, sectionTitle } from './caseDoc';
 import { CaseEntryEditor } from './CaseEntryEditor';
 import { CaseLookup } from './CaseLookup';
-import { runInfo, shownStatus } from './casesModel';
+import { claimControls, runInfo, shownStatus } from './casesModel';
 import { STATUS } from './status';
 import { StatusPill } from './StatusPill';
 import { caseLink, type Case, type Entry, type SectionKey } from './types';
@@ -44,6 +48,7 @@ export function CasePanel({
   seenBefore,
   draftResolution,
   resolveControls,
+  autoRun,
 }: {
   kase: Case;
   playbookTitle?: string;
@@ -65,6 +70,8 @@ export function CasePanel({
   // Saved but unconfirmed Resolve draft; shown until Confirm Resolve writes it.
   draftResolution?: string;
   resolveControls?: ReactNode;
+  // Whether Auto run is on; undefined until main answers.
+  autoRun?: boolean;
 }) {
   const d = kase.doc;
   const collaboration = actions?.collaboration;
@@ -132,6 +139,18 @@ export function CasePanel({
             )
         : undefined));
   const handOff = shared ? (id: string) => assign('handoff', id) : onHandOff;
+  // A source request nobody owns yet.
+  const unclaimed =
+    !!record?.fromSource && record.status === 'new' && !assignedNew(record);
+  const claim =
+    shared &&
+    claimControls(
+      { ...record, status: record.workflowStatus ?? record.status },
+      { team: true, available: autoRun, canWrite: canEdit, me: myId ?? '' },
+    );
+  const assignable = !!handOff && !actions?.assigning;
+  // T15: the owner picking themselves stops a queued, running or paused run.
+  const canStop = !!claim && claim.stopRun && !!canAssign && assignable;
   const [copied, setCopied] = useState<string>();
   const [ticketError, setTicketError] = useState<string>();
   const openZendeskTicket = async (caseId: string) => {
@@ -356,15 +375,32 @@ export function CasePanel({
           )}
         </Field>
         <Field label="Owner">
-          {/* Nobody owns a New source request until someone runs it. */}
-          {record?.fromSource && record.status === 'new' ? (
-            <span className="text-ink-3">—</span>
+          {/* Nobody owns a New source request until someone runs it, or,
+              while Auto run is off, assigns it (T14). */}
+          {unclaimed ? (
+            claim && claim.assignNew && canAssign && assignable ? (
+              <CaseLookup
+                property="Owner"
+                value={<span className="text-ink-3">Nobody yet</span>}
+                items={people
+                  .filter((p) => p.role !== 'viewer')
+                  .map((p) => personItem(named(p), '', () => handOff(p.id)))}
+              />
+            ) : (
+              <span className="text-ink-3">{shared ? 'Nobody yet' : '—'}</span>
+            )
           ) : (
             <CaseLookup
               property="Owner"
               value={<PersonValue person={owner} />}
               items={[
-                personItem(owner, 'Current owner'),
+                personItem(
+                  owner,
+                  canStop
+                    ? 'Current owner · choose to stop the run'
+                    : 'Current owner',
+                  canStop ? () => handOff!(owner.id) : undefined,
+                ),
                 ...(handOff && !actions?.assigning
                   ? people
                       .filter(
@@ -381,12 +417,12 @@ export function CasePanel({
         </Field>
         {record?.fromSource && (
           <Field label="Run">
-            {runInfo(record) === 'Not run' ? (
+            {runInfo(record, shared) === 'Not run' ? (
               <span className="text-ink-3">Not run</span>
             ) : (
               <span className="inline-flex min-w-0 items-center gap-1.5">
                 <Icon name="bolt" size={14} />
-                <span className="truncate">{runInfo(record)}</span>
+                <span className="truncate">{runInfo(record, shared)}</span>
               </span>
             )}
           </Field>
@@ -407,7 +443,8 @@ export function CasePanel({
               ...d.contributorIds.map((id) =>
                 personItem(person(id), 'Contributor'),
               ),
-              ...(bringIn && !actions?.assigning
+              // The server refuses bring-in on a case nobody owns.
+              ...(bringIn && !actions?.assigning && !(shared && unclaimed)
                 ? people
                     .filter(
                       (p) =>

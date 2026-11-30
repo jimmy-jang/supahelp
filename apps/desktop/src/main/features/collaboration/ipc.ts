@@ -308,10 +308,22 @@ export function registerCollaborationIpc(
           },
         };
       } catch (error) {
+        // A refused assignment: say why, and pull what the server now holds.
+        const refused =
+          kind === 'collaborate'
+            ? ({
+                'case-changed':
+                  'Ownership changed. Check the case, then try again.',
+                forbidden:
+                  'That assignment is not allowed. The case owner can assign teammates.',
+              }[(error as { code?: string }).code ?? ''] as string | undefined)
+            : undefined;
+        if (refused) void sync.sync().catch(() => {});
         return {
           ok: false,
           error:
-            kind === 'resolve-link'
+            refused ??
+            (kind === 'resolve-link'
               ? unavailable
               : kind === 'check-answer'
                 ? publicCaseError(error)
@@ -324,7 +336,7 @@ export function registerCollaborationIpc(
                       'Sign in to save account preferences.',
                     ].includes(error.message)
                   ? error.message
-                  : 'Shared work is unavailable or changed. Refresh and review it.',
+                  : 'Shared work is unavailable or changed. Refresh and review it.'),
         };
       }
     });

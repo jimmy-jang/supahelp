@@ -192,7 +192,7 @@ export function toCase(
       },
       issue: r.issue,
       playbook: r.playbookId ? { id: r.playbookId, state: 'used' } : undefined,
-      updated: `${time(r.updatedAt)} · ${r.changes.some((change) => change.undoneAt === r.updatedAt) ? 'You' : last?.onBehalfOf ? 'AI' : who(last?.by ?? r.ownerId)}`,
+      updated: `${time(r.updatedAt)} · ${r.changes.some((change) => change.undoneAt === r.updatedAt) ? localName : last?.onBehalfOf ? 'AI' : who(last?.by ?? r.ownerId)}`,
       sync:
         r.workspaceId === 'personal'
           ? 'On this computer'

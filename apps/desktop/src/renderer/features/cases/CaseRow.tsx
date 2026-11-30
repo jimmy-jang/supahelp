@@ -16,6 +16,7 @@ export function CaseRow({
   kase,
   owner,
   step,
+  runner,
   draft,
   actions,
   busy,
@@ -28,6 +29,8 @@ export function CaseRow({
   owner: string;
   // The running chat's current step, if any.
   step?: string;
+  // A team running row: whose Mac, and when it looks stuck (runLine).
+  runner?: string;
   draft?: boolean;
   actions: ReturnType<ReturnType<typeof useItemActions>>;
   // Run, Dismiss and Resume show only while Auto run is available.
@@ -112,10 +115,16 @@ export function CaseRow({
               <span className="flex-none text-meta text-ink-3">Draft</span>
             )}
           </div>
-          {line.text && (
+          {(runner || line.text) && (
             <div
               className={`mt-0.5 truncate pl-[22px] text-meta ${line.attn ? 'text-attn' : 'text-ink-2'}`}
             >
+              {runner && (
+                <span className="text-ink-3">
+                  {runner}
+                  {line.text && ' · '}
+                </span>
+              )}
               {line.text}
             </div>
           )}

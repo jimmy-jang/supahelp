@@ -6,6 +6,7 @@ import {
   latestRunChat,
   type CaseRecord,
 } from '../contracts/cases';
+import type { ChatOptions } from '../contracts/chat';
 import type { Conversation } from '../contracts/chat';
 import type { CaseNotification } from '../contracts/sync';
 import type { PlaybookRecord } from '../contracts/playbooks';
@@ -27,8 +28,10 @@ import {
   useAutoRun,
 } from './features/cases/CasesView';
 import {
-  FILTER_LABELS,
+  chatElsewhere,
   countCases,
+  filterLabel,
+  lockReason,
   sourceName,
   type CaseFilter,
 } from './features/cases/casesModel';
@@ -136,6 +139,14 @@ export function App() {
   const autoRun = useAutoRun(view.kind);
   // Source cases lock only while Auto run is on; locked until main answers.
   const runsOn = autoRun?.available !== false;
+  const me = team ? (account.context.accountId ?? '') : 'local';
+  const canWrite = !team || stored.collaboration.canEdit;
+  // The lost claim's winner, shown on that case until another one opens.
+  const [lost, setLost] = useState<{ id: string; name: string }>();
+  const lockOf = (record: CaseRecord) =>
+    lockReason(record, { team, me, runsOn });
+  const hasLocalChat = (record: CaseRecord) =>
+    live.chats.some((chat) => record.chatIds.includes(chat.id));
   const [find, setFind] = useState<{
     scope: HTMLElement;
     token: number;
@@ -166,6 +177,7 @@ export function App() {
     setFromCases(undefined);
     setSyncNotice('');
     setFind(null);
+    setLost(undefined);
   }
 
   // `billingFor` is a new object per click, so Plan & billing switches again.
@@ -268,6 +280,7 @@ export function App() {
   const newChat = home;
   const openCasesView = async (filter: CaseFilter = 'all') => {
     if (!(await setPanel(null))) return;
+    setLost(undefined);
     setView({ kind: 'cases', filter });
   };
   const openInsights = async () => {
@@ -293,16 +306,28 @@ export function App() {
     setFromCases(undefined);
     setView({ kind: 'chat', id });
   };
-  const resumeCaseChat = (caseId: string) =>
+  const resumeCaseChat = (caseId: string) => {
+    // A team source case that is someone else's, or whose run chat is on
+    // another Mac, opens on its card: no empty chat is made for it.
+    const record = stored.records.find((r) => r.id === caseId);
+    if (
+      team &&
+      record?.fromSource &&
+      !hasLocalChat(record) &&
+      (chatElsewhere(record, live.chats) || lockOf(record))
+    )
+      return setView({ kind: 'case', id: caseId });
     void documents.resumeCase(caseId).then((id) => {
       if (id) setView({ kind: 'chat', id });
       // Null: a source case that has not run has no chat, only its card.
       else if (id === null) setView({ kind: 'case', id: caseId });
     });
+  };
   // A case opens beside the chat it was created from, or its own chat.
   const openCase = async (id: string) => {
     const c = cases.find((x) => x.id === id);
     if (!(await setPanel({ kind: 'case', id }))) return;
+    setLost((old) => (old?.id === id ? old : undefined));
     // Team cases may not be in the local list yet (just created or synced).
     if (team || (c && !c.example)) resumeCaseChat(id);
     else
@@ -542,20 +567,64 @@ export function App() {
     )
       resumeCaseChat(caseRecord.id);
   }, [caseRecord?.id, caseRecord?.status, runsOn]);
+  // A new chat about a case whose investigation chat is on another Mac: linked,
+  // so it reads the case document and the synced hand-off. Sends `text` if any.
+  async function continueCase(
+    record: CaseRecord,
+    text?: string,
+    options?: ChatOptions,
+    attachments?: string[],
+  ) {
+    const context = account.context;
+    const chatId = await documents.run('createChat', {
+      text: text?.trim() ? text : record.title,
+      caseId: record.id,
+      playbookIds: [],
+    });
+    if (!chatId) return false;
+    if (
+      text !== undefined &&
+      !(await live.send(text, chatId, options, attachments))
+    ) {
+      // As on Home: a chat whose first message failed is removed again.
+      await documents.run('detachCase', { chatId, caseId: record.id });
+      await window.supahelp.removeChat({ context, chatId });
+      return false;
+    }
+    if (!isCurrent(context)) return false;
+    setView({ kind: 'chat', id: chatId });
+    return true;
+  }
+  // A Run or Dismiss on a row that lost: open the case and say who won.
+  const openTaken = async (id: string, name: string) => {
+    if (!(await setPanel({ kind: 'case', id }))) return;
+    setLost({ id, name });
+    setFromCases(id);
+    setView({ kind: 'case', id });
+  };
   const runCards = (record: CaseRecord) => (
     <RunCards
       key={record.id}
       record={record}
-      autoRun={!!autoRun?.available && !team}
+      autoRun={!!autoRun?.available}
+      team={team}
+      me={me}
+      canWrite={canWrite}
       provider={autoRun?.settings.model.provider}
+      lost={lost?.id === record.id ? lost.name : undefined}
+      elsewhere={team ? chatElsewhere(record, live.chats) : undefined}
+      onContinue={
+        !hasLocalChat(record) && !lockOf(record)
+          ? () => void continueCase(record)
+          : undefined
+      }
+      onTaken={(id, name) => setLost({ id, name })}
       onDismissed={() => void openCasesView()}
     />
   );
   // A source case whose composer is locked cannot be brought to a chat.
   const lockedIds = new Set(
-    stored.records
-      .filter((r) => composerState(r, runsOn).locked)
-      .map((r) => r.id),
+    stored.records.filter((r) => lockOf(r)).map((r) => r.id),
   );
   const attachable = openCases.filter((c) => !lockedIds.has(c.id));
   async function createRealCase() {
@@ -695,6 +764,7 @@ export function App() {
           );
         })()
       }
+      autoRun={autoRun?.available}
       resolveControls={
         panelRecord &&
         (team && panelRecord.ownerId !== account.context.accountId ? (
@@ -779,7 +849,7 @@ export function App() {
 
   const title =
     view.kind === 'cases'
-      ? FILTER_LABELS[view.filter]
+      ? filterLabel(view.filter, account.view?.account.name)
       : (kase?.title ?? chat?.title ?? realChat?.title ?? caseRecord?.title);
   const pageTitle =
     view.kind === 'notifications'
@@ -947,9 +1017,7 @@ export function App() {
           records={stored.records}
           filter={view.kind === 'cases' ? view.filter : undefined}
           onFilter={(f) => void openCasesView(f)}
-          sources={
-            autoRun?.available && !team ? autoRun.settings.sources : undefined
-          }
+          sources={autoRun?.available ? autoRun.settings.sources : undefined}
         />
       )}
 
@@ -1059,7 +1127,7 @@ export function App() {
               <SettingsView
                 page={view.page}
                 billingFor={view.billingFor}
-                autoRun={!!autoRun?.available && !team}
+                autoRun={!!autoRun?.available}
                 onPage={(page) => setView({ kind: 'settings', page })}
                 onOpenWorkspace={home}
               />
@@ -1100,7 +1168,9 @@ export function App() {
                       .map((r) => r.caseId),
                   )
                 }
-                autoRun={!!autoRun?.available && !team}
+                autoRun={!!autoRun?.available}
+                canWrite={canWrite}
+                onTaken={(id, name) => void openTaken(id, name)}
                 onOpenCase={(id) => {
                   setFromCases(id);
                   void openCase(id);
@@ -1257,9 +1327,7 @@ export function App() {
                 chatId={realChat.id}
                 messages={realMessages}
                 card={realCard}
-                locked={
-                  realCaseRecord && composerState(realCaseRecord, runsOn).reason
-                }
+                locked={realCaseRecord && lockOf(realCaseRecord)}
                 onCreateCase={createRealCase}
                 creatingCase={stored.creating}
                 attachedCase={realCase}
@@ -1310,10 +1378,15 @@ export function App() {
                 key={caseRecord.id}
                 messages={[]}
                 card={{ before: 0, node: runCards(caseRecord) }}
-                locked={composerState(caseRecord, runsOn).reason}
-                error={stored.error ?? documents.error}
-                // Unlocked with no chat only until the effect above opens one.
-                onSend={async () => false}
+                locked={lockOf(caseRecord)}
+                error={stored.error ?? documents.error ?? live.error}
+                // Personal: unlocked with no chat only until the effect above
+                // opens one. A team case chatting elsewhere starts one here.
+                onSend={(text, options, attachments) =>
+                  team
+                    ? continueCase(caseRecord, text, options, attachments)
+                    : Promise.resolve(false)
+                }
                 onOpenAttached={openAttached}
                 preview={false}
               />

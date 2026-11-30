@@ -1158,8 +1158,10 @@ export class SyncService {
     const lease = this.guard(true);
     const c = this.cases().find((c) => c.id === input.caseId);
     if (!c) throw Error('unknown-case');
+    // An unowned case may go to a teammate (T14); the server decides when.
     if (
       input.type !== 'assign-question' &&
+      c.ownerId !== null &&
       c.ownerId !== lease.accountId &&
       input.recipientId !== lease.accountId
     )

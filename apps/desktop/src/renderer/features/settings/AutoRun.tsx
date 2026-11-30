@@ -45,11 +45,15 @@ const linkStatus = (state?: string): LinkStatus =>
         ? 'connecting'
         : 'off';
 
-// Settings › Auto run (docs/mockups/auto-run-sources-v2.html). Personal only,
-// so every control is the user's to change. Add source and a tool's page are
-// views of this page, like a Connections detail.
+const lockClass = 'm-0 flex items-center gap-2 text-meta text-ink-2';
+
+// Settings › Auto run (docs/mockups/auto-run-sources-v2.html). In a team only
+// owners and admins change it; the server enforces that and members read it.
+// Add source and a tool's page are views of this page, like a Connections
+// detail.
 export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
   const { snapshot: account, isCurrent } = useAccount();
+  const team = account.context.context.kind === 'team';
   const zendesk = useZendesk().snapshot;
   const slack = useConnections().snapshot?.connections.find(
     (c) => c.id === 'slack',
@@ -72,6 +76,9 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
       setError('Auto run settings could not load. Try again.');
     }
   }, [account.context.generation, isCurrent]);
+
+  // A team's settings or role changed on the server.
+  useEffect(() => window.supahelp.onAutoRunChanged(() => void load()), [load]);
 
   useEffect(() => {
     void load();
@@ -114,6 +121,7 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
   };
 
   if (state && !state.available) return null;
+  const readOnly = !!state && !state.canEdit;
   const notice = error && (
     <p role="alert" className="m-0 text-bad">
       {error}
@@ -129,7 +137,7 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
   const home = () => setView({ page: 'home' });
   const connections = () => onPage('connections');
 
-  if (state && view.page === 'browse')
+  if (state && !readOnly && view.page === 'browse')
     return (
       <SourceBrowser
         settings={state.settings}
@@ -140,7 +148,7 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
         onConnections={connections}
       />
     );
-  if (state && view.page === 'tool')
+  if (state && !readOnly && view.page === 'tool')
     return (
       <SourcePicker
         key={view.kind}
@@ -188,30 +196,42 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
             <Card>
               <Row
                 title="Model for auto run"
-                description="Runs on this Mac use the person's own sign-in from Settings → Models. Any sign-in works, including a Claude or ChatGPT subscription. Subscription runs count against that plan's limits and are subject to the provider's terms."
+                description={
+                  team
+                    ? "Each run uses the sign-in of the person who clicked Run, on their Mac. A Claude or ChatGPT subscription works; runs count against that plan's limits and its provider's terms."
+                    : "Runs on this Mac use the person's own sign-in from Settings → Models. Any sign-in works, including a Claude or ChatGPT subscription. Subscription runs count against that plan's limits and are subject to the provider's terms."
+                }
               >
                 <ModelPicker
                   label="Model for auto run"
                   catalog={models}
                   value={state.settings.model}
-                  disabled={busy || !models}
+                  disabled={readOnly || busy || !models}
                   onChange={(model) => void save({ model })}
                 />
               </Row>
+              {readOnly && (
+                <p className={`${lockClass} px-3.5 py-2.5`}>
+                  <Icon name="lock" size={14} />
+                  Only owners and admins can change the default model.
+                </p>
+              )}
             </Card>
           </Group>
           <section className="flex flex-col gap-2">
             <h2 className="m-0 flex items-center gap-1.5 px-0.5 text-meta font-normal text-ink-3">
               <span className="font-medium text-ink-2">Your sources</span>
               <span className="flex-1 text-[11px]">{mine.length}</span>
-              <Button
-                kind="secondary"
-                disabled={busy}
-                onClick={() => setView({ page: 'browse' })}
-              >
-                <Icon name="plus" size={14} />
-                Add source
-              </Button>
+              {!readOnly && (
+                <Button
+                  kind="secondary"
+                  disabled={busy}
+                  onClick={() => setView({ page: 'browse' })}
+                >
+                  <Icon name="plus" size={14} />
+                  Add source
+                </Button>
+              )}
             </h2>
             <p className="m-0 px-0.5 text-meta text-ink-2">
               Each new ticket in a view, or each new top-level message in a
@@ -229,13 +249,16 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
                     (sum, s) => sum + (state.skipped[sourceKey(s)] ?? 0),
                     0,
                   );
+                  // A tool's page only adds and removes: closed to members.
+                  const Source = readOnly ? 'div' : 'button';
                   return (
-                    <button
+                    <Source
                       key={tool.id}
-                      type="button"
-                      onClick={() =>
-                        setView({ page: 'tool', kind, from: 'home' })
-                      }
+                      {...(!readOnly && {
+                        type: 'button' as const,
+                        onClick: () =>
+                          setView({ page: 'tool', kind, from: 'home' }),
+                      })}
                       className={cardClass}
                     >
                       <ToolTile
@@ -262,14 +285,22 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
                         </span>
                       </span>
                       <Pill tone="ok">{units(list.length, tool.unit!)}</Pill>
-                    </button>
+                    </Source>
                   );
                 })}
               </div>
             ) : (
               <div className="rounded-card bg-sunk p-7 text-center text-ink-2">
-                No sources yet. Add one to bring requests into Cases.
+                {readOnly
+                  ? 'No sources yet.'
+                  : 'No sources yet. Add one to bring requests into Cases.'}
               </div>
+            )}
+            {readOnly && (
+              <p className={`${lockClass} px-0.5`}>
+                <Icon name="lock" size={14} />
+                Only owners and admins can add or remove sources.
+              </p>
             )}
           </section>
         </>

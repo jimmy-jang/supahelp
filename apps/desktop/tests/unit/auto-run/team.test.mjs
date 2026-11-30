@@ -14,6 +14,7 @@ import {
   AutoRunSettingsStore,
   AutoRunState,
 } from '../../../src/main/features/auto-run/settings.ts';
+import { caseAgent } from '../../../src/main/features/cases/agent.ts';
 import { CaseService } from '../../../src/main/features/cases/service.ts';
 import { TeamDocuments } from '../../../src/main/features/sync/documents.ts';
 import { SyncService } from '../../../src/main/features/sync/service.ts';
@@ -1175,4 +1176,36 @@ test('an id file that cannot be read now is kept, not replaced', async (t) => {
   await assert.rejects(installDevice(file, 'Studio'), { code: 'EACCES' });
   await chmod(file, 0o600);
   assert.equal((await readFile(file, 'utf8')).trim(), id);
+});
+
+test('a member can assign an unowned case to a teammate (T14)', async (t) => {
+  const api = server();
+  api.add('c1');
+  api.add('c2', { status: 'inv', ownerId: 'someone', ownerName: 'Someone' });
+  const a = mac(t, api);
+  // The server decides; reaching it is what the client must allow.
+  api.refuse = () => apiError(409, 'case-changed');
+  const handoff = (caseId, n) =>
+    a.sync.collaborate({
+      id: `${n}0000000-0000-4000-8000-000000000000`,
+      caseId,
+      type: 'handoff',
+      recipientId: '99999999-1111-1111-1111-111111111111',
+      ownerRevision: 0,
+    });
+  await assert.rejects(handoff('c1', 1), { code: 'case-changed' });
+  // Someone else's case still cannot be handed to a third person.
+  await assert.rejects(handoff('c2', 2), /case-assignment-denied/);
+});
+
+test('a chat about a team case reads the synced hand-off', async (t) => {
+  const api = server();
+  const handoff = { found: ['Two charges'], notDone: [], next: 'Reply' };
+  api.add('c1', { status: 'handoff', ownerId: 'sam', handoff });
+  const a = mac(t, api);
+  await a.sync.sync();
+  a.cases.teamChats = { get: () => 'c1', link() {}, chats: () => [] };
+  const agent = caseAgent(a.cases, 'chat', a.op());
+  const reply = await agent.call('read_case', {}, a.op().signal);
+  assert.deepEqual(JSON.parse(reply.content[0].text).handoff, handoff);
 });
