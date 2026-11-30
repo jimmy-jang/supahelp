@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { sourceKey } from '../../../src/contracts/auto-run.ts';
 import { Intake } from '../../../src/main/features/auto-run/intake.ts';
 import { CaseService } from '../../../src/main/features/cases/service.ts';
 import { CaseStore } from '../../../src/main/features/cases/store.ts';
@@ -25,6 +26,19 @@ const CHANNEL = {
 };
 const ZD = 'zd:acme:view:7';
 const SL = 'sl:T01ABCDE:C1234567';
+const GMAIL = {
+  kind: 'gmail-label',
+  id: 'Label_1',
+  name: 'Support',
+  mailbox: 'a'.repeat(64),
+};
+const OUTLOOK = {
+  kind: 'outlook-folder',
+  id: 'folder-a',
+  name: 'Support',
+  mailbox: 'b'.repeat(64),
+};
+const TIMER_ORDER = [VIEW.kind, CHANNEL.kind, GMAIL.kind, OUTLOOK.kind];
 const iso = (at) => new Date(at).toISOString();
 const ticket = (id, at, over = {}) => ({
   id,
@@ -87,6 +101,10 @@ function setup(t, { sources = [VIEW, CHANNEL], allowOwnSlackPosts } = {}) {
   s.connections = {
     status: async () => void s.restored.push('slack'),
     slackSource: () => s.slack,
+    mailTargets: (provider) => [
+      { key: provider === 'gmail' ? GMAIL.mailbox : OUTLOOK.mailbox },
+    ],
+    mailPage: async () => ({ messages: [] }),
     readForIntake: async (id, name, args, signal) => {
       s.reads.push({ id, name, args, signal });
       await s.gate(args.channel, signal, args);
@@ -114,9 +132,12 @@ function setup(t, { sources = [VIEW, CHANNEL], allowOwnSlackPosts } = {}) {
       allowOwnSlackPosts,
       available: () => s.available,
       now: () => s.now,
-      setTimer: (run, ms) => {
-        const timer = { run, ms };
+      setTimer: (run, ms, kind) => {
+        const timer = { run, ms, kind };
         s.timers.push(timer);
+        s.timers.sort(
+          (a, b) => TIMER_ORDER.indexOf(a.kind) - TIMER_ORDER.indexOf(b.kind),
+        );
         return () => {
           s.timers = s.timers.filter((other) => other !== timer);
         };
@@ -170,7 +191,7 @@ test('first poll stores a cursor and imports nothing', async (t) => {
   s.channels.C1234567 = [message(NOW - HOUR - 1000), message(NOW - HOUR)];
   assert.deepEqual(
     s.timers.map((timer) => timer.ms),
-    [0, 0],
+    [0, 0, 0, 0],
   );
   await s.fire();
   assert.deepEqual(s.all(), []);
@@ -180,7 +201,7 @@ test('first poll stores a cursor and imports nothing', async (t) => {
   assert.deepEqual(s.slackReads()[0].args, { channel: 'C1234567' });
   assert.deepEqual(
     s.timers.map((timer) => timer.ms),
-    [60_000, 30_000],
+    [60_000, 30_000, 60_000, 60_000],
   );
   // Nothing already there is imported later, even when it changes.
   s.views[7] = [ticket(1, s.now)];
@@ -719,7 +740,7 @@ test('nothing is read or written when auto run is unavailable', async (t) => {
   await s.fire();
   assert.deepEqual(s.reads, []);
   assert.equal(s.cases.store.ready, false);
-  assert.equal(s.timers.length, 2);
+  assert.equal(s.timers.length, 4);
 });
 
 for (const [name, change] of [
@@ -737,7 +758,7 @@ for (const [name, change] of [
     assert.equal(s.cases.store.cursor(ZD), iso(NOW));
     assert.deepEqual(s.seen(), []);
     assert.deepEqual(s.cases.store.cases(), []);
-    assert.equal(s.timers.length, 2);
+    assert.equal(s.timers.length, 4);
   });
 }
 
@@ -762,7 +783,7 @@ test('stop cancels timers and the read in flight, and polls never overlap', asyn
   held.resolve();
   await running;
   assert.deepEqual(s.all(), []);
-  assert.equal(s.timers.length, 2);
+  assert.equal(s.timers.length, 4);
   await s.poll();
   assert.deepEqual(s.tickets(), ['ZD #1']);
 });
@@ -777,4 +798,113 @@ test('closing the window cancels one poll and the next carries on', async (t) =>
   s.gate = async () => {};
   await s.poll();
   assert.deepEqual(s.tickets(), ['ZD #1']);
+});
+
+test('email intake baselines both providers and deduplicates messages across Gmail labels and polls', async (t) => {
+  const s = setup(t, {
+    sources: [GMAIL, { ...GMAIL, id: 'Label_2' }, OUTLOOK],
+  });
+  const requests = [];
+  s.connections.mailPage = async (provider, mailbox, folder, window) => {
+    requests.push({ provider, mailbox, folder, window });
+    if (provider === 'outlook')
+      return {
+        messages: [
+          { id: 'same-id', receivedAt: NOW + 1, subject: 'Outlook case' },
+        ],
+      };
+    return window.page
+      ? {
+          messages: [
+            { id: 'next-id', receivedAt: NOW + 2, subject: 'Second page' },
+          ],
+        }
+      : {
+          messages: [
+            { id: 'old', receivedAt: NOW, subject: 'Before activation' },
+            {
+              id: 'same-id',
+              receivedAt: NOW + 1,
+              subject: 'Gmail case',
+              text: 'Write me at user@example.test',
+            },
+          ],
+          next: 'page-2',
+        };
+  };
+  await s.fire();
+  assert.deepEqual(requests, []);
+  assert.deepEqual(s.all(), []);
+  await s.poll();
+  await s.poll();
+  assert.deepEqual(s.titles().sort(), [
+    'Gmail case',
+    'Outlook case',
+    'Second page',
+  ]);
+  assert.equal(s.all().find((c) => c.title === 'Gmail case').ticket, 'Gmail');
+  assert.doesNotMatch(JSON.stringify(s.all()), /user@example\.test/);
+  assert.ok(requests.some(({ window }) => window.page === 'page-2'));
+  assert.ok(
+    requests.every(
+      ({ provider, mailbox }) =>
+        mailbox === (provider === 'gmail' ? GMAIL.mailbox : OUTLOOK.mailbox),
+    ),
+  );
+});
+
+test('email intake retries a failed page without advancing the cursor or duplicating cases', async (t) => {
+  const s = setup(t, { sources: [GMAIL] });
+  await s.fire();
+  const baseline = s.cursor(sourceKey(GMAIL));
+  let failed = true;
+  s.connections.mailPage = async (_provider, _mailbox, _folder, { page }) => {
+    if (page && failed)
+      throw new ProviderError('Gmail rejected the request (HTTP 429).');
+    return page
+      ? { messages: [{ id: 'second', receivedAt: NOW + 2, subject: 'Second' }] }
+      : {
+          messages: [{ id: 'first', receivedAt: NOW + 1, subject: 'First' }],
+          next: 'page-2',
+        };
+  };
+  await s.poll();
+  assert.equal(s.cursor(sourceKey(GMAIL)), baseline);
+  assert.deepEqual(s.titles(), ['First']);
+  failed = false;
+  await s.poll();
+  assert.notEqual(s.cursor(sourceKey(GMAIL)), baseline);
+  assert.deepEqual(s.titles(), ['First', 'Second']);
+});
+
+test('email intake rejects a changed mailbox before storing the fetched message', async (t) => {
+  const s = setup(t, { sources: [OUTLOOK] });
+  await s.fire();
+  const baseline = s.cursor(sourceKey(OUTLOOK));
+  s.connections.mailPage = async () => {
+    s.connections.mailTargets = () => [{ key: GMAIL.mailbox }];
+    return {
+      messages: [
+        { id: 'unexpected', receivedAt: NOW + 1, subject: 'Wrong mailbox' },
+      ],
+    };
+  };
+  await s.poll();
+  assert.equal(s.cursor(sourceKey(OUTLOOK)), baseline);
+  assert.deepEqual(s.all(), []);
+});
+
+test('email that arrives between saving the source and its first poll is imported', async (t) => {
+  const s = setup(t, { sources: [{ ...GMAIL, since: NOW - 1000 }] });
+  s.connections.mailPage = async (_provider, _mailbox, _folder, { after }) => {
+    assert.equal(after, NOW - 1000);
+    return {
+      messages: [
+        { id: 'before', receivedAt: NOW - 1001, subject: 'Already there' },
+        { id: 'after', receivedAt: NOW - 999, subject: 'Just arrived' },
+      ],
+    };
+  };
+  await s.fire();
+  assert.deepEqual(s.titles(), ['Just arrived']);
 });

@@ -1,10 +1,15 @@
 import { useEffect, useState } from 'react';
 import type { InsightsResult } from '../../../contracts/auto-run';
+import { Select } from '../../components/controls';
 import { useAccount } from '../accounts/AccountProvider';
-import { formatDuration } from './insightsModel';
+import {
+  defaultInsightsPreset,
+  formatDuration,
+  insightsPresets,
+  insightsRange,
+  resolutionBars,
+} from './insightsModel';
 
-const DAY = 24 * 60 * 60 * 1000;
-const WEEKS = 4;
 const card = 'rounded-card bg-surface shadow-1';
 const heading = 'm-0 mt-8 mb-3 text-title font-semibold text-ink';
 
@@ -35,7 +40,8 @@ const weekLabel = (iso: string) =>
   });
 
 function Numbers({ value }: { value: InsightsResult }) {
-  const most = Math.max(1, ...value.perWeek.map((w) => w.resolved));
+  const bars = resolutionBars(value.perWeek);
+  const most = Math.max(1, ...bars.map((bar) => bar.resolved));
   return (
     <>
       <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3">
@@ -84,27 +90,40 @@ function Numbers({ value }: { value: InsightsResult }) {
         />
       </dl>
 
-      <h2 className={heading}>Cases resolved per week</h2>
-      <ol className={`${card} m-0 flex h-44 list-none gap-4 px-4 pt-3 pb-2`}>
-        {value.perWeek.map((w) => (
-          <li key={w.week} className="flex min-w-0 flex-1 flex-col text-center">
-            <div className="flex min-h-0 flex-1 flex-col justify-end border-b border-line">
-              <span className="pb-1 text-meta text-ink-2 tabular-nums">
-                {w.resolved}
-              </span>
-              {/* 80%: the count above the tallest bar needs its own room. */}
-              <i
-                aria-hidden
-                className="block rounded-t-[4px] bg-busy"
-                style={{ height: `${(w.resolved / most) * 80}%` }}
-              />
-            </div>
-            <span className="pt-1.5 text-label text-ink-3">
-              Week of {weekLabel(w.week)}
-            </span>
-          </li>
-        ))}
-      </ol>
+      {bars.length > 1 && (
+        <>
+          <h2 className={heading}>
+            {bars.length < value.perWeek.length
+              ? 'Cases resolved per 4 weeks'
+              : 'Cases resolved per week'}
+          </h2>
+          <ol
+            className={`${card} m-0 flex h-44 list-none gap-3 overflow-x-auto px-4 pt-3 pb-2`}
+          >
+            {bars.map((bar) => (
+              <li
+                key={bar.week}
+                className="flex min-w-10 flex-1 flex-col text-center"
+              >
+                <div className="flex min-h-0 flex-1 flex-col justify-end border-b border-line">
+                  <span className="pb-1 text-meta text-ink-2 tabular-nums">
+                    {bar.resolved}
+                  </span>
+                  {/* Leave room for the count above the tallest bar. */}
+                  <i
+                    aria-hidden
+                    className="block rounded-t-[4px] bg-busy"
+                    style={{ height: `${(bar.resolved / most) * 80}%` }}
+                  />
+                </div>
+                <span className="pt-1.5 text-label whitespace-nowrap text-ink-3">
+                  {weekLabel(bar.week)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
     </>
   );
 }
@@ -114,6 +133,7 @@ function Numbers({ value }: { value: InsightsResult }) {
 export function InsightsView() {
   const { snapshot, isCurrent } = useAccount();
   const team = snapshot.context.context.kind === 'team';
+  const [preset, setPreset] = useState(defaultInsightsPreset);
   const [value, setValue] = useState<InsightsResult>();
   const [error, setError] = useState('');
 
@@ -121,24 +141,21 @@ export function InsightsView() {
     if (team) return;
     const context = snapshot.context;
     let active = true;
-    const now = Date.now();
     void window.supahelp
-      .getInsights({
-        from: new Date(now - WEEKS * 7 * DAY).toISOString(),
-        to: new Date(now).toISOString(),
-      })
+      .getInsights(insightsRange(preset, Date.now()))
       .then((r) => {
         if (!active || !isCurrent(context)) return;
         if (r.ok) setValue(r.value);
         else setError(r.error);
       })
       .catch(() => {
-        if (active) setError('Insights could not load. Try again.');
+        if (active && isCurrent(context))
+          setError('Insights could not load. Try again.');
       });
     return () => {
       active = false;
     };
-  }, [snapshot.context.generation]);
+  }, [preset, snapshot.context.generation]);
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -149,7 +166,19 @@ export function InsightsView() {
           </p>
         ) : (
           <>
-            <p className="mt-0 text-meta text-ink-2">Last {WEEKS} weeks</p>
+            <div className="mb-4">
+              <Select
+                label="Date range"
+                options={insightsPresets}
+                value={preset}
+                onChange={(next) => {
+                  if (next === preset) return;
+                  setValue(undefined);
+                  setError('');
+                  setPreset(next);
+                }}
+              />
+            </div>
             {error ? (
               <p role="alert" className="m-0 text-bad">
                 {error}

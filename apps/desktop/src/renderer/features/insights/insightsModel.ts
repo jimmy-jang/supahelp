@@ -1,3 +1,37 @@
+import type { InsightsResult } from '../../../contracts/auto-run';
+
+const DAY = 24 * 60 * 60 * 1000;
+const presetDays: Record<string, number> = {
+  'Last 24 hours': 1,
+  'Last 7 days': 7,
+  'Last 4 weeks': 28,
+  'Last 12 weeks': 84,
+  'Last 1 year': 365,
+};
+export const insightsPresets = Object.keys(presetDays);
+export const defaultInsightsPreset = 'Last 4 weeks';
+
+export function insightsRange(preset: string, now: number) {
+  return {
+    from: new Date(now - presetDays[preset] * DAY).toISOString(),
+    to: new Date(now).toISOString(),
+  };
+}
+
+export function resolutionBars(weeks: InsightsResult['perWeek']) {
+  if (weeks.length <= 12) return weeks;
+  const bars: InsightsResult['perWeek'] = [];
+  for (let start = 0; start < weeks.length; start += 4) {
+    bars.push({
+      week: weeks[start].week,
+      resolved: weeks
+        .slice(start, start + 4)
+        .reduce((total, bucket) => total + bucket.resolved, 0),
+    });
+  }
+  return bars;
+}
+
 // A median in words: "45 s", "2 min 40 s", "2.8 h", "3.0 days". A dash is no data.
 export function formatDuration(ms: number | undefined): string {
   if (ms === undefined) return '—';

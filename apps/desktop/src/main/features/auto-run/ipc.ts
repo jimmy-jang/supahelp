@@ -4,10 +4,12 @@ import type {
   AccountSnapshot,
   ContextStamp,
 } from '../../../contracts/accounts';
-import type {
-  AutoRunSnapshot,
-  SourceOption,
-} from '../../../contracts/auto-run';
+import {
+  mailProvider,
+  type AutoRunSnapshot,
+  type MailSource,
+  type SourceOption,
+} from '../../../contracts/auto-run.ts';
 import type { ModelSelection } from '../../../contracts/chat';
 import { isTrustedSender } from '../../ipc/trusted-sender.ts';
 import { zendeskSubdomain } from '../../integrations/zendesk.ts';
@@ -36,7 +38,10 @@ type Deps = {
   // Drops what intake remembers about source keys no longer saved.
   forget: (sources: string[]) => Promise<void>;
   zendesk: Pick<ZendeskConnector, 'snapshot' | 'listViews'>;
-  connections: Pick<Connections, 'slackSource' | 'readForIntake'>;
+  connections: Pick<
+    Connections,
+    'slackSource' | 'readForIntake' | 'mailFolders' | 'mailLink'
+  >;
   cases: Pick<
     CaseService,
     'run' | 'dismiss' | 'requestKey' | 'operationSignal' | 'insightEvents'
@@ -70,6 +75,13 @@ const messages: Record<string, string> = {
   unavailable: 'Auto run is not available in this workspace.',
   'zendesk-disconnected': 'Connect Zendesk to list views.',
   'slack-disconnected': 'Connect Slack to list channels.',
+  'gmail-disconnected': 'Connect the Gmail mailbox in Settings → Connections.',
+  'outlook-disconnected':
+    'Connect the Outlook mailbox in Settings → Connections.',
+  'gmail-labels-unavailable':
+    'Gmail labels could not be listed. Try again or check your connection.',
+  'outlook-folders-unavailable':
+    'Outlook folders could not be listed. Try again or check your connection.',
   'insights-personal': 'Insights is available in your Personal workspace.',
 };
 // A case code ('case-changed', 'unknown-case' …) keeps its public message.
@@ -187,6 +199,32 @@ export function registerAutoRunIpc(
     }
     return options;
   };
+  const mailOptions = async (kind: MailSource['kind'], signal: AbortSignal) => {
+    const provider = mailProvider(kind);
+    try {
+      const folders = await deps.connections.mailFolders(
+        provider,
+        AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+      );
+      return folders.map(
+        ({ id, name, target }): SourceOption => ({
+          source: { kind, id, name: name.slice(0, 200), mailbox: target.key },
+          detail: target.address,
+        }),
+      );
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message === `${provider}-disconnected`
+      )
+        throw error;
+      throw Error(
+        kind === 'gmail-label'
+          ? 'gmail-labels-unavailable'
+          : 'outlook-folders-unavailable',
+      );
+    }
+  };
   // A person's click, so the case operation may be cancelled with the window.
   const caseInput = (input: unknown, context: ContextStamp) => {
     const { caseId } = plain(input, ['caseId']);
@@ -221,14 +259,24 @@ export function registerAutoRunIpc(
       return { status: 'queued' as const };
     },
     // The renderer names a case, never a URL.
-    'open-source': async (input, _guard, context) => {
+    'open-source': async (input, guard, context) => {
       if (context.context.kind !== 'personal') throw Error('unavailable');
       const { caseId, op } = caseInput(input, context);
       const key = deps.cases.requestKey(caseId, op);
-      if (!available() && parseRequestKey(key)?.kind !== 'zendesk')
+      const ref = parseRequestKey(key);
+      if (!available() && (!ref || ref.kind === 'slack'))
         throw Error('unavailable');
-      const url = sourceUrl(key);
+      const url =
+        ref?.kind === 'gmail' || ref?.kind === 'outlook'
+          ? await deps.connections.mailLink(
+              ref.kind,
+              ref.mailbox,
+              ref.messageId,
+              op.signal,
+            )
+          : sourceUrl(key);
       if (!url) throw Error('invalid-input');
+      guard();
       await deps.openExternal(url);
     },
     // Ships to everyone in Personal, with or without Auto run.
@@ -255,7 +303,12 @@ export function registerAutoRunIpc(
     },
     'source-options': async (input, guard) => {
       const { kind } = plain(input, ['kind']);
-      if (kind !== 'zendesk-view' && kind !== 'slack-channel')
+      if (
+        kind !== 'zendesk-view' &&
+        kind !== 'slack-channel' &&
+        kind !== 'gmail-label' &&
+        kind !== 'outlook-folder'
+      )
         throw Error('invalid-input');
       // A person's click, so a cancel stops it; Slack ends with IDs instead.
       const cancel = deps.cases.operationSignal();
@@ -264,7 +317,9 @@ export function registerAutoRunIpc(
           ? await zendeskOptions(
               AbortSignal.any([cancel, AbortSignal.timeout(30000)]),
             )
-          : await slackOptions(cancel);
+          : kind === 'slack-channel'
+            ? await slackOptions(cancel)
+            : await mailOptions(kind, cancel);
       guard();
       return options;
     },

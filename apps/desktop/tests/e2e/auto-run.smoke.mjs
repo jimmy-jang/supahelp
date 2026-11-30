@@ -47,11 +47,16 @@ chmodSync(codex, 0o700);
 const { zendeskFixture } = await import('../support/zendesk-server.mjs');
 const zendesk = await zendeskFixture();
 const openedTickets = [];
+const openedProfiles = [];
 // Before the app code: the only remote host it can reach is the stub.
 const guard = require('../support/offline-guard.cjs')({
   codex,
   origins: { 'https://acme.zendesk.com': zendesk.origin },
   openExternal: async (url) => {
+    if (url.startsWith('https://acme.zendesk.com/agent/users/')) {
+      openedProfiles.push(url);
+      return;
+    }
     if (url.startsWith('https://acme.zendesk.com/agent/tickets/')) {
       openedTickets.push(url);
       return;
@@ -295,6 +300,11 @@ app
       `document.querySelector('aside[aria-label^="Case"] dl')?.textContent.includes('Zendesk requester · Fixture Requester')`,
       'Zendesk requester in the case properties',
     );
+    await press(labelled('Open requester in Zendesk'));
+    await waitFor(() => openedProfiles.length, 'Zendesk requester to open');
+    assert.deepEqual(openedProfiles, [
+      'https://acme.zendesk.com/agent/users/456',
+    ]);
     assert.equal(
       (await caseTitled('Closed before investigation')).customer.confirmed,
       false,

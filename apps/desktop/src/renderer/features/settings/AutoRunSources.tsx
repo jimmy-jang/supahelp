@@ -218,6 +218,8 @@ export function SourceBrowser({
 const EMPTY: Record<SourceKind, string> = {
   'zendesk-view': 'Zendesk lists no active views.',
   'slack-channel': 'The Slack connection has no allowed channels.',
+  'gmail-label': 'Gmail lists no available labels.',
+  'outlook-folder': 'Outlook lists no available folders.',
 };
 
 export function SourcePicker({
@@ -252,6 +254,7 @@ export function SourcePicker({
 }) {
   const tool = toolOf(kind);
   const unit = tool.unit!;
+  const email = kind === 'gmail-label' || kind === 'outlook-folder';
   const [reply, setReply] = useState<Reply<SourceOption[]>>();
   const [query, setQuery] = useState('');
   const [only, setOnly] = useState<'all' | 'added'>('all');
@@ -334,6 +337,12 @@ export function SourcePicker({
           </p>
         </div>
       </div>
+      {email && (
+        <p className="m-0 text-ink-2">
+          New incoming email creates a case while Supahelp is running. Running
+          the case shares its saved content with your selected AI provider.
+        </p>
+      )}
       {!reply && (
         <p role="status" className="m-0 text-ink-2">
           Loading {unit}s…
@@ -414,7 +423,7 @@ export function SourcePicker({
               {shown.map((row) => {
                 const missed = row.added ? skipped(row.source) : 0;
                 const detail = [
-                  kind === 'slack-channel' && row.detail,
+                  kind !== 'zendesk-view' && row.detail,
                   missed > 0 && `${missed} skipped while offline`,
                 ]
                   .filter(Boolean)

@@ -149,3 +149,20 @@ test('checkedAutoRunSettings enforces shape and the 20 source limit', () => {
       /invalid-input/,
     );
 });
+
+test('mail request keys round-trip and reject unscoped or unsafe IDs', () => {
+  const mailbox = 'a'.repeat(64);
+  for (const kind of ['gmail', 'outlook']) {
+    const ref = { kind, mailbox, messageId: 'A/B+C=' };
+    assert.deepEqual(parseRequestKey(formatRequestKey(ref)), ref);
+    assert.throws(
+      () => formatRequestKey({ ...ref, mailbox: 'person@example.test' }),
+      /invalid-input/,
+    );
+    for (const messageId of ['..', 'a:b', '../a', 'a?b', 'a'.repeat(513)])
+      assert.throws(
+        () => formatRequestKey({ ...ref, messageId }),
+        /invalid-input/,
+      );
+  }
+});

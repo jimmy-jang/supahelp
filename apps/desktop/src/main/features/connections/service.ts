@@ -1,3 +1,8 @@
+import type { MailProvider } from '../../../contracts/auto-run';
+import type {
+  MailTarget,
+  MailWindow,
+} from '../../integrations/connection-api/mail-intake.ts';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { randomUUID } from 'node:crypto';
@@ -44,6 +49,10 @@ type Remote = Omit<
   connect(interactive: boolean): Promise<string | void>;
   verify?: ApiConnection['verify'];
   prepareAction?: OutlookConnection['prepareAction'];
+  mailTargets?: ApiConnection['mailTargets'];
+  mailFolders?: ApiConnection['mailFolders'];
+  mailPage?: ApiConnection['mailPage'];
+  mailLink?: ApiConnection['mailLink'];
   notice?: string;
   verificationCode?: string;
 };
@@ -772,6 +781,89 @@ export class Connections {
       return;
     return { team: slackTeam, user: slackUser, channels: channels.split(',') };
   }
+  mailTargets(provider: MailProvider) {
+    const item = this.items.get(provider);
+    return item?.state === 'connected'
+      ? (item.remote?.mailTargets?.() ?? [])
+      : [];
+  }
+
+  private async withMail<T>(
+    provider: MailProvider,
+    read: (remote: Remote) => Promise<T>,
+  ) {
+    await this.loaded;
+    const item = this.item(provider);
+    const generation = this.accountContext?.generation();
+    if (this.accountContext && !(await this.accountContext.canUse(provider)))
+      throw Error('This mailbox is unavailable.');
+    if (
+      generation !== this.accountContext?.generation() ||
+      item.state !== 'connected' ||
+      !item.remote
+    )
+      throw Error(
+        provider === 'gmail' ? 'gmail-disconnected' : 'outlook-disconnected',
+      );
+    const { epoch, remote } = item;
+    const result = await read(remote);
+    if (
+      generation !== this.accountContext?.generation() ||
+      epoch !== item.epoch ||
+      remote !== item.remote
+    )
+      throw Error('This connection changed.');
+    return result;
+  }
+
+  mailFolders(provider: MailProvider, signal: AbortSignal) {
+    return this.withMail(provider, async (remote) => {
+      if (!remote.mailFolders) throw Error('Mailbox folders are unavailable.');
+      return remote.mailFolders(signal);
+    });
+  }
+
+  private requireMailTarget(provider: MailProvider, key: string): MailTarget {
+    const target = this.mailTargets(provider).find(
+      (candidate) => candidate.key === key,
+    );
+    if (!target)
+      throw Error(
+        provider === 'gmail' ? 'gmail-disconnected' : 'outlook-disconnected',
+      );
+    return target;
+  }
+
+  mailPage(
+    provider: MailProvider,
+    key: string,
+    folder: string,
+    window: MailWindow,
+    signal: AbortSignal,
+  ) {
+    return this.withMail(provider, async (remote) => {
+      if (!remote.mailPage) throw Error('Mailbox intake is unavailable.');
+      return remote.mailPage(
+        this.requireMailTarget(provider, key),
+        folder,
+        window,
+        signal,
+      );
+    });
+  }
+
+  mailLink(
+    provider: MailProvider,
+    key: string,
+    id: string,
+    signal: AbortSignal,
+  ) {
+    return this.withMail(provider, async (remote) => {
+      if (!remote.mailLink) throw Error('The original message is unavailable.');
+      return remote.mailLink(this.requireMailTarget(provider, key), id, signal);
+    });
+  }
+
   async decide(
     id: string,
     action: string,

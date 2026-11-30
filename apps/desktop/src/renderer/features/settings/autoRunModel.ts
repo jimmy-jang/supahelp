@@ -18,6 +18,7 @@ export type SourceKind = AutoRunSource['kind'];
 export const SOURCE_GROUPS = [
   { id: 'helpdesk', title: 'Helpdesk' },
   { id: 'chat', title: 'Team chat' },
+  { id: 'email', title: 'Email' },
   { id: 'issues', title: 'Issue tracking' },
   { id: 'crm', title: 'Customer records' },
 ] as const;
@@ -76,6 +77,24 @@ export const SOURCE_TOOLS: SourceTool[] = [
     name: 'Microsoft Teams',
     group: 'chat',
     summary: 'New posts in a channel.',
+  },
+  {
+    id: 'gmail',
+    abbr: 'GM',
+    name: 'Gmail',
+    group: 'email',
+    summary: 'New email in the chosen labels becomes cases.',
+    kind: 'gmail-label',
+    unit: 'label',
+  },
+  {
+    id: 'outlook',
+    abbr: 'OL',
+    name: 'Outlook',
+    group: 'email',
+    summary: 'New email in the chosen folders becomes cases.',
+    kind: 'outlook-folder',
+    unit: 'folder',
   },
   {
     id: 'linear',

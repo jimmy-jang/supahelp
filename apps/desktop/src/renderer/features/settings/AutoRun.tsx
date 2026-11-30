@@ -22,6 +22,7 @@ import {
   saveSettings,
   SOURCE_TOOLS,
   sourceName,
+  toolOf,
   units,
   type SourceKind,
 } from './autoRunModel';
@@ -51,9 +52,7 @@ const linkStatus = (state?: string): LinkStatus =>
 export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
   const { snapshot: account, isCurrent } = useAccount();
   const zendesk = useZendesk().snapshot;
-  const slack = useConnections().snapshot?.connections.find(
-    (c) => c.id === 'slack',
-  );
+  const connectionsSnapshot = useConnections().snapshot;
   const [state, setState] = useState<AutoRunSnapshot>();
   const [models, setModels] = useState<ModelsSettings>();
   const [error, setError] = useState('');
@@ -119,13 +118,20 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
       {error}
     </p>
   );
-  const linkOf = (kind: SourceKind): Link =>
-    kind === 'zendesk-view'
-      ? {
-          status: linkStatus(zendesk?.state),
-          account: zendesk?.site?.replace(/^https?:\/\//, ''),
-        }
-      : { status: linkStatus(slack?.state), account: slack?.account };
+  const linkOf = (kind: SourceKind): Link => {
+    if (kind === 'zendesk-view')
+      return {
+        status: linkStatus(zendesk?.state),
+        account: zendesk?.site?.replace(/^https?:\/\//, ''),
+      };
+    const connection = connectionsSnapshot?.connections.find(
+      (c) => c.id === toolOf(kind).id,
+    );
+    return {
+      status: linkStatus(connection?.state),
+      account: connection?.account,
+    };
+  };
   const home = () => setView({ page: 'home' });
   const connections = () => onPage('connections');
 

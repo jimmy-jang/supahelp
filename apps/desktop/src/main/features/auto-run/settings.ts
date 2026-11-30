@@ -61,7 +61,17 @@ export class AutoRunSettingsStore {
     });
     if (new Set(value.sources.map(sourceKey)).size !== value.sources.length)
       throw Error('duplicate-source');
-    if (this.get().version !== expectedVersion) throw Error('settings-changed');
+    const previous = this.get();
+    if (previous.version !== expectedVersion) throw Error('settings-changed');
+    const started = new Map(
+      previous.sources.flatMap((source) =>
+        'mailbox' in source ? [[sourceKey(source), source.since] as const] : [],
+      ),
+    );
+    const now = Date.now();
+    for (const source of value.sources)
+      if ('mailbox' in source)
+        source.since = started.get(sourceKey(source)) ?? now;
     this.store().put(KEY, value);
     return value;
   }
