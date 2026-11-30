@@ -58,6 +58,8 @@ export type CaseOperation = {
   signal: AbortSignal;
   guard?: () => void;
   committed?: (update: CaseUpdate) => void;
+  // A team Auto run's writes: the owner revision the run started with (T20).
+  runOwnerRevision?: number;
 };
 export type CaseEnvironment = {
   context(): ContextStamp;
@@ -974,6 +976,17 @@ export class CaseService {
       });
     }
     this.emit();
+  }
+
+  /** True while a team run's status or hand-off waits in that workspace's outbox. */
+  runStatusWaiting(context: ContextStamp) {
+    if (context.context.kind !== 'team' || !this.team) return false;
+    try {
+      this.team.sync.assertContext(context);
+      return this.team.sync.outbox().some((op) => op.type === 'run-status');
+    } catch {
+      return false;
+    }
   }
 
   private releaseTeamRuns(

@@ -374,7 +374,7 @@ export class ChatModels {
   open(
     options: ChatOptions = {},
     chatId?: string,
-    run?: { handOff(h: Handoff): Promise<void> },
+    run?: { handOff(h: Handoff): Promise<void>; ownerRevision?: number },
   ): ChatSession {
     if (run)
       options = {

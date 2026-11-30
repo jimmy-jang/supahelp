@@ -134,6 +134,8 @@ export class SyncService {
   private controller = new AbortController();
   private status: SyncStatus = { state: 'disabled', pending: 0 };
   private running = false;
+  // Work queued while a pass runs: that pass may have read the outbox already.
+  private queuedDuringPass = false;
   private invalidationsPending = false;
   private cacheGeneration = 0;
   private projected?: TeamProjection;
@@ -474,7 +476,7 @@ export class SyncService {
     );
   }
   /** Operations for one document still waiting in the outbox. */
-  outbox(id: string) {
+  outbox(id?: string) {
     this.guard();
     return this.projection().operations(id);
   }
@@ -585,6 +587,7 @@ export class SyncService {
     // The pending count shows the queued save. Marking the cache 'offline'
     // here would make the next sync lock reads as if it were a reconnect.
     this.notify();
+    if (this.pending) this.queuedDuringPass = true;
     void this.sync();
     return op;
   }
@@ -909,16 +912,18 @@ export class SyncService {
             wrote = true;
           } catch (error) {
             const code = (error as { code?: string }).code;
-            const status = (error as { status?: unknown }).status;
-            // A run status the server refused: the owner, status or device moved
-            // on, and a person's change wins. Dropped silently; the local chat
-            // keeps the work.
+            // A run's status or note the server refused: the owner, status or
+            // device moved on, and a person's change wins (T5, T20). Dropped
+            // silently; the local chat keeps the work.
             if (
-              op.type === 'run-status' &&
-              typeof status === 'number' &&
-              status >= 400 &&
-              status < 500 &&
-              status !== 401
+              (op.type === 'run-status' ||
+                (op.type === 'entry' && op.ownerRevision !== undefined)) &&
+              [
+                'case-changed',
+                'case-taken',
+                'forbidden',
+                'invalid-input',
+              ].includes(code ?? '')
             ) {
               forget(op);
               continue;
@@ -1030,7 +1035,13 @@ export class SyncService {
     };
     this.pending = run().then(async (wrote) => {
       this.pending = undefined;
-      if (wrote && !controller.signal.aborted && this.store === store)
+      const queued = this.queuedDuringPass;
+      this.queuedDuringPass = false;
+      if (
+        (wrote || queued) &&
+        !controller.signal.aborted &&
+        this.store === store
+      )
         await this.sync();
     });
     return this.pending;

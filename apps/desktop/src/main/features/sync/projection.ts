@@ -84,7 +84,12 @@ export function projectDocuments(
         }
         c.updatedAt = queuedAt(op);
       }
-      if (op.type === 'entry') {
+      // A run's note shows only while its owner revision still holds (T20).
+      if (
+        op.type === 'entry' &&
+        (op.ownerRevision === undefined ||
+          op.ownerRevision === (c.ownerRevision ?? 0))
+      ) {
         c.entries = c.entries.filter((e) => e.id !== op.entryId);
         if (op.value)
           c.entries.push({

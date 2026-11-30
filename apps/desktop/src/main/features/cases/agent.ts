@@ -86,7 +86,8 @@ export function caseAgent(
     resolve: ResolveService;
     offer(draft: Pick<ResolutionDraft, 'id' | 'version'>): void;
   },
-  autoRun?: { handOff(h: Handoff): Promise<void> },
+  // `ownerRevision`: a team run's, carried on every case write it makes.
+  autoRun?: { handOff(h: Handoff): Promise<void>; ownerRevision?: number },
 ): AgentTools | undefined {
   let target = cases.caseForChat(chatId);
   let writes = 0;
@@ -106,6 +107,9 @@ export function caseAgent(
   };
   const operation = {
     ...op,
+    ...(autoRun?.ownerRevision === undefined
+      ? {}
+      : { runOwnerRevision: autoRun.ownerRevision }),
     guard,
     committed(update: Parameters<NonNullable<CaseOperation['committed']>>[0]) {
       writes++;

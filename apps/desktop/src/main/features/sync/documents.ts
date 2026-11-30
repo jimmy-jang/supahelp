@@ -110,11 +110,16 @@ export class TeamDocuments {
     const after = this.read(id, op).entries.find((e) => e.id === entryId);
     if (after?.version !== before?.version) throw Error('case-changed');
     const target = entryId ?? randomUUID();
+    // A run's note: refused (and dropped) once the owner changed (T20).
+    const run = op.runOwnerRevision;
+    if (run !== undefined && run !== (this.read(id, op).ownerRevision ?? 0))
+      throw Error('case-changed');
     const queued = this.sync.queue('entry', id, {
       entryId: target,
       base: before?.version ?? 0,
       value,
       onBehalfOf: !op.humanEditRequestId,
+      ...(run === undefined ? {} : { ownerRevision: run }),
     });
     const update = {
       caseId: id,

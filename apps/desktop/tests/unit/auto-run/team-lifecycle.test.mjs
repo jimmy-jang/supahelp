@@ -12,6 +12,7 @@ import {
   USAGE_LIMIT_DETAIL,
 } from '../../../src/main/features/auto-run/runner.ts';
 import { AccountService } from '../../../src/main/features/accounts/service.ts';
+import { caseAgent } from '../../../src/main/features/cases/agent.ts';
 import { CaseService } from '../../../src/main/features/cases/service.ts';
 import {
   autoRunScope,
@@ -172,6 +173,23 @@ function server() {
         ...(op.requestKey ? { requestKey: op.requestKey } : {}),
       });
       return { id: op.id, version: 1, sequence: s.sequence };
+    } else if (op.type === 'entry') {
+      // T20: a run's note carries the owner revision the run started with.
+      if (
+        op.ownerRevision !== undefined &&
+        op.ownerRevision !== r.ownerRevision
+      )
+        throw apiError(409, 'case-changed');
+      r.entries = r.entries.filter((e) => e.id !== op.entryId);
+      if (op.value)
+        r.entries.push({
+          ...op.value,
+          id: op.entryId,
+          position: r.entries.length,
+          version: op.base + 1,
+          authorId: me,
+          updatedAt: new Date().toISOString(),
+        });
     } else throw apiError(400, 'invalid-input');
     s.bump(op.documentId);
     return {
@@ -213,6 +231,7 @@ function server() {
       const refused = mac.refuse(op);
       if (refused) throw refused;
       const receipt = s.apply(mac, op);
+      await mac.replyGate(op);
       if (mac.lose(op)) throw new TypeError('fetch failed');
       return receipt;
     },
@@ -246,6 +265,7 @@ async function mac(
     offline: false,
     pageGate: async () => {},
     operationGate: async () => {},
+    replyGate: async () => {},
     refuse: () => undefined,
     lose: () => false,
     timers: [],
@@ -307,9 +327,14 @@ async function mac(
   };
   // A run chat: `finish` calls a tool, hands off and ends the turn.
   const chats = {
-    startBackground: ({ caseId, handOff, step }) => {
+    startBackground: ({ caseId, handOff, step, ownerRevision }) => {
       const chatId = `chat-${m.turns.length + 1}`;
       m.cases.linkChat(caseId, chatId, m.op());
+      // The case tools a run chat really gets (models.open passes `run`).
+      const agent = caseAgent(m.cases, chatId, m.op(), undefined, {
+        handOff,
+        ownerRevision,
+      });
       let end, fail;
       const done = new Promise((resolve, reject) => {
         end = resolve;
@@ -325,6 +350,17 @@ async function mac(
           end();
         },
         fail: (code) => fail(Error(code)),
+        tools: agent.tools.map((tool) => tool.name),
+        // The run writes a finding to its case, as the model would.
+        note: async (text) => {
+          const result = await agent.call('add_entry', {
+            section: 'findings',
+            kind: 'item',
+            text,
+            pill: 'Guess',
+          });
+          return { error: !!result.isError, text: result.content[0].text };
+        },
       };
       turn.stop = () => {
         turn.stopped = true;
@@ -1044,4 +1080,152 @@ test('a second sign-out click waits for the same team hand-off', async (t) => {
     api.records.get(caseId(1)).handoff.stoppedDetail,
     'Supahelp sign-in removed',
   );
+});
+
+// Fix round 1.
+test('a running that landed with a lost reply is handed off at the next sync', async (t) => {
+  const api = server();
+  api.add(caseId(1));
+  const a = await mac(t, api, { id: '1' });
+  await a.open();
+  let lost = false;
+  a.lose = (op) => op.status === 'running' && !lost && (lost = true);
+  await run(a, caseId(1));
+  await until(() => !a.queue.active() && lost, 'the unconfirmed start');
+  // A sync before the retry shows it running here, with no run live.
+  await a.sync.sync();
+  await until(
+    () => api.records.get(caseId(1)).status === 'handoff',
+    'the stranded hand-off',
+  );
+  assert.equal(
+    api.records.get(caseId(1)).handoff.stoppedDetail,
+    'Supahelp closed during the run',
+  );
+  a.timers
+    .filter((timer) => timer.ms === 5_000)
+    .at(-1)
+    .run();
+  for (let i = 0; i < 20; i++) await tick();
+  assert.equal(a.turns.length, 0);
+  assert.equal(api.ops('run-status', 'handoff').length, 1);
+});
+
+test('a run still starting is never handed off by a sync', async (t) => {
+  const api = server();
+  api.add(caseId(1));
+  const a = await mac(t, api, { id: '1' });
+  await a.open();
+  // `running` is stored on the server; its reply waits.
+  let answer;
+  a.replyGate = (op) =>
+    op.status === 'running'
+      ? new Promise((resolve) => (answer = resolve))
+      : undefined;
+  await run(a, caseId(1));
+  await until(() => answer, 'the running send');
+  await a.sync.sync();
+  await a.sync.sync();
+  assert.equal(api.records.get(caseId(1)).status, 'running');
+  assert.equal(api.ops('run-status', 'handoff').length, 0);
+  answer();
+  await until(() => a.turns.length === 1, 'the run chat');
+  await a.turns[0].finish(done);
+  await until(
+    () => api.records.get(caseId(1)).status === 'handoff',
+    'the hand-off',
+  );
+  assert.deepEqual(api.records.get(caseId(1)).handoff.found, done.found);
+});
+
+test("a run's notes stop at an owner change and are dropped silently", async (t) => {
+  const api = server();
+  api.add(caseId(1));
+  const a = await mac(t, api, { id: '1' });
+  await a.open();
+  await run(a, caseId(1));
+  await until(() => a.turns.length === 1, 'the run chat');
+  const [turn] = a.turns;
+  // The only case writes a run chat has are entry edits.
+  assert.deepEqual(
+    turn.tools.filter((name) =>
+      ['create_case', 'set_case_status', 'assign_person'].includes(name),
+    ),
+    [],
+  );
+  assert.equal((await turn.note('Refund ran twice')).error, false);
+  await drained(a);
+  const sent = api.ops('entry');
+  assert.equal(sent[0].ownerRevision, 1);
+  // Offline, a second note waits in the outbox; then the owner changes.
+  a.offline = true;
+  assert.equal((await turn.note('Second note')).error, false);
+  api.reassign(caseId(1), '99999999-1111-1111-1111-111111111111');
+  a.offline = false;
+  await drained(a);
+  const texts = api.records.get(caseId(1)).entries.map((e) => e.text);
+  assert.deepEqual(texts, ['Refund ran twice']);
+  const status = a.sync.snapshot();
+  assert.deepEqual(status.review, []);
+  assert.equal(status.warning, undefined);
+  // Once this Mac has seen the change, the run writes nothing more.
+  assert.equal(a.queue.active(), false);
+  // A person's own edit carries no owner revision.
+  const b = await mac(t, api, { id: '9', person: '9' });
+  await b.open();
+  await b.cases.edit(
+    caseId(1),
+    undefined,
+    { section: 'findings', kind: 'item', text: 'By hand', pill: 'Guess' },
+    b.op(),
+  );
+  await drained(b);
+  assert.equal(api.ops('entry').at(-1).ownerRevision, undefined);
+});
+
+test('a refused run-status keeps other refusals on their own paths', async (t) => {
+  const api = server();
+  api.add(caseId(1));
+  const a = await mac(t, api, { id: '1' });
+  await a.open();
+  await run(a, caseId(1));
+  await until(() => a.turns.length === 1, 'the run chat');
+  a.refuse = (op) =>
+    op.type === 'run-status' && op.status === 'handoff'
+      ? apiError(403, 'sync-read-only')
+      : undefined;
+  await a.turns[0].finish(done);
+  await until(() => a.outbox().length === 1, 'the queued hand-off');
+  await a.sync.sync();
+  await a.sync.sync();
+  // Not forgotten: read-only keeps it for later.
+  assert.equal(a.outbox().length, 1);
+  assert.equal(a.sync.snapshot().state, 'read-only');
+  a.refuse = () => undefined;
+  a.sync.status.state = 'synced';
+  await drained(a);
+  assert.equal(api.records.get(caseId(1)).status, 'handoff');
+});
+
+test('sign-out sends a hand-off already waiting in the outbox', async (t) => {
+  const api = server();
+  api.add(caseId(1));
+  const a = await mac(t, api, { id: '1' });
+  await a.open();
+  await run(a, caseId(1));
+  await until(() => a.turns.length === 1, 'the run chat');
+  a.offline = true;
+  await a.turns[0].finish(done);
+  await until(() => !a.queue.active() && a.outbox().length === 1, 'queued');
+  a.offline = false;
+  const order = [];
+  const accounts = accountService(order, () =>
+    a.queue.signOut(async () => {
+      await a.sync.sync();
+      await a.sync.sync();
+      order.push(`sent: ${api.records.get(caseId(1)).status}`);
+    }),
+  );
+  await accounts.signOut();
+  assert.deepEqual(order.slice(0, 2), ['sent: handoff', 'token removed']);
 });

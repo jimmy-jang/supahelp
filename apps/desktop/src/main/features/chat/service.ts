@@ -19,7 +19,7 @@ type ChatProvider = {
   open(
     options?: ChatOptions,
     chatId?: string,
-    run?: { handOff(h: Handoff): Promise<void> },
+    run?: { handOff(h: Handoff): Promise<void>; ownerRevision?: number },
   ): ChatSession;
   cancelTools?(chatId: string): void;
   caseForChat?(chatId: string): string | undefined;
@@ -331,6 +331,8 @@ export class ChatService {
     options: ChatOptions;
     caseId: string;
     handOff(h: Handoff): Promise<void>;
+    // A team run's owner revision; its case writes carry it (T20).
+    ownerRevision?: number;
     // Each tool call the model starts.
     step?(server: string, tool: string): void;
   }): { id: string; done: Promise<void> } {
@@ -356,7 +358,12 @@ export class ChatService {
     };
     let session: ChatSession | undefined;
     try {
-      session = this.provider.open(options, id, { handOff: input.handOff });
+      session = this.provider.open(options, id, {
+        handOff: input.handOff,
+        ...(input.ownerRevision === undefined
+          ? {}
+          : { ownerRevision: input.ownerRevision }),
+      });
       // A team case links through the chat itself, so it must exist first.
       this.chats.set(id, chat);
       this.provider.linkCase(id, input.caseId);

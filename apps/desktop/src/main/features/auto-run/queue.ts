@@ -21,7 +21,12 @@ const authority = (c: CaseRecord) =>
 type Deps = {
   cases: Pick<
     CaseService,
-    'read' | 'setRunStatus' | 'runCases' | 'releaseRuns' | 'resume'
+    | 'read'
+    | 'setRunStatus'
+    | 'runCases'
+    | 'releaseRuns'
+    | 'resume'
+    | 'runStatusWaiting'
   >;
   runOne: (caseId: string, signal: AbortSignal) => Promise<RunResult>;
   // Why a queued case cannot start yet; undefined when it can.
@@ -158,7 +163,25 @@ export class RunQueue {
     void this.deps.cases
       .runCases(op)
       .then((ids) => {
-        if (this.context === context) for (const id of ids) this.enqueue(id);
+        if (this.context !== context) return;
+        // Running here with no run live or starting, and no hand-off waiting:
+        // a lost `running` reply, a failed last write, or a run from before a
+        // switch. It hands off as recover() does.
+        const stranded = ids.filter((id) => {
+          if (this.live.has(id)) return false;
+          try {
+            return this.deps.cases.read(id, op).status === 'running';
+          } catch {
+            return false;
+          }
+        });
+        this.deps.cases.releaseRuns(
+          stranded,
+          (c) => stoppedHandoff(c, 'stopped', 'Supahelp closed during the run'),
+          false,
+          context,
+        );
+        for (const id of ids) if (!stranded.includes(id)) this.enqueue(id);
       })
       .catch(() => {});
   }
@@ -170,7 +193,11 @@ export class RunQueue {
   signOut(flush: () => Promise<unknown>): Promise<void> {
     // A second sign-out click waits for the same release.
     if (this.releasing) return this.releasing;
-    if (this.context?.context.kind !== 'team' || !this.live.size)
+    const context = this.context;
+    if (
+      context?.context.kind !== 'team' ||
+      (!this.live.size && !this.deps.cases.runStatusWaiting(context))
+    )
       return Promise.resolve();
     let cancel = () => {};
     const releasing = Promise.race<void>([

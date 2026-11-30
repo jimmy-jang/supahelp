@@ -226,6 +226,10 @@ export class Runner {
         text: runPrompt(c, ref),
         options: { selection },
         caseId,
+        // A team run's notes are refused once the owner changed (T20).
+        ...(op.context.context.kind === 'team'
+          ? { ownerRevision: c.ownerRevision ?? 0 }
+          : {}),
         // Only the first hand-off counts.
         handOff: async (h) => {
           if (!signal.aborted && !stop) given ??= h;
