@@ -149,7 +149,8 @@ export function CasePanel({
       { team: true, available: autoRun, canWrite: canEdit, me: myId ?? '' },
     );
   const assignable = !!handOff && !actions?.assigning;
-  // The server refuses hand-off and bring-in on a dismissed team case.
+  // The server refuses every change of owner, status or resolution on a
+  // dismissed team case.
   const closed =
     shared && (record.workflowStatus ?? record.status) === 'dismissed';
   // T15: the owner picking themselves stops a queued, running or paused run.
@@ -334,7 +335,7 @@ export function CasePanel({
       <dl className="m-0 mb-1.5 grid grid-cols-[96px_1fr] gap-x-3 gap-y-1.5 border-b border-line pb-4">
         <Field label="Status">
           {/* A running case's status belongs to the run: no picker. */}
-          {workflowStatus === 'running' ? (
+          {workflowStatus === 'running' || closed ? (
             <StatusPill status={workflowStatus} />
           ) : (
             <CaseLookup
@@ -584,7 +585,7 @@ export function CasePanel({
           <span className="text-meta text-ink-2">{updatedAt || d.updated}</span>
         </Field>
       </dl>
-      {resolveControls}
+      {!closed && resolveControls}
 
       {SECTIONS.map(([key, title], i) => {
         const s = d.sections[key];

@@ -32,8 +32,9 @@ export const assignedNew = (
   c.status === 'new' && !!c.fromSource && !!c.ownerId && c.ownerId !== 'local';
 
 // Only a source case is ever locked (D1). Without Auto run it is a case like
-// any other, except while a run still holds it. Main and the renderer share
-// the rule.
+// any other, except while a run still holds it, or once a team dismissed it:
+// the server takes no more changes to that. Main and the renderer share the
+// rule.
 export function composerState(
   c: Pick<CaseRecord, 'status' | 'fromSource'> &
     Partial<Pick<CaseRecord, 'ownerId'>>,
@@ -42,6 +43,13 @@ export function composerState(
   locked: boolean;
   reason?: string;
 } {
+  if (
+    c.fromSource &&
+    c.status === 'dismissed' &&
+    !!c.ownerId &&
+    c.ownerId !== 'local'
+  )
+    return { locked: true, reason: 'This case was dismissed.' };
   const reason =
     c.fromSource && !assignedNew(c) && (autoRun || c.status === 'running')
       ? LOCKS[c.status]

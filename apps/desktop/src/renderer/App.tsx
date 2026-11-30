@@ -1242,15 +1242,17 @@ export function App() {
               <Thread
                 documentControls={
                   <>
-                    {realCase && reviewedDraft && (
-                      <ResolutionReview
-                        key={`${reviewedDraft.id}/${reviewedDraft.version}`}
-                        kase={realCase}
-                        draft={reviewedDraft}
-                        chat={realChat}
-                        documents={documents}
-                      />
-                    )}
+                    {realCase &&
+                      reviewedDraft &&
+                      !(team && realCase.status === 'dismissed') && (
+                        <ResolutionReview
+                          key={`${reviewedDraft.id}/${reviewedDraft.version}`}
+                          kase={realCase}
+                          draft={reviewedDraft}
+                          chat={realChat}
+                          documents={documents}
+                        />
+                      )}
                     {realChat.fileApproval && (
                       <FileApprovalCard
                         key={realChat.fileApproval.requestId}

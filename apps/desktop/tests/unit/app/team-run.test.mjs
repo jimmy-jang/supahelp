@@ -364,3 +364,26 @@ test('team insights rows per person', () => {
     ],
   );
 });
+
+test('a dismissed team case is read-only for everyone', () => {
+  const dismissed = record('dismissed');
+  for (const runsOn of [true, false]) {
+    // Main's rule (openToChat, cases:resume): the same function.
+    assert.deepEqual(composerState(dismissed, runsOn), {
+      locked: true,
+      reason: 'This case was dismissed.',
+    });
+    // Personal is as before.
+    assert.deepEqual(
+      composerState(record('dismissed', { ownerId: 'local' }), runsOn),
+      { locked: false },
+    );
+    for (const me of ['sam', 'priya']) {
+      const who = { team: true, me, runsOn, canWrite: true };
+      assert.ok(lockReason(dismissed, who));
+      const opened = openOnCard(dismissed, [], who);
+      assert.equal(opened.stays, true);
+      assert.equal(opened.canContinue, false);
+    }
+  }
+});
