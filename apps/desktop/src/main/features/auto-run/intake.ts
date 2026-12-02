@@ -1,7 +1,6 @@
 import type { ContextStamp } from '../../../contracts/accounts';
 import { formatRequestKey } from '@supahelp/contracts/auto-run';
 import {
-  isTeamSourceKind,
   mailProvider,
   type AutoRunSource,
   type MailSource,
@@ -236,8 +235,6 @@ export class Intake {
   ): Promise<boolean | undefined> {
     if (!this.deps.available()) return false;
     const base = this.deps.op();
-    if (base.context.context.kind === 'team' && !isTeamSourceKind(loop.kind))
-      return false;
     const op = { ...base, signal: AbortSignal.any([base.signal, life]) };
     // Throws during an account switch, so settings are read only when they
     // belong to the same workspace as `op`.
@@ -344,13 +341,16 @@ export class Intake {
     check: () => void,
   ) {
     const { cases, connections } = this.deps;
+    const team = op.context.context.kind === 'team';
     const since = source.since ?? now;
     const saved =
       cursor === undefined
         ? { since, checked: since }
-        : (JSON.parse(cursor) as { since: number; checked: number });
+        : team
+          ? { since, checked: Date.parse(cursor) }
+          : (JSON.parse(cursor) as { since: number; checked: number });
     if (now <= saved.checked) {
-      if (cursor === undefined)
+      if (!team && cursor === undefined)
         await cases.setCursor(key, JSON.stringify(saved), op);
       return;
     }
@@ -401,7 +401,13 @@ export class Intake {
       }
     } while (page);
     check();
-    await cases.setCursor(key, JSON.stringify({ ...saved, checked: now }), op);
+    await cases.setCursor(
+      key,
+      team
+        ? new Date(now).toISOString()
+        : JSON.stringify({ ...saved, checked: now }),
+      op,
+    );
   }
 
   // A ticket is new when its view has not shown it before, whatever its dates.

@@ -90,7 +90,7 @@ export type TeamAutoRun = {
   ownerName: string;
 };
 // GET /v1/workspaces/:id/auto-run/cursors?source=<source key>. The source key
-// is `zd:<site>:view:<id>` or `sl:<team>:<channel>`.
+// is `zd:<site>:view:<id>`, `sl:<team>:<channel>` or `<mail-source-kind>:<mailbox>:<folder-id>`.
 export type AutoRunProgress = {
   source: string;
   // Null until a first poll stores one. For a Zendesk view it is a server time.

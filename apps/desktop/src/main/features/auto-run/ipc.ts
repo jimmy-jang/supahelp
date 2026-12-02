@@ -2,7 +2,6 @@ import { parseRequestKey } from '@supahelp/contracts/auto-run';
 import type { BrowserWindow, IpcMain } from 'electron';
 import type { ContextStamp } from '../../../contracts/accounts';
 import {
-  isTeamSourceKind,
   mailProvider,
   type AutoRunSnapshot,
   type MailSource,
@@ -89,9 +88,9 @@ const messages: Record<string, string> = {
   'outlook-disconnected':
     'Connect the Outlook mailbox in Settings → Connections.',
   'gmail-labels-unavailable':
-    'Gmail labels could not be listed. Try again or check your connection.',
+    'Gmail labels could not be listed. Try again or check the connection.',
   'outlook-folders-unavailable':
-    'Outlook folders could not be listed. Try again or check your connection.',
+    'Outlook folders could not be listed. Try again or check the connection.',
 };
 // A case code ('case-changed', 'unknown-case' …) keeps its public message.
 const caseMessage = (error: unknown) => {
@@ -317,7 +316,7 @@ export function registerAutoRunIpc(
       if (removed.length) await deps.forget(removed);
       return snapshot();
     },
-    'source-options': async (input, guard, context) => {
+    'source-options': async (input, guard) => {
       const { kind } = plain(input, ['kind']);
       if (
         kind !== 'zendesk-view' &&
@@ -325,8 +324,6 @@ export function registerAutoRunIpc(
         kind !== 'gmail-label' &&
         kind !== 'outlook-folder'
       )
-        throw Error('invalid-input');
-      if (context.context.kind === 'team' && !isTeamSourceKind(kind))
         throw Error('invalid-input');
       // A person's click, so a cancel stops it; Slack ends with IDs instead.
       const cancel = deps.cases.operationSignal();

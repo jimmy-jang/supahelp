@@ -653,7 +653,7 @@ test('a team whose server has not turned Auto run on sees available false and ca
   assert.equal(rows.size, 0);
 });
 
-test('an enabled team refuses mail sources before listing folders or sending settings', async (t) => {
+test('an enabled team can list Gmail labels and Outlook folders', async (t) => {
   const model = { provider: 'claude', model: 'opus' };
   const { call, state } = ipc(t, {
     kind: 'team',
@@ -662,24 +662,29 @@ test('an enabled team refuses mail sources before listing folders or sending set
       canEdit: true,
       ownerName: 'Sam',
     },
+    connections: {
+      mailFolders: async (provider) => [
+        {
+          id: 'inbox',
+          name: 'Inbox',
+          target: { key: provider, address: 'mailbox@example.test' },
+        },
+      ],
+    },
   });
   await state.refresh();
-  assert.equal((await call('get')).value.available, true);
-  for (const kind of ['gmail-label', 'outlook-folder']) {
-    assert.equal(
-      (await call('source-options', { kind })).error,
-      'invalid-input',
-    );
-    const source = {
+  for (const [kind, mailbox] of [
+    ['gmail-label', 'gmail'],
+    ['outlook-folder', 'outlook'],
+  ]) {
+    const result = await call('source-options', { kind });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.value[0].source, {
       kind,
-      mailbox: 'a'.repeat(64),
+      mailbox,
       id: 'inbox',
       name: 'Inbox',
-    };
-    assert.equal(
-      (await call('save', { model, sources: [source], version: 0 })).error,
-      'invalid-input',
-    );
+    });
   }
 });
 

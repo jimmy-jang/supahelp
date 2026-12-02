@@ -21,9 +21,6 @@ export type {
   TeamInsights,
 } from '@supahelp/contracts/auto-run';
 
-export const isTeamSourceKind = (kind: AutoRunSource['kind']) =>
-  kind === 'zendesk-view' || kind === 'slack-channel';
-
 export const mailProvider = (kind: 'gmail-label' | 'outlook-folder') =>
   kind === 'gmail-label' ? 'gmail' : 'outlook';
 

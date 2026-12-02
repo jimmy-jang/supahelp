@@ -147,7 +147,6 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
   if (state && !readOnly && view.page === 'browse')
     return (
       <SourceBrowser
-        team={team}
         settings={state.settings}
         linkOf={linkOf}
         notice={notice}

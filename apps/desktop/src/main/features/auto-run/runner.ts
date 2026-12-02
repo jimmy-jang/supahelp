@@ -194,6 +194,7 @@ export class Runner {
       )
         return `${name} source removed from Auto run`;
       if (
+        op.context.context.kind === 'personal' &&
         !deps.connections
           .mailTargets(ref.kind)
           .some((target) => target.key === ref.mailbox)

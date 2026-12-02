@@ -315,9 +315,13 @@ export class CaseService {
     if (this.context().context.kind === 'team')
       return {
         revision: this.revision,
-        cases: (this.team?.sync.cases() ?? []).map((c) =>
-          shown(this.withChats(c)),
-        ),
+        cases: (this.team?.sync.cases() ?? []).map((c) => {
+          const ref = parseRequestKey(c.requestKey);
+          const record = this.withChats(c);
+          if (ref?.kind === 'gmail' || ref?.kind === 'outlook')
+            record.mailSource = ref.kind;
+          return shown(record);
+        }),
       };
     return {
       revision: this.revision,

@@ -292,6 +292,9 @@ function mac(
   m.slack = slack
     ? { team: 'T01ABCDE', user: 'U0CONNECTED', channels: ['C1234567'] }
     : undefined;
+  m.now = Date.now;
+  m.mailbox = 'a'.repeat(64);
+  m.mail = [];
   m.intake = new Intake({
     cases: m.cases,
     settings: m.settings,
@@ -309,6 +312,10 @@ function mac(
     connections: {
       status: async () => {},
       slackSource: () => m.slack,
+      mailTargets: () => [{ key: m.mailbox }],
+      mailPage: async (_provider, _mailbox, _folder, { after }) => ({
+        messages: m.mail.filter((message) => message.receivedAt > after),
+      }),
       readForIntake: async (_id, _name, args) => {
         const body = {
           ok: true,
@@ -321,7 +328,7 @@ function mac(
       },
     },
     available: () => m.state.available(),
-    now: () => Date.now(),
+    now: () => m.now(),
     setTimer: (run) => {
       const timer = { run };
       m.timers.push(timer);
@@ -472,6 +479,46 @@ test('shared cursor prevents re-importing after another Mac polled', async (t) =
   await b.ready();
   await b.poll();
   assert.equal(api.creates().length, 1);
+});
+
+test('team email imports masked text and saves shared progress', async (t) => {
+  const api = server();
+  const a = mac(t, api, { id: '1' });
+  const b = mac(t, api, { id: '2' });
+  const checked = Date.now();
+  a.now = () => checked;
+  b.now = () => checked + 1000;
+  const since = checked - 10_000;
+  api.settings.sources = [
+    {
+      kind: 'gmail-label',
+      mailbox: a.mailbox,
+      id: 'INBOX',
+      name: 'Inbox',
+      since,
+    },
+  ];
+  a.mail = b.mail = [
+    {
+      id: 'message',
+      receivedAt: since + 1000,
+      subject: 'Billing request',
+      text: 'Reply to person@example.test',
+    },
+  ];
+  await a.ready();
+  await b.ready();
+  await a.poll();
+  assert.equal(api.cases.length, 1);
+  assert.equal(createsOf(api)[0].requestKey, `gmail:${a.mailbox}:message`);
+  assert.doesNotMatch(createsOf(api)[0].requestText, /person@example\.test/);
+  assert.ok(
+    Date.parse(api.cursors.get(`gmail-label:${a.mailbox}:INBOX`)) >= since,
+  );
+  await b.poll();
+  // The second Mac rechecks the overlap for late-indexed messages.
+  assert.equal(createsOf(api)[1].requestKey, createsOf(api)[0].requestKey);
+  assert.equal(api.cases.length, 1);
 });
 
 test('a Mac with no Slack connection skips Slack sources', async (t) => {

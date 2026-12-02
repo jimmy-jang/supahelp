@@ -7,7 +7,6 @@ import type {
   ContextStamp,
 } from '../../../contracts/accounts';
 import {
-  isTeamSourceKind,
   sourceKey,
   type AutoRunSettings,
 } from '../../../contracts/auto-run.ts';
@@ -95,8 +94,6 @@ export class AutoRunState {
   /** PUT; the server checks the role and the version. */
   async save(settings: AutoRunSettings) {
     const { context } = this.deps.snapshot();
-    if (settings.sources.some((s) => !isTeamSourceKind(s.kind)))
-      throw Error('invalid-input');
     if (!this.team()) throw Error('unavailable');
     let value: TeamAutoRun;
     try {
@@ -138,8 +135,6 @@ function checkedTeamAutoRun(input: TeamAutoRun): TeamAutoRun {
   )
     throw Error('invalid-input');
   const settings = checkedAutoRunSettings(input.settings);
-  if (settings.sources.some((s) => !isTeamSourceKind(s.kind)))
-    throw Error('invalid-input');
   return {
     settings,
     canEdit: input.canEdit,
