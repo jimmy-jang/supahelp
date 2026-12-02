@@ -67,6 +67,19 @@ export const forYouFirst = <T extends { recipientId?: string }>(
       ]
     : entries;
 
+// Which rows the "Where it stands" box shows, in order. Empty = no box.
+export function standRows(s: {
+  summary?: boolean;
+  next?: boolean;
+  notDone?: string[];
+}) {
+  const rows: ('summary' | 'next' | 'notDone')[] = [];
+  if (s.summary) rows.push('summary');
+  if (s.next) rows.push('next');
+  if (s.notDone?.length) rows.push('notDone');
+  return rows;
+}
+
 export const sectionTitle = (key: SectionKey) =>
   SECTIONS.find(([k]) => k === key)![1];
 

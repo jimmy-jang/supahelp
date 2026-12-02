@@ -5,6 +5,7 @@ import {
   caseMarkdown,
   forYouFirst,
   groupFindings,
+  standRows,
   undoChange,
 } from '../src/renderer/features/cases/caseDoc.ts';
 
@@ -149,6 +150,19 @@ test('forYouFirst moves questions for me to the top, stable', () => {
     forYouFirst(q, undefined).map((x) => x.id),
     ['a', 'b', 'c'],
   );
+});
+
+test('standRows is empty when the case has no summary, next step or hand-off', () => {
+  assert.deepEqual(standRows({}), []);
+  assert.deepEqual(standRows({ notDone: [] }), []);
+});
+
+test('standRows keeps summary, next, notDone order', () => {
+  assert.deepEqual(standRows({ notDone: ['A'], summary: true, next: true }), [
+    'summary',
+    'next',
+    'notDone',
+  ]);
 });
 
 test('empty sections are left out of the Markdown', () => {

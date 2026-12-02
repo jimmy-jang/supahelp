@@ -1,6 +1,6 @@
 import { localName } from '../accounts/snapshots';
 import { MANUAL_CASE_STATUSES } from '@supahelp/contracts/cases';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { sharedCaseLink } from '../../../contracts/case-links';
 import {
   assignedNew,
@@ -17,6 +17,7 @@ import { member, members } from '../../fixtures/team';
 import { useAccount } from '../accounts/AccountProvider';
 import { QuestionControls } from '../collaboration/QuestionControls';
 import { caseMarkdown, SECTIONS, sectionTitle } from './caseDoc';
+import { WhereItStands } from './WhereItStands';
 import { CaseEntryEditor } from './CaseEntryEditor';
 import { CaseLookup } from './CaseLookup';
 import { claimControls, runInfo, shownStatus, sourceName } from './casesModel';
@@ -256,6 +257,301 @@ export function CasePanel({
   const empty = SECTIONS.filter(([k]) => !shown(k)).map(([k]) => k);
   const fresh = (id: string) => d.fresh.includes(id);
 
+  const metaStatus = (
+    <>
+      {/* A running case's status belongs to the run: no picker. */}
+      {workflowStatus === 'running' || closed ? (
+        <StatusPill status={workflowStatus} />
+      ) : (
+        <CaseLookup
+          property="Status"
+          value={<StatusPill status={workflowStatus} />}
+          actions={
+            shared && workflowStatus !== 'done' && record.ownerId !== myId ? (
+              <p className="m-0 px-2 py-1 text-meta text-ink-3">
+                The case owner can change its status.
+              </p>
+            ) : undefined
+          }
+          items={(canSetStatus
+            ? // `new` is an unclaimed source request; nothing moves back to it.
+              MANUAL_CASE_STATUSES.filter((s) => s !== 'new')
+            : [workflowStatus]
+          ).map((status) => ({
+            id: status,
+            search: STATUS[status].label,
+            content: (
+              <>
+                <StatusPill status={status} />
+                {status === workflowStatus && (
+                  <span className="text-meta text-ink-3">Current status</span>
+                )}
+              </>
+            ),
+            select:
+              canSetStatus && status !== workflowStatus
+                ? () => void actions.setStatus(kase.id, status)
+                : undefined,
+          }))}
+        />
+      )}
+      {workflowStatus !== kase.status && <StatusPill status={kase.status} />}
+    </>
+  );
+  const metaCustomer = (
+    <>
+      {record?.workspaceId === 'personal' ? (
+        <CaseCustomer
+          key={snapshot.context.generation}
+          caseId={record.id}
+          fromSource={!!record.fromSource}
+          fallback={{ name: d.customer.name, reference: d.customer.id }}
+          confirmed={d.customer.confirmed && <ConfirmedCustomer />}
+        />
+      ) : (
+        <>
+          <CustomerValue
+            customer={{ name: d.customer.name, reference: d.customer.id }}
+          />
+          {d.customer.confirmed && <ConfirmedCustomer />}
+        </>
+      )}
+    </>
+  );
+  const metaTicket = (
+    <>
+      <CaseLookup
+        property="Ticket"
+        value={
+          kase.ticket || d.issue ? (
+            <Mono>{[kase.ticket, d.issue].filter(Boolean).join(' · ')}</Mono>
+          ) : (
+            <span className="text-ink-3">None yet</span>
+          )
+        }
+        items={[kase, ...caseLookup.filter((c) => c.id !== kase.id)]
+          .filter((c) => c.ticket || c.doc.issue)
+          .map((c) => {
+            const reference = [c.ticket, c.doc.issue]
+              .filter(Boolean)
+              .join(' · ');
+            return {
+              id: c.id,
+              search: `${reference} ${c.title}`,
+              content: (
+                <>
+                  <Mono>{reference}</Mono>
+                  <span className="truncate text-meta text-ink-3">
+                    {c.title}
+                  </span>
+                </>
+              ),
+              select: c.id === kase.id ? undefined : () => onOpenCase(c.id),
+            };
+          })}
+        empty="No ticket references in this workspace."
+      />
+      {record && ticketSource && !shared && (
+        <button
+          type="button"
+          aria-label={
+            record.mailSource
+              ? `Open ${ticketSource} message`
+              : `Open Zendesk ticket ${kase.ticket.replace(/^ZD\s+/, '')}`
+          }
+          title={`Open in ${ticketSource}`}
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-item text-ink-2 hover:bg-hover"
+          onClick={() => void openSource(record.id)}
+        >
+          <Icon name="ext" size={14} />
+        </button>
+      )}
+      {ticketError && (
+        <span role="alert" className="basis-full text-meta text-bad">
+          {ticketError}
+        </span>
+      )}
+    </>
+  );
+  const metaOwner = (
+    <>
+      {/* Nobody owns a New source request until someone runs it, or,
+              while Auto run is off, assigns it (T14). */}
+      {unclaimed ? (
+        claim && claim.assignNew && canAssign && assignable ? (
+          <CaseLookup
+            property="Owner"
+            value={<span className="text-ink-3">Nobody yet</span>}
+            items={people
+              .filter((p) => p.role !== 'viewer')
+              .map((p) => personItem(named(p), '', () => handOff(p.id)))}
+          />
+        ) : (
+          <span className="text-ink-3">{shared ? 'Nobody yet' : '—'}</span>
+        )
+      ) : closed ? (
+        <PersonValue person={owner} />
+      ) : (
+        <CaseLookup
+          property="Owner"
+          value={<PersonValue person={owner} />}
+          items={[
+            personItem(
+              owner,
+              canStop
+                ? 'Current owner · Select to stop Auto run and keep ownership'
+                : 'Current owner',
+              canStop ? () => handOff!(owner.id) : undefined,
+            ),
+            ...(handOff && !actions?.assigning
+              ? people
+                  .filter(
+                    (p) =>
+                      p.id !== owner.id &&
+                      p.role !== 'viewer' &&
+                      canAssignTo(p.id),
+                  )
+                  .map((p) => personItem(named(p), '', () => handOff(p.id)))
+              : []),
+          ]}
+        />
+      )}
+    </>
+  );
+
+  // One section's entries, edit controls and empty state. `ids` picks and
+  // orders entries (findings groups, questions for you first).
+  const sectionBody = (key: SectionKey, ids?: string[]) => {
+    const s = d.sections[key];
+    const title = sectionTitle(key);
+    const pick = <T extends { id: string }>(all: T[]) =>
+      ids ? ids.flatMap((id) => all.filter((e) => e.id === id)) : all;
+    return (
+      <>
+        {record && actions ? (
+          <>
+            {pick(record.entries.filter((e) => e.section === key)).map((e) => (
+              <div
+                key={e.id}
+                className={`mb-2 rounded-item p-2 ${fresh(e.id) || fresh(key) ? 'bg-sunk' : ''}`}
+              >
+                {e.kind === 'item' ? (
+                  <EntryRow
+                    e={{
+                      id: e.id,
+                      text: e.text,
+                      detail: e.detail,
+                      pill:
+                        key === 'actions' &&
+                        !e.systemOwned &&
+                        e.pill !== 'Proposed'
+                          ? 'Unverified'
+                          : (e.pill ?? ''),
+                      by: author(e, e.authorName ?? person(e.authorId).name),
+                    }}
+                    mono={key === 'findings'}
+                    fresh={false}
+                  />
+                ) : e.kind === 'row' ? (
+                  <dl className="m-0 grid grid-cols-[96px_1fr] gap-x-3">
+                    <dt className="text-meta text-ink-3">{e.label}</dt>
+                    <dd className="m-0 whitespace-pre-wrap">{e.text}</dd>
+                  </dl>
+                ) : (
+                  <p className="m-0 whitespace-pre-wrap">{e.text}</p>
+                )}
+                {shared && key === 'questions' && collaboration && (
+                  <QuestionControls
+                    caseId={record.id}
+                    entry={e}
+                    collaboration={collaboration}
+                  />
+                )}
+                <div className="mt-1 flex items-center gap-2 text-meta text-ink-3">
+                  {e.kind !== 'item' && e.detail && <span>{e.detail}</span>}
+                  {e.kind !== 'item' && (
+                    <span>{author(e, e.authorName ?? e.authorId)}</span>
+                  )}
+                  {canEdit &&
+                    !e.systemOwned &&
+                    key !== 'resolution' &&
+                    !(key === 'actions' && e.pill !== 'Proposed') && (
+                      <button
+                        type="button"
+                        aria-label={`Edit entry ${e.id}`}
+                        className="rounded-chip px-1 text-ink-2 hover:bg-hover"
+                        onClick={() => setEditor({ section: key, entry: e })}
+                      >
+                        Edit
+                      </button>
+                    )}
+                  {e.systemOwned && key !== 'resolution' && (
+                    <span>Protected result</span>
+                  )}
+                </div>
+              </div>
+            ))}
+            {key === 'resolution' && draftResolution && (
+              <div className="mb-2 rounded-item bg-sunk p-2">
+                <p className="m-0 whitespace-pre-wrap">{draftResolution}</p>
+                <div className="mt-1 text-meta text-ink-3">
+                  Draft · Confirm Resolve above to add it to the case.
+                </div>
+              </div>
+            )}
+            {canEdit && key !== 'resolution' && (
+              <button
+                type="button"
+                aria-label={`Add entry to ${title}`}
+                className="inline-flex items-center gap-1 rounded-item px-2 py-1 text-meta text-ink-2 hover:bg-hover"
+                onClick={() => setEditor({ section: key })}
+              >
+                <Icon name="plus" size={13} /> Add entry
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            {!s && (
+              <p className="m-0 text-ink-3">
+                {kase.example
+                  ? 'Empty. Ask the AI in the chat to fill it in.'
+                  : 'Empty for now.'}
+              </p>
+            )}
+            {s?.text && (
+              <p
+                className={`m-0 mb-1 rounded-item ${fresh(key) ? '-mx-2 bg-sunk px-2 py-1.5' : ''}`}
+              >
+                {s.text}
+              </p>
+            )}
+            {s?.rows && (
+              <dl
+                className={`m-0 grid grid-cols-[96px_1fr] gap-x-3 gap-y-[3px] rounded-item ${fresh(key) ? '-mx-2 bg-sunk px-2 py-1.5' : ''}`}
+              >
+                {s.rows.map(([k, v]) => (
+                  <div key={k} className="contents">
+                    <dt className="text-meta text-ink-3">{k}</dt>
+                    <dd className="m-0">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {pick(s?.entries ?? []).map((e) => (
+              <EntryRow
+                key={e.id}
+                e={e}
+                mono={key === 'findings'}
+                fresh={fresh(e.id) || fresh(key)}
+              />
+            ))}
+          </>
+        )}
+      </>
+    );
+  };
+
   return (
     <DocPanel
       label={`Case #${kase.number}`}
@@ -343,95 +639,47 @@ export function CasePanel({
           {actions.error}
         </p>
       )}
-      <dl className="m-0 mb-1.5 grid grid-cols-[96px_1fr] gap-x-3 gap-y-1.5 border-b border-line pb-4">
-        <Field label="Status">
-          {/* A running case's status belongs to the run: no picker. */}
-          {workflowStatus === 'running' || closed ? (
-            <StatusPill status={workflowStatus} />
-          ) : (
-            <CaseLookup
-              property="Status"
-              value={<StatusPill status={workflowStatus} />}
-              actions={
-                shared &&
-                workflowStatus !== 'done' &&
-                record.ownerId !== myId ? (
-                  <p className="m-0 px-2 py-1 text-meta text-ink-3">
-                    The case owner can change its status.
-                  </p>
-                ) : undefined
-              }
-              items={(canSetStatus
-                ? // `new` is an unclaimed source request; nothing moves back to it.
-                  MANUAL_CASE_STATUSES.filter((s) => s !== 'new')
-                : [workflowStatus]
-              ).map((status) => ({
-                id: status,
-                search: STATUS[status].label,
-                content: (
-                  <>
-                    <StatusPill status={status} />
-                    {status === workflowStatus && (
-                      <span className="text-meta text-ink-3">
-                        Current status
-                      </span>
-                    )}
-                  </>
-                ),
-                select:
-                  canSetStatus && status !== workflowStatus
-                    ? () => void actions.setStatus(kase.id, status)
-                    : undefined,
-              }))}
-            />
-          )}
-          {workflowStatus !== kase.status && (
-            <StatusPill status={kase.status} />
-          )}
-        </Field>
-        <Field label="Owner">
-          {/* Nobody owns a New source request until someone runs it, or,
-              while Auto run is off, assigns it (T14). */}
-          {unclaimed ? (
-            claim && claim.assignNew && canAssign && assignable ? (
-              <CaseLookup
-                property="Owner"
-                value={<span className="text-ink-3">Nobody yet</span>}
-                items={people
-                  .filter((p) => p.role !== 'viewer')
-                  .map((p) => personItem(named(p), '', () => handOff(p.id)))}
-              />
-            ) : (
-              <span className="text-ink-3">{shared ? 'Nobody yet' : '—'}</span>
-            )
-          ) : closed ? (
-            <PersonValue person={owner} />
-          ) : (
-            <CaseLookup
-              property="Owner"
-              value={<PersonValue person={owner} />}
-              items={[
-                personItem(
-                  owner,
-                  canStop
-                    ? 'Current owner · Select to stop Auto run and keep ownership'
-                    : 'Current owner',
-                  canStop ? () => handOff!(owner.id) : undefined,
-                ),
-                ...(handOff && !actions?.assigning
-                  ? people
-                      .filter(
-                        (p) =>
-                          p.id !== owner.id &&
-                          p.role !== 'viewer' &&
-                          canAssignTo(p.id),
-                      )
-                      .map((p) => personItem(named(p), '', () => handOff(p.id)))
-                  : []),
-              ]}
-            />
-          )}
-        </Field>
+      <div
+        role="group"
+        aria-label="Case properties"
+        className="-mx-1.5 mb-3.5 flex flex-wrap items-center gap-y-1 text-[12.5px]"
+      >
+        {[
+          metaStatus,
+          metaCustomer,
+          (kase.ticket || d.issue || ticketError) && metaTicket,
+          // A personal case is always yours: no Owner (spec).
+          (shared || !record) && metaOwner,
+        ]
+          .filter(Boolean)
+          .map((node, i) => (
+            <Fragment key={i}>
+              {i > 0 && (
+                <span aria-hidden="true" className="px-px text-ink-3">
+                  ·
+                </span>
+              )}
+              <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 px-1.5">
+                {node}
+              </span>
+            </Fragment>
+          ))}
+      </div>
+      <WhereItStands
+        summary={shown('summary') && sectionBody('summary')}
+        next={shown('next') && sectionBody('next')}
+        notDone={record?.handoff?.notDone}
+        notDoneAt={
+          record?.runStartedAt
+            ? new Date(record.runStartedAt).toLocaleTimeString([], {
+                hour: 'numeric',
+                minute: '2-digit',
+              })
+            : undefined
+        }
+      />
+      {!closed && resolveControls}
+      <dl className="m-0 mt-4 grid grid-cols-[96px_1fr] gap-x-3 gap-y-1.5">
         {record?.fromSource && (
           <Field label="Run">
             {runInfo(record, shared) === 'Not run' ? (
@@ -478,79 +726,6 @@ export function CasePanel({
             ]}
             empty="No contributors available."
           />
-        </Field>
-        <Field label="Customer">
-          {record?.workspaceId === 'personal' ? (
-            <CaseCustomer
-              key={snapshot.context.generation}
-              caseId={record.id}
-              fromSource={!!record.fromSource}
-              fallback={{ name: d.customer.name, reference: d.customer.id }}
-              confirmed={d.customer.confirmed && <ConfirmedCustomer />}
-            />
-          ) : (
-            <>
-              <CustomerValue
-                customer={{ name: d.customer.name, reference: d.customer.id }}
-              />
-              {d.customer.confirmed && <ConfirmedCustomer />}
-            </>
-          )}
-        </Field>
-        <Field label="Ticket">
-          <CaseLookup
-            property="Ticket"
-            value={
-              kase.ticket || d.issue ? (
-                <Mono>
-                  {[kase.ticket, d.issue].filter(Boolean).join(' · ')}
-                </Mono>
-              ) : (
-                <span className="text-ink-3">None yet</span>
-              )
-            }
-            items={[kase, ...caseLookup.filter((c) => c.id !== kase.id)]
-              .filter((c) => c.ticket || c.doc.issue)
-              .map((c) => {
-                const reference = [c.ticket, c.doc.issue]
-                  .filter(Boolean)
-                  .join(' · ');
-                return {
-                  id: c.id,
-                  search: `${reference} ${c.title}`,
-                  content: (
-                    <>
-                      <Mono>{reference}</Mono>
-                      <span className="truncate text-meta text-ink-3">
-                        {c.title}
-                      </span>
-                    </>
-                  ),
-                  select: c.id === kase.id ? undefined : () => onOpenCase(c.id),
-                };
-              })}
-            empty="No ticket references in this workspace."
-          />
-          {record && ticketSource && !shared && (
-            <button
-              type="button"
-              aria-label={
-                record.mailSource
-                  ? `Open ${ticketSource} message`
-                  : `Open Zendesk ticket ${kase.ticket.replace(/^ZD\s+/, '')}`
-              }
-              title={`Open in ${ticketSource}`}
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded-item text-ink-2 hover:bg-hover"
-              onClick={() => void openSource(record.id)}
-            >
-              <Icon name="ext" size={14} />
-            </button>
-          )}
-          {ticketError && (
-            <span role="alert" className="basis-full text-meta text-bad">
-              {ticketError}
-            </span>
-          )}
         </Field>
         <Field label="Playbook">
           <CaseLookup
@@ -600,145 +775,15 @@ export function CasePanel({
           <span className="text-meta text-ink-2">{updatedAt || d.updated}</span>
         </Field>
       </dl>
-      {!closed && resolveControls}
 
-      {SECTIONS.map(([key, title], i) => {
-        const s = d.sections[key];
-        if (!shown(key)) return null;
-        return (
-          <DocSection key={key} id={`case-sec-${key}`} n={i + 1} title={title}>
-            {record && actions ? (
-              <>
-                {record.entries
-                  .filter((e) => e.section === key)
-                  .map((e) => (
-                    <div
-                      key={e.id}
-                      className={`mb-2 rounded-item p-2 ${fresh(e.id) || fresh(key) ? 'bg-sunk' : ''}`}
-                    >
-                      {e.kind === 'item' ? (
-                        <EntryRow
-                          e={{
-                            id: e.id,
-                            text: e.text,
-                            detail: e.detail,
-                            pill:
-                              key === 'actions' &&
-                              !e.systemOwned &&
-                              e.pill !== 'Proposed'
-                                ? 'Unverified'
-                                : (e.pill ?? ''),
-                            by: author(
-                              e,
-                              e.authorName ?? person(e.authorId).name,
-                            ),
-                          }}
-                          mono={key === 'findings'}
-                          fresh={false}
-                        />
-                      ) : e.kind === 'row' ? (
-                        <dl className="m-0 grid grid-cols-[96px_1fr] gap-x-3">
-                          <dt className="text-meta text-ink-3">{e.label}</dt>
-                          <dd className="m-0 whitespace-pre-wrap">{e.text}</dd>
-                        </dl>
-                      ) : (
-                        <p className="m-0 whitespace-pre-wrap">{e.text}</p>
-                      )}
-                      {shared && key === 'questions' && collaboration && (
-                        <QuestionControls
-                          caseId={record.id}
-                          entry={e}
-                          collaboration={collaboration}
-                        />
-                      )}
-                      <div className="mt-1 flex items-center gap-2 text-meta text-ink-3">
-                        {e.kind !== 'item' && e.detail && (
-                          <span>{e.detail}</span>
-                        )}
-                        {e.kind !== 'item' && (
-                          <span>{author(e, e.authorName ?? e.authorId)}</span>
-                        )}
-                        {canEdit &&
-                          !e.systemOwned &&
-                          key !== 'resolution' &&
-                          !(key === 'actions' && e.pill !== 'Proposed') && (
-                            <button
-                              type="button"
-                              aria-label={`Edit entry ${e.id}`}
-                              className="rounded-chip px-1 text-ink-2 hover:bg-hover"
-                              onClick={() =>
-                                setEditor({ section: key, entry: e })
-                              }
-                            >
-                              Edit
-                            </button>
-                          )}
-                        {e.systemOwned && key !== 'resolution' && (
-                          <span>Protected result</span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                {key === 'resolution' && draftResolution && (
-                  <div className="mb-2 rounded-item bg-sunk p-2">
-                    <p className="m-0 whitespace-pre-wrap">{draftResolution}</p>
-                    <div className="mt-1 text-meta text-ink-3">
-                      Draft · Confirm Resolve above to add it to the case.
-                    </div>
-                  </div>
-                )}
-                {canEdit && key !== 'resolution' && (
-                  <button
-                    type="button"
-                    aria-label={`Add entry to ${title}`}
-                    className="inline-flex items-center gap-1 rounded-item px-2 py-1 text-meta text-ink-2 hover:bg-hover"
-                    onClick={() => setEditor({ section: key })}
-                  >
-                    <Icon name="plus" size={13} /> Add entry
-                  </button>
-                )}
-              </>
-            ) : (
-              <>
-                {!s && (
-                  <p className="m-0 text-ink-3">
-                    {kase.example
-                      ? 'Empty. Ask the AI in the chat to fill it in.'
-                      : 'Empty for now.'}
-                  </p>
-                )}
-                {s?.text && (
-                  <p
-                    className={`m-0 mb-1 rounded-item ${fresh(key) ? '-mx-2 bg-sunk px-2 py-1.5' : ''}`}
-                  >
-                    {s.text}
-                  </p>
-                )}
-                {s?.rows && (
-                  <dl
-                    className={`m-0 grid grid-cols-[96px_1fr] gap-x-3 gap-y-[3px] rounded-item ${fresh(key) ? '-mx-2 bg-sunk px-2 py-1.5' : ''}`}
-                  >
-                    {s.rows.map(([k, v]) => (
-                      <div key={k} className="contents">
-                        <dt className="text-meta text-ink-3">{k}</dt>
-                        <dd className="m-0">{v}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
-                {s?.entries?.map((e) => (
-                  <EntryRow
-                    key={e.id}
-                    e={e}
-                    mono={key === 'findings'}
-                    fresh={fresh(e.id) || fresh(key)}
-                  />
-                ))}
-              </>
-            )}
-          </DocSection>
-        );
-      })}
+      {SECTIONS.filter(([key]) => key !== 'summary' && key !== 'next').map(
+        ([key, title]) =>
+          shown(key) && (
+            <DocSection key={key} id={`case-sec-${key}`} title={title}>
+              {sectionBody(key)}
+            </DocSection>
+          ),
+      )}
 
       {empty.length > 0 && (
         <div className="flex items-center gap-1.5 pt-3 text-meta text-ink-3">
