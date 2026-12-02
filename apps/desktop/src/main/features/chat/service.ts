@@ -1,3 +1,5 @@
+import type { CaseOperation, CaseService } from '../cases/service';
+import type { PlaybookService } from '../playbooks/service';
 import { randomUUID } from 'node:crypto';
 import type { Handoff } from '../../../contracts/auto-run';
 import type { CaseUpdate } from '../../../contracts/cases';
@@ -15,17 +17,27 @@ import { checkedTitle } from '../../../contracts/titles.ts';
 import type { ChatStore } from '../../platform/chat-store';
 import { readOnlyChats } from '../connections/actions.ts';
 
+export type BackgroundCase = {
+  cases: CaseService;
+  playbooks: PlaybookService;
+  operation: CaseOperation;
+};
+
 type ChatProvider = {
   open(
     options?: ChatOptions,
     chatId?: string,
-    run?: { handOff(h: Handoff): Promise<void>; ownerRevision?: number },
+    run?: {
+      handOff(h: Handoff): Promise<void>;
+      ownerRevision?: number;
+      background?: BackgroundCase;
+    },
   ): ChatSession;
   cancelTools?(chatId: string): void;
   caseForChat?(chatId: string): string | undefined;
   freshTools?(chatId: string): boolean;
   /** Links a chat to a case the current person may use, or throws. */
-  linkCase?(chatId: string, caseId: string): void;
+  linkCase?(chatId: string, caseId: string, background?: BackgroundCase): void;
 };
 type Turn = {
   controller: AbortController;
@@ -330,6 +342,7 @@ export class ChatService {
     text: string;
     options: ChatOptions;
     caseId: string;
+    background?: BackgroundCase;
     handOff(h: Handoff): Promise<void>;
     // A team run's owner revision; its case writes carry it (T20).
     ownerRevision?: number;
@@ -360,13 +373,14 @@ export class ChatService {
     try {
       session = this.provider.open(options, id, {
         handOff: input.handOff,
+        background: input.background,
         ...(input.ownerRevision === undefined
           ? {}
           : { ownerRevision: input.ownerRevision }),
       });
       // A team case links through the chat itself, so it must exist first.
       this.chats.set(id, chat);
-      this.provider.linkCase(id, input.caseId);
+      this.provider.linkCase(id, input.caseId, input.background);
     } catch (error) {
       readOnlyChats.delete(id);
       this.chats.delete(id);

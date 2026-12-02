@@ -11,7 +11,11 @@ import type { ModelSelection, ProviderId } from '../../../contracts/chat';
 import { zendeskSubdomain } from '../../integrations/zendesk.ts';
 import { storedCaseMarkdown } from '../cases/markdown.ts';
 import type { CaseOperation, CaseService } from '../cases/service';
-import { isPublicChatError, type ChatService } from '../chat/service.ts';
+import {
+  isPublicChatError,
+  type BackgroundCase,
+  type ChatService,
+} from '../chat/service.ts';
 import type { Connections } from '../connections/service';
 import type { ZendeskConnector } from '../zendesk/service';
 import type { AutoRunSettingsStore } from './settings.ts';
@@ -100,6 +104,7 @@ export function runPrompt(c: CaseRecord, ref: RequestRef | undefined) {
 type Deps = {
   cases: Pick<CaseService, 'read' | 'requestKey' | 'setRunStatus'>;
   chats: Pick<ChatService, 'startBackground' | 'stop'>;
+  background?: Omit<BackgroundCase, 'operation'>;
   zendesk: Pick<
     ZendeskConnector,
     'snapshot' | 'ticketState' | 'customerCommentedSince'
@@ -207,7 +212,11 @@ export class Runner {
   }
 
   /** Runs one queued case until it can hand off. */
-  async runOne(caseId: string, signal: AbortSignal): Promise<RunResult> {
+  async runOne(
+    caseId: string,
+    signal: AbortSignal,
+    queuedSelection?: ModelSelection,
+  ): Promise<RunResult> {
     const { deps } = this;
     const base = deps.op();
     const op = { ...base, signal };
@@ -244,7 +253,10 @@ export class Runner {
       wake();
     }, RUN_LIMIT);
     try {
-      selection = await Promise.race([deps.model(), interrupted]);
+      selection = await Promise.race([
+        queuedSelection ?? deps.model(),
+        interrupted,
+      ]);
       signal.throwIfAborted();
       if (stop || !selection) throw Error('run-stopped');
       const c = deps.cases.read(caseId, op);
@@ -252,6 +264,9 @@ export class Runner {
         text: runPrompt(c, ref),
         options: { selection },
         caseId,
+        ...(deps.background
+          ? { background: { ...deps.background, operation: op } }
+          : {}),
         // A team run's notes are refused once the owner changed (T20).
         ...(op.context.context.kind === 'team'
           ? { ownerRevision: c.ownerRevision ?? 0 }
@@ -269,7 +284,7 @@ export class Runner {
             });
         },
       });
-      // The chat may already be gone, for example after a workspace switch.
+      // Account teardown may have already closed the chat.
       halt = () => {
         try {
           deps.chats.stop(run.id);

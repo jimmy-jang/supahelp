@@ -247,7 +247,7 @@ export class CaseService {
   private changed: (snapshot: CaseSnapshot) => void;
   private environment: CaseEnvironment;
   private now: () => string;
-  private preparing?: Promise<void>;
+  private preparation: { current?: Promise<void> } = {};
   private lifetime = new AbortController();
   private pending = new AbortController();
 
@@ -262,6 +262,26 @@ export class CaseService {
     this.environment = environment;
     this.now = now;
   }
+  forBackground(context: ContextStamp, assert: (stamp: ContextStamp) => void) {
+    const scoped = new CaseService(
+      this.store,
+      () => this.emit(),
+      {
+        ...this.environment,
+        context: () => context,
+        assertContext: (stamp) => {
+          if (stamp !== context) throw Error('case-context');
+          assert(stamp);
+        },
+      },
+      this.now,
+    );
+    scoped.preparation = this.preparation;
+    scoped.device = this.device;
+    scoped.teamChats = this.teamChats;
+    return scoped;
+  }
+
   context() {
     return this.environment.context();
   }
@@ -274,8 +294,8 @@ export class CaseService {
   }
   async activate(file: string) {
     this.cancelPending();
-    await this.preparing?.catch(() => {});
-    this.preparing = undefined;
+    await this.preparation.current?.catch(() => {});
+    this.preparation.current = undefined;
     await this.store.activate(file);
   }
   assertContext(context: ContextStamp) {
@@ -1094,8 +1114,8 @@ export class CaseService {
     }
     this.guard(op);
     if (this.store.ready) return;
-    if (this.preparing) {
-      await this.preparing;
+    if (this.preparation.current) {
+      await this.preparation.current;
       this.guard(op);
       return;
     }
@@ -1115,11 +1135,11 @@ export class CaseService {
       guard();
       this.emit();
     };
-    this.preparing = run();
+    this.preparation.current = run();
     try {
-      await this.preparing;
+      await this.preparation.current;
     } finally {
-      this.preparing = undefined;
+      this.preparation.current = undefined;
     }
   }
 

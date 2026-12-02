@@ -24,6 +24,7 @@ export type SettingsPage =
   | 'models'
   | 'auto-run'
   | 'connections'
+  | 'add-connection'
   | 'privacy'
   | 'account'
   | 'organization'
@@ -31,6 +32,11 @@ export type SettingsPage =
   | 'billing'
   // Not in the nav: Plan & billing opened on the new-organization offer.
   | 'new-organization';
+
+export type OpenSettingsPage = (
+  page: SettingsPage,
+  connectionQuery?: string,
+) => void;
 
 // Settings navigation. `badge` counts things that need attention.
 export const SETTINGS_NAV: {
@@ -224,7 +230,8 @@ export const SETTINGS_PAGES: Record<
   (props: {
     onOpenWorkspace: () => void;
     billingFor?: { id: string };
-    onPage: (page: SettingsPage) => void;
+    onPage: OpenSettingsPage;
+    connectionQuery?: string;
   }) => ReactNode
 > = {
   general: General,
@@ -232,6 +239,7 @@ export const SETTINGS_PAGES: Record<
   models: Models,
   'auto-run': AutoRun,
   connections: Connections,
+  'add-connection': (props) => <Connections {...props} adding />,
   privacy: Privacy,
   account: AccountSettings,
   organization: OrganizationSettings,

@@ -5,11 +5,21 @@ import { publicCaseError } from '../cases/errors.ts';
 import type { CaseService } from '../cases/service';
 import type { SyncService } from './service';
 
+export type SyncSource =
+  | SyncService
+  | ((context: ContextStamp) => Promise<SyncService>);
+
+export async function syncFor(source: SyncSource, context: ContextStamp) {
+  if (typeof source === 'function') return source(context);
+  await source.activate(context);
+  return source;
+}
+
 // The outer scopedFeatureIpc verifies the frame; each operation also pins its context.
 export function registerSyncIpc(
   ipc: Pick<IpcMain, 'handle'>,
   cases: CaseService,
-  sync: SyncService,
+  source: SyncSource,
   selection: () => Promise<ModelSelection>,
 ) {
   for (const channel of ['sync:flag', 'sync:correct'])
@@ -27,7 +37,7 @@ export function registerSyncIpc(
           throw Error('invalid-entry');
         const context = input.context as ContextStamp;
         cases.assertContext(context);
-        await sync.activate(context);
+        const sync = await syncFor(source, context);
         cases.assertContext(context);
         if (channel === 'sync:flag') sync.queue('flag', input.id);
         else {
@@ -86,7 +96,7 @@ export function registerSyncIpc(
         const context = (input as { context: ContextStamp }).context;
         cases.assertContext(context);
         if (context.context.kind !== 'team') throw Error('case-context');
-        await sync.activate(context);
+        const sync = await syncFor(source, context);
         cases.assertContext(context);
         if (channel === 'sync:now') await sync.sync();
         if (channel === 'sync:create-case') {

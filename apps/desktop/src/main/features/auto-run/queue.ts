@@ -1,3 +1,4 @@
+import type { ModelSelection, ProviderId } from '../../../contracts/chat';
 import type { ContextStamp } from '../../../contracts/accounts';
 import type { CaseRecord } from '../../../contracts/cases';
 import type { CaseOperation, CaseService } from '../cases/service';
@@ -8,6 +9,42 @@ import {
 } from './runner.ts';
 
 export const SLOTS = 3;
+
+export class RunSlots {
+  private active = 0;
+  private readonly available = new Set<() => void>();
+  private readonly limited = new Set<(provider: ProviderId) => Promise<void>>();
+
+  tryAcquire() {
+    if (this.active >= SLOTS) return;
+    this.active++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.active--;
+      for (const wake of this.available) wake();
+    };
+  }
+
+  onAvailable(wake: () => void) {
+    this.available.add(wake);
+    return () => {
+      this.available.delete(wake);
+    };
+  }
+
+  onLimit(pause: (provider: ProviderId) => Promise<void>) {
+    this.limited.add(pause);
+    return () => {
+      this.limited.delete(pause);
+    };
+  }
+
+  async pause(provider: ProviderId) {
+    await Promise.allSettled([...this.limited].map((pause) => pause(provider)));
+  }
+}
 // ponytail: a case waiting for a missing source, connection or sign-in is
 // checked again on this timer; a change event would start it sooner.
 export const RETRY_EVERY = 5_000;
@@ -28,7 +65,13 @@ type Deps = {
     | 'resume'
     | 'runStatusWaiting'
   >;
-  runOne: (caseId: string, signal: AbortSignal) => Promise<RunResult>;
+  runOne: (
+    caseId: string,
+    signal: AbortSignal,
+    selection?: ModelSelection,
+  ) => Promise<RunResult>;
+  selection?: () => Promise<ModelSelection>;
+  slots?: RunSlots;
   // Why a queued case cannot start yet; undefined when it can.
   missing: (caseId: string, op: CaseOperation) => Promise<string | undefined>;
   context: () => ContextStamp;
@@ -44,6 +87,7 @@ type Live = {
   finishing?: boolean;
   // A team run: its owner, owner revision and device when it started.
   authority?: string;
+  provider?: ProviderId;
 };
 
 /** Runs queued cases, 3 at a time, in the order Run was clicked. */
@@ -59,9 +103,13 @@ export class RunQueue {
   private pumping = false;
   private again = false;
   private cancelRetry?: () => void;
+  private stopListening?: () => void;
+  private paused = 0;
+  private readonly slots: RunSlots;
 
   constructor(deps: Deps) {
     this.deps = deps;
+    this.slots = deps.slots ?? new RunSlots();
   }
 
   // Writes use the context the queue opened in and a signal nothing aborts:
@@ -105,6 +153,16 @@ export class RunQueue {
     if (JSON.stringify(this.context) === JSON.stringify(context))
       context = this.context!;
     this.context = context;
+    if (!this.stopListening) {
+      const wake = this.slots.onAvailable(() => this.pump());
+      const limit = this.slots.onLimit(async (provider) => {
+        if (this.context) await this.pauseForLimit(this.context, provider);
+      });
+      this.stopListening = () => {
+        wake();
+        limit();
+      };
+    }
     const ids = await this.deps.cases.runCases(this.op(context));
     if (this.context !== context) return;
     const lost = ids.filter((id) => !this.live.has(id));
@@ -239,23 +297,42 @@ export class RunQueue {
   private releasing?: Promise<void>;
 
   /** Stop active runs and hold the requests that were still waiting. */
-  private async pauseForLimit(context: ContextStamp) {
-    const waiting = this.waiting;
-    this.waiting = [];
+  private async pauseForLimit(context: ContextStamp, provider?: ProviderId) {
+    this.paused++;
     const op = this.op(context);
     const active = [...this.live].filter(
-      ([, run]) => !run.finishing && !run.controller.signal.aborted,
+      ([, run]) =>
+        !run.finishing &&
+        !run.controller.signal.aborted &&
+        (!provider || run.provider === provider),
     );
-    await Promise.allSettled([
-      ...active.map(async ([id, run]) => {
-        run.controller.abort();
-        const record = this.deps.cases.read(id, op);
-        await this.deps.cases.setRunStatus(id, 'handoff', op, {
-          handoff: stoppedHandoff(record, 'stopped', USAGE_LIMIT_DETAIL),
-        });
-      }),
-      ...waiting.map((id) => this.deps.cases.setRunStatus(id, 'resume', op)),
-    ]);
+    try {
+      await Promise.allSettled([
+        ...active.map(async ([id, run]) => {
+          run.controller.abort();
+          const record = this.deps.cases.read(id, op);
+          await this.deps.cases.setRunStatus(id, 'handoff', op, {
+            handoff: stoppedHandoff(record, 'stopped', USAGE_LIMIT_DETAIL),
+          });
+        }),
+        (async () => {
+          if (
+            provider &&
+            (await this.deps.selection?.())?.provider !== provider
+          )
+            return;
+          if (this.context !== context) return;
+          const waiting = this.waiting;
+          this.waiting = [];
+          await Promise.allSettled(
+            waiting.map((id) => this.deps.cases.setRunStatus(id, 'resume', op)),
+          );
+        })(),
+      ]);
+    } finally {
+      this.paused--;
+      this.pump();
+    }
   }
 
   /**
@@ -265,9 +342,12 @@ export class RunQueue {
    */
   async close(
     detail = 'Supahelp closed before Auto run finished.',
+    handoff = true,
   ): Promise<boolean> {
     const context = this.context;
     this.context = undefined;
+    this.stopListening?.();
+    this.stopListening = undefined;
     this.cancelRetry?.();
     this.waiting = [];
     const live = [...this.live];
@@ -284,6 +364,7 @@ export class RunQueue {
     // A run still settling after the bound must not make recover() skip it.
     for (const [id, run] of live)
       if (this.live.get(id) === run) this.live.delete(id);
+    if (!handoff) return false;
     this.deps.cases.releaseRuns(
       live.map(([id]) => id),
       (c) => stoppedHandoff(c, 'stopped', detail),
@@ -294,6 +375,7 @@ export class RunQueue {
   }
 
   private pump() {
+    if (!this.context || this.paused) return;
     if (this.pumping) {
       this.again = true;
       return;
@@ -313,9 +395,10 @@ export class RunQueue {
       this.again = false;
       for (const id of this.waiting) {
         const context = this.context;
-        if (!context || this.live.size >= SLOTS) return;
+        if (!context || this.paused || this.live.size >= SLOTS) return;
         let missing: string | undefined;
         let record: CaseRecord;
+        let selection: ModelSelection | undefined;
         try {
           record = this.deps.cases.read(id, this.op(context));
           if (record.status !== 'queued') {
@@ -323,6 +406,7 @@ export class RunQueue {
             continue;
           }
           missing = await this.deps.missing(id, this.op(context));
+          if (!missing) selection = await this.deps.selection?.();
         } catch (error) {
           if (error instanceof Error && error.message === 'unknown-case')
             this.drop(id);
@@ -331,15 +415,20 @@ export class RunQueue {
         if (
           missing ||
           this.context !== context ||
+          this.paused ||
           !this.waiting.includes(id) ||
           this.live.size >= SLOTS
         )
           continue;
+        const release = this.slots.tryAcquire();
+        if (!release) return;
         this.drop(id);
         this.start(
           id,
           context,
           context.context.kind === 'team' ? authority(record) : undefined,
+          selection,
+          release,
         );
       }
     } while (this.again);
@@ -349,18 +438,32 @@ export class RunQueue {
     this.waiting = this.waiting.filter((other) => other !== id);
   }
 
-  private start(id: string, context: ContextStamp, owner?: string) {
-    const run: Live = { controller: new AbortController(), authority: owner };
+  private start(
+    id: string,
+    context: ContextStamp,
+    owner: string | undefined,
+    selection: ModelSelection | undefined,
+    release: () => void,
+  ) {
+    const run: Live = {
+      controller: new AbortController(),
+      authority: owner,
+      provider: selection?.provider,
+    };
     const { signal } = run.controller;
     this.live.set(id, run);
     const current = () => !signal.aborted && this.context === context;
-    run.settled = this.deps
-      .runOne(id, signal)
+    run.settled = Promise.resolve()
+      .then(() => this.deps.runOne(id, signal, selection))
       .then(async (result) => {
         if (!current()) return;
         run.finishing = true;
         const paused =
-          result.kind === 'limit' ? this.pauseForLimit(context) : undefined;
+          result.kind !== 'limit'
+            ? undefined
+            : run.provider
+              ? this.slots.pause(run.provider)
+              : this.pauseForLimit(context);
         const { handoff, log } = result;
         const applied = await this.deps.cases.setRunStatus(
           id,
@@ -405,6 +508,7 @@ export class RunQueue {
       })
       .finally(() => {
         if (this.live.get(id) === run) this.live.delete(id);
+        release();
         this.pump();
       });
   }

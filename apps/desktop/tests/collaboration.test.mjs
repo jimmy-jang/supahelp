@@ -164,3 +164,40 @@ test('local receipt notifications drop cancelled approvals and keep account boun
   await n.observe('other/personal', [{ ...action, status: 'unknown' }]);
   assert.equal((await n.local('other/personal')).events.length, 0);
 });
+
+test('a background handoff is recorded and delivered with its originating workspace', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'auto-run-notify-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const encryption = {
+    isEncryptionAvailable: () => true,
+    encryptString: (value) => Buffer.from(value),
+    decryptString: (value) => value.toString(),
+  };
+  const shown = [];
+  const delivery = new NotificationDelivery(
+    join(dir, 'notifications.enc'),
+    encryption,
+    (event, privatePreview, origin) =>
+      shown.push({ event, privatePreview, origin }),
+  );
+  await delivery.settings({ enabled: true, hideDetails: true });
+  const origin = {
+    accountId: 'member',
+    generation: -1,
+    context: { kind: 'team', organizationId: 'org', workspaceId: 'alpha' },
+  };
+  const scope = 'member/team/alpha';
+  await delivery.notify(scope, id, 'Alpha handoff', origin);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].origin, origin);
+  assert.equal(shown[0].privatePreview, true);
+  assert.equal((await delivery.local(scope)).events[0].documentId, id);
+  assert.deepEqual((await delivery.local('member/team/beta')).events, []);
+  await assert.rejects(
+    delivery.notify(scope, id, 'Stale handoff', origin, () => {
+      throw Error('case-context');
+    }),
+    /case-context/,
+  );
+  assert.equal((await delivery.local(scope)).events.length, 1);
+});

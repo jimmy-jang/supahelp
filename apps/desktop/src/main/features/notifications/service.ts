@@ -27,11 +27,19 @@ export function autoRunScope(context: ContextStamp) {
 export class NotificationDelivery {
   private store: ConnectionStore<State>;
   private tail: Promise<unknown> = Promise.resolve();
-  private show: (event: CaseNotification, hideDetails: boolean) => void;
+  private show: (
+    event: CaseNotification,
+    hideDetails: boolean,
+    origin?: ContextStamp,
+  ) => void;
   constructor(
     file: string,
     encryption: Encryption,
-    show: (event: CaseNotification, hideDetails: boolean) => void,
+    show: (
+      event: CaseNotification,
+      hideDetails: boolean,
+      origin?: ContextStamp,
+    ) => void,
   ) {
     this.show = show;
     this.store = new ConnectionStore(file, encryption);
@@ -127,12 +135,21 @@ export class NotificationDelivery {
     await this.deliver(scope, result.events, result.preferences);
   }
   /** A local `auto-run` event: kept in the feed and shown as a banner. */
-  async notify(scope: string, documentId: string, text: string) {
+  async notify(
+    scope: string,
+    documentId: string,
+    text: string,
+    origin?: ContextStamp,
+    guard?: () => void,
+  ) {
+    const id = randomUUID();
     const result = await this.serialize(async () => {
+      guard?.();
       const s = await this.load();
+      guard?.();
       const events = [
         {
-          id: randomUUID(),
+          id,
           documentId,
           category: 'auto-run' as const,
           text,
@@ -150,12 +167,18 @@ export class NotificationDelivery {
         preferences: s.preferences?.[scope] ?? notificationDefaults,
       };
     });
-    await this.deliver(scope, result.events, result.preferences);
+    await this.deliver(
+      scope,
+      result.events,
+      result.preferences,
+      origin && { id, context: origin },
+    );
   }
   deliver(
     scope: string,
     events: CaseNotification[],
     preferences: NotificationPreferences,
+    origin?: { id: string; context: ContextStamp },
   ) {
     return this.serialize(async () => {
       const state = await this.load(),
@@ -177,7 +200,11 @@ export class NotificationDelivery {
       if (state.enabled)
         for (const e of fresh)
           try {
-            this.show(e, state.hideDetails);
+            this.show(
+              e,
+              state.hideDetails,
+              e.id === origin?.id ? origin.context : undefined,
+            );
           } catch {
             /* Banner delivery is best effort; the durable in-app event remains. */
           }

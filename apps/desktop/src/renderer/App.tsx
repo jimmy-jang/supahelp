@@ -1120,8 +1120,11 @@ export function App() {
               <SettingsView
                 page={view.page}
                 billingFor={view.billingFor}
+                connectionQuery={view.connectionQuery}
                 autoRun={!!autoRun?.available}
-                onPage={(page) => setView({ kind: 'settings', page })}
+                onPage={(page, connectionQuery) =>
+                  setView({ kind: 'settings', page, connectionQuery })
+                }
                 onOpenWorkspace={home}
               />
             )}

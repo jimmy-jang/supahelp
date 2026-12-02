@@ -9,6 +9,7 @@ import {
 import { useAccount } from '../accounts/AccountProvider';
 import { pickedTools } from '../onboarding/options';
 import { LinearConnection } from './LinearConnection';
+import type { OpenSettingsPage } from './pages';
 import { Card, More, Note, PageHeader, Pill, Tag, ToolTile } from './parts';
 import { ServiceConnection } from './ServiceConnection';
 import { useConnections } from './useConnections';
@@ -20,14 +21,20 @@ type Status = 'connected' | 'reconnect' | 'connecting' | 'off';
 const SHOW_FIRST = 6;
 
 // Settings › Connections: your tools first; the full catalog opens from Add connection.
-export function Connections() {
+export function Connections({
+  adding = false,
+  connectionQuery,
+  onPage,
+}: {
+  adding?: boolean;
+  connectionQuery?: string;
+  onPage: OpenSettingsPage;
+}) {
   const linear = useLinear().snapshot?.state;
   const zendeskSnapshot = useZendesk().snapshot;
   const zendesk = zendeskSnapshot?.state;
   const catalog = useConnections().snapshot;
   const [openId, setOpenId] = useState<string>();
-  // Kept here so Back from a tool returns to the catalog when it was opened there.
-  const [adding, setAdding] = useState(false);
   const live: Record<string, string | undefined> = {
     ...Object.fromEntries(
       catalog?.connections.map((item) => [item.id, item.state]) ?? [],
@@ -87,7 +94,8 @@ export function Connections() {
       blocked={blocked}
       onOpen={setOpenId}
       adding={adding}
-      setAdding={setAdding}
+      initialQuery={connectionQuery}
+      setAdding={(next) => onPage(next ? 'add-connection' : 'connections')}
     />
   );
 }
@@ -98,6 +106,7 @@ function ConnectionBrowser({
   blocked,
   onOpen,
   adding,
+  initialQuery = '',
   setAdding,
 }: {
   own: CatalogTool[];
@@ -105,9 +114,10 @@ function ConnectionBrowser({
   blocked: (id: string) => string | undefined;
   onOpen: (id: string) => void;
   adding: boolean;
+  initialQuery?: string;
   setAdding: (adding: boolean) => void;
 }) {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [group, setGroup] = useState<string>('all');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const q = query.trim().toLowerCase();
@@ -164,7 +174,7 @@ function ConnectionBrowser({
   return (
     <>
       <PageHeader
-        title="Connections"
+        title={adding ? 'Add connection' : 'Connections'}
         description="Manage your connections. Only you can use them, in any workspace."
         action={
           adding ? (

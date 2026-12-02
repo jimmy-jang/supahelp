@@ -28,7 +28,7 @@ import {
   type SourceKind,
 } from './autoRunModel';
 import { ModelPicker } from './Models';
-import type { SettingsPage } from './pages';
+import type { OpenSettingsPage } from './pages';
 import { Card, Group, PageHeader, Pill, Row, ToolTile } from './parts';
 import { useConnections } from './useConnections';
 import { reconnectZendesk, useZendesk } from './useZendesk';
@@ -53,7 +53,7 @@ const lockClass = 'm-0 flex items-center gap-2 text-meta text-ink-2';
 // owners and admins change it; the server enforces that and members read it.
 // Add source and a tool's page are views of this page, like a Connections
 // detail.
-export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
+export function AutoRun({ onPage }: { onPage: OpenSettingsPage }) {
   const { snapshot: account, isCurrent } = useAccount();
   const personalFlag = account.view?.featureFlags?.['release.auto-run'];
   const team = account.context.context.kind === 'team';
@@ -146,7 +146,7 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
     };
   };
   const home = () => setView({ page: 'home' });
-  const connections = () => onPage('connections');
+  const addConnection = (name: string) => onPage('add-connection', name);
 
   if (state && !readOnly && view.page === 'browse')
     return (
@@ -156,7 +156,7 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
         notice={notice}
         onBack={home}
         onTool={(kind) => setView({ page: 'tool', kind, from: 'browse' })}
-        onConnections={connections}
+        onAddConnection={addConnection}
       />
     );
   if (state && !readOnly && view.page === 'tool')
@@ -176,7 +176,7 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
         }
         onDone={home}
         onSave={(sources) => save({ sources })}
-        onConnections={connections}
+        onAddConnection={() => addConnection(toolOf(view.kind).name)}
         onReconnect={async () => {
           const { error, message } = await reconnectZendesk();
           return error ?? message;

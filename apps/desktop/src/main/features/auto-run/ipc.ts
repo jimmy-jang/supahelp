@@ -133,14 +133,8 @@ const plain = (value: unknown, keys: string[]) => {
   return value as Record<string, unknown>;
 };
 
-export function registerAutoRunIpc(
-  ipc: Pick<IpcMain, 'handle'>,
-  getWindow: () => BrowserWindow | undefined,
-  location: string,
-  deps: Deps,
-) {
-  const { accounts, settings } = deps;
-  const { available } = deps;
+function handlersFor(deps: Deps) {
+  const { settings, available } = deps;
   const snapshot = async (): Promise<AutoRunSnapshot> => {
     const value = settings.get();
     return {
@@ -345,7 +339,31 @@ export function registerAutoRunIpc(
       return options;
     },
   };
-  for (const [name, run] of Object.entries(handlers))
+  return handlers;
+}
+
+export function registerAutoRunIpc(
+  ipc: Pick<IpcMain, 'handle'>,
+  getWindow: () => BrowserWindow | undefined,
+  location: string,
+  options:
+    | Deps
+    | {
+        accounts: Deps['accounts'];
+        workspace: (context: ContextStamp) => Deps;
+      },
+) {
+  const { accounts } = options;
+  for (const name of [
+    'run',
+    'dismiss',
+    'resume',
+    'open-source',
+    'insights',
+    'get',
+    'save',
+    'source-options',
+  ])
     ipc.handle(`auto-run:${name}`, async (event, request: unknown) => {
       if (!isTrustedSender(event, getWindow()?.webContents, location))
         return { ok: false, error: 'This window cannot access Auto run.' };
@@ -359,17 +377,20 @@ export function registerAutoRunIpc(
           }
         };
         guard();
+        const context = envelope.context as ContextStamp;
+        const deps =
+          'workspace' in options ? options.workspace(context) : options;
         if (
           name !== 'get' &&
           name !== 'insights' &&
           name !== 'open-source' &&
-          !available()
+          !deps.available()
         )
           throw Error('unavailable');
-        const value = await run(
+        const value = await handlersFor(deps)[name](
           envelope.input,
           guard,
-          envelope.context as ContextStamp,
+          context,
         );
         guard();
         return { ok: true, value };

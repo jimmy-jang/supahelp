@@ -1,3 +1,4 @@
+import type { BackgroundCase } from './service';
 import type { Handoff } from '../../../contracts/auto-run';
 import type { CaseUpdate } from '../../../contracts/cases';
 import type {
@@ -103,6 +104,7 @@ export class ChatModels {
     generation(): number;
     authenticationGeneration?(): number;
     canUse(capability: string): Promise<boolean>;
+    canUseInBackground?(capability: string): Promise<boolean>;
   };
 
   constructor(
@@ -150,7 +152,7 @@ export class ChatModels {
     });
   }
 
-  async settings(): Promise<ModelsSettings> {
+  async settings(background = false): Promise<ModelsSettings> {
     await this.loaded;
     const [claude, chatgpt] = await Promise.all([
       this.claude.status(),
@@ -202,7 +204,7 @@ export class ChatModels {
     for (const model of models)
       if (
         !this.accountContext ||
-        (await this.accountContext.canUse(`model:${model.provider}`))
+        (await this.canUse(`model:${model.provider}`, background))
       )
         usable.push(model);
     const saved =
@@ -347,13 +349,24 @@ export class ChatModels {
     return this.cases?.caseForChat(chatId);
   }
   /** linkChat reads the case first, so only a case this person may use links. */
-  linkCase(chatId: string, caseId: string) {
-    const cases = this.cases;
+  private canUse(capability: string, background: boolean) {
+    const account = this.accountContext;
+    return background && account?.canUseInBackground
+      ? account.canUseInBackground(capability)
+      : (account?.canUse(capability) ?? Promise.resolve(true));
+  }
+
+  linkCase(chatId: string, caseId: string, background?: BackgroundCase) {
+    const cases = background?.cases ?? this.cases;
     if (!cases) throw Error('unknown-case');
-    cases.linkChat(caseId, chatId, {
-      context: cases.context(),
-      signal: cases.operationSignal(),
-    });
+    cases.linkChat(
+      caseId,
+      chatId,
+      background?.operation ?? {
+        context: cases.context(),
+        signal: cases.operationSignal(),
+      },
+    );
   }
 
   cancelMasking(provider?: ProviderId) {
@@ -374,7 +387,11 @@ export class ChatModels {
   open(
     options: ChatOptions = {},
     chatId?: string,
-    run?: { handOff(h: Handoff): Promise<void>; ownerRevision?: number },
+    run?: {
+      handOff(h: Handoff): Promise<void>;
+      ownerRevision?: number;
+      background?: BackgroundCase;
+    },
   ): ChatSession {
     if (run)
       options = {
@@ -384,7 +401,9 @@ export class ChatModels {
     const accountContext = this.accountContext,
       originGeneration = accountContext?.generation(),
       contextAbort = new AbortController();
-    const cases = this.cases,
+    const background = run?.background;
+    const cases = background?.cases ?? this.cases,
+      playbooks = background?.playbooks ?? this.playbooks,
       updated = this.caseUpdated,
       originContext = cases?.context();
     let currentTurn:
@@ -393,12 +412,19 @@ export class ChatModels {
     let selectedCapability: string | undefined;
     const check = () => {
       contextAbort.signal.throwIfAborted();
-      if (accountContext && originGeneration !== accountContext.generation())
+      if (background) {
+        background.operation.signal.throwIfAborted();
+        background.cases.assertContext(background.operation.context);
+        background.cases.team?.guard(background.operation, true);
+      } else if (
+        accountContext &&
+        originGeneration !== accountContext.generation()
+      )
         throw Error('chat-closed');
     };
     const guard = async (capability: string) => {
       check();
-      if (accountContext && !(await accountContext.canUse(capability)))
+      if (!(await this.canUse(capability, !!background)))
         throw Error('account-access');
       check();
     };
@@ -412,7 +438,9 @@ export class ChatModels {
           ...(signal ? [signal] : []),
         ]);
         current.throwIfAborted();
-        return agent.call(name, args, current);
+        const result = await agent.call(name, args, current);
+        if (background) check();
+        return result;
       },
     });
     let session: ChatSession | undefined;
@@ -425,7 +453,7 @@ export class ChatModels {
     const load = async () => {
       await this.loaded;
       if (session) return session;
-      const catalog = await this.settings();
+      const catalog = await this.settings(!!background);
       const selected = options.selection ?? catalog.selected;
       selectedCapability = `model:${selected.provider}`;
       await guard(selectedCapability);
@@ -478,9 +506,9 @@ export class ChatModels {
                 ),
               );
           }
-          if (this.playbooks && originContext && currentTurn) {
+          if (playbooks && originContext && currentTurn) {
             const agent = playbookAgent(
-              this.playbooks,
+              playbooks,
               this.attachedPlaybooks.get(chatId) ?? [],
               {
                 context: originContext,
@@ -512,7 +540,7 @@ export class ChatModels {
           for (const connector of connectors) {
             if (
               accountContext &&
-              !(await accountContext.canUse(connector.name))
+              !(await this.canUse(connector.name, !!background))
             )
               continue;
             const agent = await connector.service?.agent(chatId);
@@ -528,7 +556,7 @@ export class ChatModels {
             []) {
             if (
               accountContext &&
-              !(await accountContext.canUse(`catalog:${connection.id}`))
+              !(await this.canUse(`catalog:${connection.id}`, !!background))
             )
               continue;
             connections.push(

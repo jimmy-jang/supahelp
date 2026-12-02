@@ -1,10 +1,16 @@
 import { useState } from 'react';
 import { Icon } from '../../components/Icon';
 import { useAccount } from '../accounts/AccountProvider';
-import { SETTINGS_NAV, SETTINGS_PAGES, type SettingsPage } from './pages';
+import {
+  SETTINGS_NAV,
+  SETTINGS_PAGES,
+  type OpenSettingsPage,
+  type SettingsPage,
+} from './pages';
 
 export function settingsTitle(page: SettingsPage) {
   if (page === 'new-organization') return 'New organization';
+  if (page === 'add-connection') return 'Add connection';
   for (const g of SETTINGS_NAV)
     for (const i of g.items) if (i.page === page) return i.title;
   return 'Settings';
@@ -14,15 +20,17 @@ export function settingsTitle(page: SettingsPage) {
 export function SettingsView({
   page,
   billingFor,
+  connectionQuery,
   autoRun,
   onPage,
   onOpenWorkspace,
 }: {
   page: SettingsPage;
   billingFor?: { id: string };
+  connectionQuery?: string;
   // Auto run is available in this workspace.
   autoRun: boolean;
-  onPage: (page: SettingsPage) => void;
+  onPage: OpenSettingsPage;
   onOpenWorkspace: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -64,6 +72,7 @@ export function SettingsView({
               {items.map((i) => {
                 const current =
                   page === i.page ||
+                  (page === 'add-connection' && i.page === 'connections') ||
                   (page === 'new-organization' && i.page === 'billing');
                 return (
                   <button
@@ -104,6 +113,7 @@ export function SettingsView({
           <Page
             onOpenWorkspace={onOpenWorkspace}
             billingFor={billingFor}
+            connectionQuery={connectionQuery}
             onPage={onPage}
           />
         </div>

@@ -1,3 +1,6 @@
+import type { AccountSnapshot, ContextStamp } from '../../contracts/accounts';
+import { AutoRunCoordinator } from '../features/auto-run/coordinator';
+import { WorkspaceSync } from '../features/sync/workspaces';
 import { execFile } from 'node:child_process';
 import { userInfo } from 'node:os';
 import { promisify } from 'node:util';
@@ -24,7 +27,7 @@ import { AccountService } from '../features/accounts/service';
 import { Intake } from '../features/auto-run/intake';
 import { deviceName, installDevice } from '../features/auto-run/device';
 import { registerAutoRunIpc } from '../features/auto-run/ipc';
-import { RunQueue } from '../features/auto-run/queue';
+import { RunQueue, RunSlots } from '../features/auto-run/queue';
 import { Runner } from '../features/auto-run/runner';
 import {
   AutoRunSettingsStore,
@@ -152,6 +155,7 @@ export async function startApplication() {
     auth = undefined;
     accountApi = undefined;
   }
+  let accountChanged = (_snapshot: AccountSnapshot) => {};
   const accounts = new AccountService({
     deviceName: await deviceUserName(),
     auth,
@@ -164,31 +168,35 @@ export async function startApplication() {
     changed: (snapshot) => {
       if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
         window.webContents.send('accounts:changed', snapshot);
+      accountChanged(snapshot);
     },
     invalidate: async (context, keepModelLogin) => {
-      // Hand off active runs before the personal database switches.
-      intake.stop();
-      const signedOut = context.accountId === null && !!queue.account();
-      // A failure here must not stop the switch. A team hand-off waits in that
-      // workspace's outbox; one bounded send is tried before the cache closes.
-      const released = await queue
-        .close(
-          signedOut
-            ? 'Supahelp sign-in removed'
-            : 'Workspace switched during the run',
-        )
-        .catch(() => false);
-      if (released) await flushTeam(3_000);
-      for (const n of nativeNotifications.values()) n.close();
-      nativeNotifications.clear();
+      const previous = storageAccount;
+      if (!keepModelLogin) {
+        await coordinator.close('Supahelp sign-in changed');
+        await workspaces.close();
+        if (previous && previous !== context.accountId)
+          await rm(path.join(teamDirectory, previous), {
+            recursive: true,
+            force: true,
+          });
+        for (const n of nativeNotifications.values()) n.close();
+        nativeNotifications.clear();
+        models.close();
+      } else {
+        models.cancelMasking();
+      }
       cases.cancelPending();
-      models.close(keepModelLogin);
       chats.refreshTools();
       resources.clear();
       screenshots.clear();
       await personal.activate(context.accountId);
-      await sync.activate(context);
-      startAutoRun();
+      storageAccount = context.accountId;
+      if (context.generation !== accounts.generation()) return;
+      const session = accounts.authenticationGeneration();
+      if (sessionReady !== session) coordinator.resume();
+      sessionReady = session;
+      accountChanged(accounts.snapshot());
     },
     saveExport: async (data) => {
       if (!window) return false;
@@ -267,8 +275,8 @@ export async function startApplication() {
     undefined,
     {
       principal: () => accounts.principal(),
-      generation: () => accounts.generation(),
-      canUse: () => accounts.canUse('linear'),
+      generation: () => accounts.authenticationGeneration(),
+      canUse: () => accounts.canUseInBackground('linear'),
       canManage: () => accounts.canManageConnection('linear'),
     },
   );
@@ -281,8 +289,13 @@ export async function startApplication() {
     (snapshot) => publish('zendesk:changed', snapshot),
     // Same rule as the auto-run IPC's `available`.
     (record, save, open) =>
-      new ZendeskRemote(record, save, open, undefined, undefined, () =>
-        autoRun.available(),
+      new ZendeskRemote(
+        record,
+        save,
+        open,
+        undefined,
+        undefined,
+        () => coordinator.active,
       ),
     (() => {
       try {
@@ -293,8 +306,8 @@ export async function startApplication() {
     })(),
     {
       principal: () => accounts.principal(),
-      generation: () => accounts.generation(),
-      canUse: () => accounts.canUse('zendesk'),
+      generation: () => accounts.authenticationGeneration(),
+      canUse: () => accounts.canUseInBackground('zendesk'),
       canManage: () => accounts.canManageConnection('zendesk'),
     },
   );
@@ -319,8 +332,8 @@ export async function startApplication() {
     undefined,
     {
       principal: () => accounts.principal(),
-      generation: () => accounts.generation(),
-      canUse: (id) => accounts.canUse(`catalog:${id}`),
+      generation: () => accounts.authenticationGeneration(),
+      canUse: (id) => accounts.canUseInBackground(`catalog:${id}`),
       canManage: (id) => accounts.canManageConnection(`catalog:${id}`),
     },
     accountConfig.apiBaseUrl && auth
@@ -445,7 +458,14 @@ export async function startApplication() {
   });
   accounts.recovery = {
     available: () => recovery.available(),
-    restore: (id, guard) => personal.restore(id, guard),
+    restore: async (id, guard) => {
+      await coordinator.close('Personal workspace is being restored', true);
+      try {
+        await personal.restore(id, guard);
+      } finally {
+        coordinator.resume();
+      }
+    },
   };
   const teamTransport =
     accountConfig.apiBaseUrl && auth
@@ -460,7 +480,8 @@ export async function startApplication() {
   const notifications = new NotificationDelivery(
     path.join(app.getPath('userData'), 'notifications.enc'),
     encryption,
-    (event, hideDetails) => {
+    (event, hideDetails, origin) => {
+      if (origin) accounts.assertBackgroundContext(origin);
       if (!Notification.isSupported()) return;
       const label =
         event.category === 'auto-run'
@@ -485,6 +506,12 @@ export async function startApplication() {
       nativeNotifications.set(event.id, banner);
       const context = accounts.snapshot().context;
       banner.on('click', () => {
+        if (origin) {
+          void openAutoRunNotification(origin, event.documentId).catch(
+            () => {},
+          );
+          return;
+        }
         if (accounts.principal() !== context.accountId) return;
         // Playbook banners only bring the app forward; the bell opens the Playbook.
         if (event.category.startsWith('playbook-')) {
@@ -512,62 +539,89 @@ export async function startApplication() {
     ])
     .catch(() => {});
   notificationDelivery = notifications;
-  const knownCaseAuthority = new Map<string, string>();
-  // Set once the run queue exists (it is built further down).
-  let runsSynced = () => {};
-  const sync = new SyncService({
-    directory: path.join(app.getPath('userData'), 'team'),
+  const teamDirectory = path.join(app.getPath('userData'), 'team');
+  const syncOptions = {
+    directory: teamDirectory,
     encryption,
     transport: teamTransport,
-    changed: () => {
-      const current = new Map(
-        sync.cases().map((record) => [record.id, record]),
-      );
-      for (const [id, authority] of knownCaseAuthority) {
-        const c = current.get(id);
-        if (!c || `${c.ownerId}/${c.ownerRevision ?? 0}` !== authority) {
-          void Promise.all([
-            linear.cancelCase(id),
-            zendesk.cancelCase(id),
-            connections.cancelCase(id),
-          ]).catch(() => {});
+    cacheOpen: (accountId: string, workspaceId: string): boolean =>
+      workspaces.hasCache(accountId, workspaceId),
+  };
+  const idleSync = new SyncService({ ...syncOptions, changed: () => {} });
+  const workspaces = new WorkspaceSync((stamp) => {
+    const knownCaseAuthority = new Map<string, string>();
+    const sync = new SyncService({
+      ...syncOptions,
+      assertForeground: (context) => accounts.assertCurrentContext(context),
+      assertSession: () => accounts.assertBackgroundContext(stamp),
+      changed: () => {
+        const current = new Map(
+          sync.cases().map((record) => [record.id, record]),
+        );
+        for (const [id, authority] of knownCaseAuthority) {
+          const c = current.get(id);
+          if (!c || `${c.ownerId}/${c.ownerRevision ?? 0}` !== authority) {
+            void Promise.all([
+              linear.cancelCase(id),
+              zendesk.cancelCase(id),
+              connections.cancelCase(id),
+            ]).catch(() => {});
+          }
         }
-      }
-      knownCaseAuthority.clear();
-      for (const c of current.values())
-        knownCaseAuthority.set(c.id, `${c.ownerId}/${c.ownerRevision ?? 0}`);
-      // A changed owner stops a run here; a won claim is picked up.
-      runsSynced();
-      cases.emit();
-      books.refreshTeam();
-    },
-    invalidated: () => {
-      for (const n of nativeNotifications.values()) n.close();
-      nativeNotifications.clear();
-      cases.cancelPending();
-      models.close(true);
-      screenshots.clear();
-    },
+        knownCaseAuthority.clear();
+        for (const c of current.values())
+          knownCaseAuthority.set(c.id, `${c.ownerId}/${c.ownerRevision ?? 0}`);
+        const scope = coordinator.scope(stamp.context);
+        if (scope?.sync === sync) scope.queue.synced();
+        if (cases.team?.sync === sync) {
+          cases.emit();
+          books.refreshTeam();
+        }
+      },
+      invalidated: () => {
+        if (cases.team?.sync === sync) {
+          cases.cancelPending();
+          screenshots.clear();
+          chats.refreshTools();
+        }
+      },
+    });
+    return sync;
   });
-  cases.team = new TeamDocuments(sync, cases);
-  // Auto run availability: Personal's account flag, or a team server's answer.
-  const autoRun = new AutoRunState({
-    snapshot: () => accounts.snapshot(),
-    read: (context) =>
-      sync.onlineFor(context, (t, w, s) => {
-        if (!t.autoRun) throw Error('sync-disabled');
-        return t.autoRun(w, s);
-      }),
-    write: (context, settings) =>
-      sync.onlineFor(context, (t, w, s) => {
-        if (!t.saveAutoRun) throw Error('sync-disabled');
-        return t.saveAutoRun(w, settings, s);
-      }),
-    changed: () => {
-      if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
-        window.webContents.send('auto-run:changed');
-    },
-  });
+  const foregroundSync = async (context: ContextStamp) => {
+    accounts.assertCurrentContext(context);
+    const scope = coordinator.scope(context.context);
+    if (!scope?.sync) throw Error('sync-disabled');
+    await scope.sync.activate(scope.context);
+    accounts.assertCurrentContext(context);
+    return scope.sync;
+  };
+  const openAutoRunNotification = async (origin: ContextStamp, id: string) => {
+    accounts.assertBackgroundContext(origin);
+    if (origin.context.kind === 'team') {
+      const scope = coordinator.scope(origin.context);
+      if (!scope?.sync) return;
+      const accessible = await scope.sync.onlineFor(
+        scope.context,
+        (t, w, s) =>
+          t
+            .lookup?.(id, s)
+            .then((value) => value.workspaceId === w && value.caseId === id) ??
+          Promise.resolve(false),
+      );
+      if (!accessible) return;
+      accounts.assertBackgroundContext(origin);
+      await accounts.receiveLink(`supahelp://case/${id}`);
+    } else {
+      if (cases.context().context.kind !== 'personal')
+        await accounts.select({ kind: 'personal' });
+      accounts.assertBackgroundContext(origin);
+      accounts.receiveLocalCaseLink(id);
+    }
+    if (!window) openWindow();
+    window?.show();
+    window?.focus();
+  };
   cases.teamChats = {
     get: (chatId) => chats.teamCase(chatId),
     link: (chatId, caseId) => chats.linkTeamCase(chatId, caseId),
@@ -575,19 +629,24 @@ export async function startApplication() {
   };
   accounts.documentsVisible = () => {
     try {
-      sync.guard();
+      if (!cases.team) return false;
+      cases.team.sync.guard();
       return true;
     } catch {
       return false;
     }
   };
-  accounts.reconciled = (view, signedOut, guard) =>
-    sync.reconcile(view, signedOut, guard);
   screenshots.team = {
     active: () => accounts.snapshot().context.context.kind === 'team',
-    allowed: (book, id) => sync.imageAllowed(book, id),
-    read: (book, id) => sync.image(book, id),
-    save: (book, id, data) => sync.saveImage(book, id, data),
+    allowed: (book, id) => cases.team?.sync.imageAllowed(book, id) ?? false,
+    read: (book, id) => {
+      if (!cases.team) throw Error('sync-disabled');
+      return cases.team.sync.image(book, id);
+    },
+    save: (book, id, data) => {
+      if (!cases.team) throw Error('sync-disabled');
+      return cases.team.sync.saveImage(book, id, data);
+    },
   };
   models.configurePlaybooks(books, chats);
   models.configureResolution(resolve, chats);
@@ -626,7 +685,7 @@ export async function startApplication() {
   registerCollaborationIpc(
     featureIpc,
     cases,
-    sync,
+    foregroundSync,
     accounts,
     teamTransport,
     async () => (await models.settings()).selected,
@@ -635,7 +694,7 @@ export async function startApplication() {
   registerSyncIpc(
     featureIpc,
     cases,
-    sync,
+    foregroundSync,
     async () => (await models.settings()).selected,
   );
   registerCasesIpc(
@@ -707,7 +766,8 @@ export async function startApplication() {
       openLink: (url) => shell.openExternal(url),
       copyMarkdown: (markdown) => clipboard.writeText(markdown),
     },
-    () => autoRun.available(),
+    () =>
+      coordinator.scope(cases.context().context)?.state.available() ?? false,
   );
   registerLinearIpc(
     featureIpc,
@@ -730,18 +790,11 @@ export async function startApplication() {
     connections,
     chats,
   );
-  const autoRunSettings = new AutoRunSettingsStore(
-    () => personal.chatStore,
-    autoRun,
-  );
-  // Started by startAutoRun; stopped before a switch and on quit.
   const setTimer = (run: () => void, ms: number) => {
     const timer = setTimeout(run, ms);
     return () => clearTimeout(timer);
   };
-  // One bounded attempt to send what waits in the team outbox; it stays
-  // queued, encrypted, otherwise.
-  const flushTeam = async (ms: number) => {
+  const flushTeam = async (sync: SyncService) => {
     let cancel = () => {};
     await Promise.race([
       sync
@@ -749,99 +802,189 @@ export async function startApplication() {
         .then(() => sync.sync())
         .catch(() => {}),
       new Promise<void>((resolve) => {
-        cancel = setTimer(resolve, ms);
+        cancel = setTimer(resolve, 3_000);
       }),
     ]);
     cancel();
   };
-  const intake = new Intake({
-    cases,
-    settings: autoRunSettings,
-    zendesk,
-    connections,
-    allowOwnSlackPosts: !app.isPackaged && __SUPAHELP_DEV_SLACK_SELF_INTAKE__,
-    available: () => autoRun.available(),
-    stale: () => void autoRun.refresh(),
-    now: Date.now,
-    setTimer,
-    op: () => ({
-      context: accounts.snapshot().context,
-      signal: cases.operationSignal(),
-    }),
-  });
-  // Runs use the Auto run model; before the first save that is the chat default.
-  const autoRunModel = async () => {
-    const value = autoRunSettings.get();
-    return value.version ? value.model : (await models.settings()).selected;
-  };
-  // One random id per install: only this install may write its team runs.
-  // Personal still launches if it cannot be saved; team claims then refuse.
   const device = await installDevice(
     path.join(app.getPath('userData'), 'device-id'),
   ).catch(() => undefined);
   cases.device = device;
-  const runner: Runner = new Runner({
-    cases,
-    chats,
-    zendesk,
-    connections,
-    settings: autoRunSettings,
-    available: () => autoRun.available(),
-    model: autoRunModel,
-    signedOut: async (id) =>
-      (await modelCredentials.get(id)).mode === 'disconnected',
-    op: () => queue.operation(),
-    now: Date.now,
-    device: device?.name ?? deviceName(),
-    setTimer,
+  const slots = new RunSlots();
+  let storageAccount: string | null = null;
+  let sessionReady: number | undefined;
+  const coordinator: AutoRunCoordinator = new AutoRunCoordinator({
+    context: (context) => accounts.backgroundContext(context),
+    create: (context) => {
+      const sync =
+        context.context.kind === 'team' ? workspaces.get(context) : undefined;
+      const scopedCases = cases.forBackground(context, (stamp) =>
+        accounts.assertBackgroundContext(stamp),
+      );
+      if (sync) scopedCases.team = new TeamDocuments(sync, scopedCases);
+      const state = new AutoRunState({
+        snapshot: () => {
+          accounts.assertBackgroundContext(context);
+          return { ...accounts.snapshot(), context };
+        },
+        read: (stamp) => {
+          if (!sync) throw Error('sync-disabled');
+          return sync.onlineFor(stamp, (t, w, s) => {
+            if (!t.autoRun) throw Error('sync-disabled');
+            return t.autoRun(w, s);
+          });
+        },
+        write: (stamp, settings) => {
+          if (!sync) throw Error('sync-disabled');
+          return sync.onlineFor(stamp, (t, w, s) => {
+            if (!t.saveAutoRun) throw Error('sync-disabled');
+            return t.saveAutoRun(w, settings, s);
+          });
+        },
+        changed: () => {
+          if (
+            coordinator.scope(cases.context().context)?.state === state &&
+            window &&
+            !window.isDestroyed() &&
+            !window.webContents.isDestroyed()
+          )
+            window.webContents.send('auto-run:changed');
+        },
+      });
+      const settings = new AutoRunSettingsStore(
+        () => personal.chatStore,
+        state,
+      );
+      const available = () => {
+        if (!state.available()) return false;
+        try {
+          sync?.guard(true);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const intake = new Intake({
+        cases: scopedCases,
+        settings,
+        zendesk,
+        connections,
+        allowOwnSlackPosts:
+          !app.isPackaged && __SUPAHELP_DEV_SLACK_SELF_INTAKE__,
+        available,
+        stale: () => void state.refresh().catch(() => {}),
+        now: Date.now,
+        setTimer,
+        op: () => ({ context, signal: scopedCases.operationSignal() }),
+      });
+      const model = async () => {
+        const value = settings.get();
+        return value.version
+          ? value.model
+          : (await models.settings(true)).selected;
+      };
+      const runner: Runner = new Runner({
+        cases: scopedCases,
+        chats,
+        background: {
+          cases: scopedCases,
+          playbooks: new PlaybookService(
+            scopedCases,
+            scopedCases.store.books,
+            () => {},
+          ),
+        },
+        zendesk,
+        connections,
+        settings,
+        available,
+        model,
+        signedOut: async (id) =>
+          (await modelCredentials.get(id)).mode === 'disconnected',
+        op: () => queue.operation(),
+        now: Date.now,
+        device: device?.name ?? deviceName(),
+        setTimer,
+      });
+      const queue: RunQueue = new RunQueue({
+        cases: scopedCases,
+        runOne: (caseId, signal, selection) =>
+          runner.runOne(caseId, signal, selection),
+        missing: (caseId, op) => runner.missing(caseId, op),
+        selection: model,
+        slots,
+        context: () => context,
+        notify: (caseId, text, stamp) => {
+          accounts.assertBackgroundContext(stamp);
+          void notifications
+            .notify(autoRunScope(stamp), caseId, text, stamp, () =>
+              accounts.assertBackgroundContext(stamp),
+            )
+            .catch(() => {});
+        },
+        setTimer,
+      });
+      return { context, state, settings, intake, queue, sync };
+    },
+    release: (stamp, revoke) => workspaces.release(stamp, revoke),
+    flush: flushTeam,
   });
-  const queue: RunQueue = new RunQueue({
-    cases,
-    runOne: (caseId, signal) => runner.runOne(caseId, signal),
-    missing: (caseId, op) => runner.missing(caseId, op),
-    context: () => accounts.snapshot().context,
-    notify: (caseId, text, context) =>
-      void notifications
-        .notify(autoRunScope(context), caseId, text)
-        .catch(() => {}),
-    setTimer,
-  });
-  // T19: a team run hands off online before sign-out removes the sign-in.
   accounts.beforeSignOut = () =>
-    queue.signOut(async () => {
-      // The first may be a pass that started before the hand-off was queued.
-      await sync.sync();
-      await sync.sync();
-    });
-  cases.runLive = (caseId) => queue.holds(caseId);
-  runsSynced = () => queue.synced();
-  // Intake polls only while Auto run is available; a team asks its server
-  // first. Recovery hands off interrupted runs and starts waiting cases; a
-  // team recovers only this person's runs on this install.
-  const startAutoRun = () => {
-    void autoRun.refresh();
-    intake.start();
-    void queue.recover().catch(() => {});
+    coordinator.close('Supahelp sign-in removed', true);
+  cases.runLive = (caseId) =>
+    coordinator.holds(caseId, cases.context().context);
+  const updateAutoRun = (snapshot: AccountSnapshot, refresh = false) => {
+    if (
+      sessionReady !== accounts.authenticationGeneration() ||
+      snapshot.context.accountId !== storageAccount ||
+      snapshot.status === 'signing-in'
+    )
+      return Promise.resolve();
+    const updating = coordinator.reconcile(snapshot, refresh);
+    const selected = coordinator.scope(snapshot.context.context)?.sync;
+    if (selected !== cases.team?.sync) {
+      cases.team = selected ? new TeamDocuments(selected, cases) : undefined;
+    }
+    return updating;
   };
-  // Registered beside featureIpc, not through it: auto-run:get must answer
-  // `available: false` in a team workspace instead of failing.
+  accountChanged = (snapshot) => void updateAutoRun(snapshot).catch(() => {});
+  accounts.reconciled = (view, signedOut, guard) =>
+    signedOut ? Promise.resolve() : idleSync.reconcile(view, false, guard);
   registerAutoRunIpc(ipcMain, () => window, rendererLocation(), {
     accounts,
-    settings: autoRunSettings,
-    available: () => autoRun.available(),
-    chatDefault: async () => (await models.settings()).selected,
-    skipped: () => intake.skipped(),
-    forget: (sources) => intake.forget(sources),
-    zendesk,
-    connections,
-    cases,
-    queue,
-    teamInsights: (context, from, to, signal) =>
-      sync.onlineFor(context, (t, w, s) => {
-        if (!t.insights) throw Error('sync-disabled');
-        return t.insights(w, from, to, AbortSignal.any([s, signal]));
-      }),
-    openExternal: (url) => shell.openExternal(url),
+    workspace: (context) => {
+      const scope = coordinator.scope(context.context);
+      if (!scope) throw Error('unavailable');
+      return {
+        accounts,
+        settings: scope.settings,
+        available: () => scope.state.available(),
+        chatDefault: async () => (await models.settings()).selected,
+        skipped: () => scope.intake.skipped(),
+        forget: (sources) => scope.intake.forget(sources),
+        zendesk,
+        connections,
+        cases,
+        queue: {
+          enqueue: (id) => scope.queue.enqueue(id),
+          resume: (id, op) =>
+            scope.queue.resume(id, {
+              ...op,
+              context: scope.context,
+              guard: () => accounts.assertCurrentContext(context),
+            }),
+        },
+        teamInsights: async (_context, from, to, signal) => {
+          const sync = await foregroundSync(context);
+          return sync.onlineFor(context, (t, w, s) => {
+            if (!t.insights) throw Error('sync-disabled');
+            return t.insights(w, from, to, AbortSignal.any([s, signal]));
+          });
+        },
+        openExternal: (url) => shell.openExternal(url),
+      };
+    },
   });
   registerChatIpc({
     ipcMain: featureIpc,
@@ -886,7 +1029,9 @@ export async function startApplication() {
   const openWindow = () => {
     window = createWindow(() => cases.cancelPending());
     window.on('focus', () => {
-      void accounts.refresh().then(() => sync.sync());
+      void accounts
+        .refreshWhenSettled()
+        .then(() => updateAutoRun(accounts.snapshot(), true));
     });
     window.on('closed', () => {
       window = undefined;
@@ -895,26 +1040,24 @@ export async function startApplication() {
       screenshots.clear();
       void chats.close({ keepBackground: true });
       resources.clear();
-      // A run starting now reads the model list; closing it could fail that run.
-      if (queue.active()) models.cancelMasking();
-      else models.close();
+      models.cancelMasking();
       chats.refreshTools();
     });
   };
-  await sync.sweep();
+  await idleSync.sweep();
   await personal.activate(null);
+  sessionReady = accounts.authenticationGeneration();
   await accounts.refresh();
-  startAutoRun();
+  void updateAutoRun(accounts.snapshot());
   openWindow();
   connectLinks((url) => accounts.receiveLink(url));
   void accounts.refresh();
   const stopAccountPolling = startAccountPolling({
     accounts,
-    sync,
+    sweep: () => idleSync.sweep(),
     teamTransport,
     notifications,
-    autoRun,
-    getWindow: () => window,
+    refreshWorkspaces: () => updateAutoRun(accounts.snapshot(), true),
   });
   app.on('second-instance', (_event, argv) => {
     for (const url of argv) if (parseAppLink(url)) routeLink(url);
@@ -936,17 +1079,14 @@ export async function startApplication() {
       () => {
         quitting = true;
         stopAccountPolling();
-        intake.stop();
         for (const n of nativeNotifications.values()) n.close();
         nativeNotifications.clear();
         cases.cancelPending();
         screenshots.clear();
         // Hand off active runs before closing the database. A team hand-off
         // stays queued if this bounded send does not get it out.
-        void queue
-          .close()
-          .catch(() => false)
-          .then((released) => (released ? flushTeam(3_000) : undefined))
+        void coordinator
+          .close('Supahelp closed before Auto run finished.', true)
           .then(() => {
             // Connections still close if this throws.
             try {
@@ -960,7 +1100,7 @@ export async function startApplication() {
               zendesk.close(),
               connections.close(),
               accounts.close(),
-              sync.deactivate(),
+              workspaces.close(),
             ]);
           })
           .finally(() => {

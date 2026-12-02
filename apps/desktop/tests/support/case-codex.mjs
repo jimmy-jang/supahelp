@@ -134,6 +134,18 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   // An Auto run turn tries one Zendesk write, then ends in one hand-off
   // through the case tools, noting what the write returned.
   if (prompt.includes('Call hand_off when done.')) {
+    if (prompt.includes('WAIT_FOR_WORKSPACE_SWITCH')) {
+      const marker = join(process.env.CODEX_HOME, 'workspace-switch-waiting');
+      writeFileSync(marker, 'waiting');
+      const start = Date.now();
+      while (!existsSync(marker + '.release')) {
+        assert.ok(
+          Date.now() - start < 20_000,
+          'fixture investigation was not released',
+        );
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    }
     const notDone = [];
     const zendeskUrl = overrides.get('mcp_servers.zendesk.url');
     if (zendeskUrl) {

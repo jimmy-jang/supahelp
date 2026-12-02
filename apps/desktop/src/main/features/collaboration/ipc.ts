@@ -9,6 +9,7 @@ import {
   autoRunScope,
   type NotificationDelivery,
 } from '../notifications/service.ts';
+import { syncFor, type SyncSource } from '../sync/ipc.ts';
 import type { SyncService, SyncTransport } from '../sync/service';
 const uuid = (v: unknown): v is string =>
   typeof v === 'string' &&
@@ -19,7 +20,7 @@ const unavailable = 'This case is unavailable or you no longer have access.';
 export function registerCollaborationIpc(
   ipc: Pick<IpcMain, 'handle'>,
   cases: CaseService,
-  sync: SyncService,
+  source: SyncSource,
   accounts: AccountService,
   transport: SyncTransport | undefined,
   selection: () => Promise<ModelSelection>,
@@ -40,6 +41,7 @@ export function registerCollaborationIpc(
   ];
   for (const kind of channels)
     ipc.handle(`sync:${kind}`, async (_event, input) => {
+      let sync: SyncService | undefined;
       try {
         if (!input || typeof input !== 'object' || Array.isArray(input))
           throw Error('Invalid request.');
@@ -96,7 +98,7 @@ export function registerCollaborationIpc(
             context.context.kind === 'team' &&
             context.context.workspaceId === value.workspaceId
           ) {
-            await sync.activate(context);
+            sync = await syncFor(source, context);
             // Only sync when the case isn't cached: a sync is a network round trip.
             if (!sync.cases().some((c) => c.id === value.caseId))
               await sync.sync();
@@ -166,7 +168,7 @@ export function registerCollaborationIpc(
         }
         if (context.context.kind !== 'team')
           throw Error('Select a team workspace.');
-        await sync.activate(context);
+        sync = await syncFor(source, context);
         accounts.assertCurrentContext(context);
         if (
           kind !== 'collaboration' &&
@@ -321,7 +323,7 @@ export function registerCollaborationIpc(
                   'Supahelp couldn’t make this change. Ask the case owner to assign the case or add a contributor.',
               }[(error as { code?: string }).code ?? ''] as string | undefined)
             : undefined;
-        if (refused) void sync.sync().catch(() => {});
+        if (refused) void sync?.sync().catch(() => {});
         return {
           ok: false,
           error:

@@ -22,6 +22,7 @@
     "test": "node --import ./tests/support/test-guard.mjs --experimental-test-module-mocks --test \"tests/**/*.test.mjs\"",
     "test:packaged": "electron tests/e2e/native-smoke.cjs",
     "test:auto-run:e2e": "electron tests/e2e/auto-run.smoke.mjs",
+    "test:auto-run:background:e2e": "electron tests/e2e/background-auto-run.smoke.mjs",
     "test:tour:e2e": "electron tests/e2e/quick-tour-smoke.cjs",
     "test:mac:install": "node tests/e2e/mac-install-smoke.mjs",
     "test:linear:e2e": "vite build --config tests/e2e/vite.linear.config.mts && electron tests/e2e/linear-smoke.cjs",

@@ -773,32 +773,30 @@ test('an older answer never replaces a newer one', async (t) => {
   assert.equal(m.settings.get().version, 2);
 });
 
-test('account polling refreshes team Auto run without a focused window', async (t) => {
+test('account polling refreshes background workspaces independently of navigation', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const { startAccountPolling } =
     await import('../../../src/main/app/account-polling.ts');
-  let kind = 'team';
-  let refreshes = 0;
   let accountRefreshes = 0;
+  let workspaceRefreshes = 0;
   const stop = startAccountPolling({
     accounts: {
       principal: () => undefined,
-      snapshot: () => ({ context: { context: { kind } } }),
-      refresh: async () => void accountRefreshes++,
-      featureFlagsNeedRefresh: () => false,
+      refreshWhenSettled: async () => void accountRefreshes++,
     },
-    sync: { checkExpiry() {}, sweep: async () => {}, sync: async () => {} },
+    sweep: async () => {},
     notifications: {},
-    autoRun: { refresh: async () => void refreshes++ },
-    getWindow: () => undefined,
+    refreshWorkspaces: async () => void workspaceRefreshes++,
   });
   t.after(stop);
   t.mock.timers.tick(60_000);
-  assert.equal(refreshes, 1);
-  assert.equal(accountRefreshes, 0);
-  kind = 'personal';
+  await Promise.resolve();
+  assert.equal(accountRefreshes, 1);
+  assert.equal(workspaceRefreshes, 1);
+  stop();
   t.mock.timers.tick(60_000);
-  assert.equal(refreshes, 1);
+  await Promise.resolve();
+  assert.equal(workspaceRefreshes, 1);
 });
 
 // A refresh that overlaps a save: the newest stored settings win.

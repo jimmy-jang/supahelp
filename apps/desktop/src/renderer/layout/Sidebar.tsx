@@ -19,7 +19,12 @@ type View =
   | { kind: 'cases'; filter: CaseFilter }
   | { kind: 'insights' }
   | { kind: 'notifications' }
-  | { kind: 'settings'; page: SettingsPage; billingFor?: { id: string } };
+  | {
+      kind: 'settings';
+      page: SettingsPage;
+      billingFor?: { id: string };
+      connectionQuery?: string;
+    };
 
 const RECENT_CHATS = 4;
 const RECENT_PLAYBOOKS = 3;

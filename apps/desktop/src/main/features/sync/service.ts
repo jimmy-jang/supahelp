@@ -150,6 +150,9 @@ export class SyncService {
     transport?: SyncTransport;
     changed: () => void;
     invalidated?: () => void;
+    assertForeground?: (context: ContextStamp) => void;
+    assertSession?: () => void;
+    cacheOpen?: (accountId: string, workspaceId: string) => boolean;
     now?: () => number;
   }) {
     this.options = options;
@@ -161,6 +164,9 @@ export class SyncService {
     transport?: SyncTransport;
     changed: () => void;
     invalidated?: () => void;
+    assertForeground?: (context: ContextStamp) => void;
+    assertSession?: () => void;
+    cacheOpen?: (accountId: string, workspaceId: string) => boolean;
     now?: () => number;
   };
   snapshot(): SyncStatus {
@@ -214,7 +220,10 @@ export class SyncService {
     const root = join(this.options.directory, account.account.id);
     for (const name of await readdir(root).catch(() => [] as string[])) {
       guard();
-      if (!account.workspaces.some((w) => w.id === name)) {
+      if (
+        !account.workspaces.some((w) => w.id === name) &&
+        !this.options.cacheOpen?.(account.account.id, name)
+      ) {
         if (
           this.context?.context.kind === 'team' &&
           this.context.context.workspaceId === name
@@ -235,6 +244,7 @@ export class SyncService {
     return this.changeContext(() => this.activateContext(stamp));
   }
   private async activateContext(context: ContextStamp) {
+    this.options.assertSession?.();
     if (
       this.context &&
       (this.store || !this.options.transport) &&
@@ -255,7 +265,7 @@ export class SyncService {
       this.notify();
       return;
     }
-    this.store = await TeamStore.open(
+    const store = await TeamStore.open(
       join(
         this.options.directory,
         context.accountId,
@@ -264,7 +274,14 @@ export class SyncService {
       `${context.accountId}/${context.context.workspaceId}`,
       this.options.encryption,
     );
-    this.boot = this.store.get<Clock>('clock');
+    try {
+      this.options.assertSession?.();
+    } catch (error) {
+      store.close();
+      throw error;
+    }
+    this.store = store;
+    this.boot = store.get<Clock>('clock');
     this.monotonic = performance.now();
     this.status = { state: 'checking', pending: 0 };
     try {
@@ -284,9 +301,10 @@ export class SyncService {
         if (!/^[a-f0-9-]{36}$/.test(account)) continue;
         for (const workspace of await readdir(
           join(this.options.directory, account),
-        )) {
+        ).catch(() => [] as string[])) {
           if (
             !/^[a-f0-9-]{36}$/.test(workspace) ||
+            this.options.cacheOpen?.(account, workspace) ||
             (this.context?.accountId === account &&
               this.context.context.kind === 'team' &&
               this.context.context.workspaceId === workspace)
@@ -300,7 +318,11 @@ export class SyncService {
               this.options.encryption,
             );
             const clock = store.get<Clock>('clock');
-            if (clock && this.clockNow() - clock.local >= 30 * day) {
+            if (
+              clock &&
+              this.clockNow() - clock.local >= 30 * day &&
+              !this.options.cacheOpen?.(account, workspace)
+            ) {
               await store.destroy();
               store = undefined;
             }
@@ -404,6 +426,7 @@ export class SyncService {
     this.options.invalidated?.();
   }
   guard(write = false) {
+    this.options.assertSession?.();
     if (['locked', 'revoked'].includes(this.status.state))
       throw Error('sync-locked');
     if (write && this.status.state === 'read-only')
@@ -419,7 +442,6 @@ export class SyncService {
   }
   assertContext(context: ContextStamp) {
     if (
-      context.generation !== this.context?.generation ||
       context.accountId !== this.context?.accountId ||
       context.context.kind !== 'team' ||
       this.context?.context.kind !== 'team' ||
@@ -427,6 +449,10 @@ export class SyncService {
       context.context.organizationId !== this.context.context.organizationId
     )
       throw Error('case-context');
+    if (context.generation !== this.context.generation) {
+      if (!this.options.assertForeground) throw Error('case-context');
+      this.options.assertForeground(context);
+    }
   }
   // Snapshot consumers invalidate searches on document changes, not lease polls.
   searchRevision() {
@@ -674,12 +700,14 @@ export class SyncService {
       context = this.context;
     const valid = () => {
       controller.signal.throwIfAborted();
+      this.options.assertSession?.();
       if (this.store !== store || this.context !== context)
         throw Error('case-context');
     };
     const run = async () => {
       this.running = true;
       try {
+        valid();
         const old = store.get<Clock>('clock');
         const steady =
           !!old && ['synced', 'read-only'].includes(this.status.state);
@@ -1003,7 +1031,7 @@ export class SyncService {
         if (code === 'account-session-revoked') {
           const principal = this.context?.accountId;
           await this.revoke();
-          if (principal)
+          if (principal && !this.options.cacheOpen)
             await rm(join(this.options.directory, principal), {
               recursive: true,
               force: true,
@@ -1089,6 +1117,7 @@ export class SyncService {
       );
       if (this.pending) await this.pending;
       valid();
+      this.validateLease(lease);
       const old = this.guard();
       if (lease.enrollment !== old.enrollment || lease.epoch !== old.epoch) {
         await this.sync();
@@ -1221,8 +1250,15 @@ export class SyncService {
         this.notify();
       }
   }
-  deactivate() {
-    return this.changeContext(() => this.deactivateContext());
+  deactivate({ revoke = false } = {}) {
+    this.controller.abort();
+    return this.changeContext(async () => {
+      try {
+        if (revoke) await this.revoke();
+      } finally {
+        await this.deactivateContext();
+      }
+    });
   }
   private async deactivateContext() {
     this.cacheGeneration++;

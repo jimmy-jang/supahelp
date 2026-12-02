@@ -181,6 +181,28 @@ app
     assert.ok(connected.scopes.includes('ticket_views:read'));
     assert.equal(connected.access, 'write');
 
+    // An existing connection keeps the catalog behind Add connection.
+    for (const [id, name] of [
+      ['slack', 'Slack'],
+      ['gmail', 'Gmail'],
+      ['outlook', 'Outlook'],
+    ]) {
+      await openSettings('Auto run');
+      await press(button('Add source'));
+      await heading('Add source');
+      await press(
+        `[...document.querySelectorAll('${settings} button')].find((b) => [...b.querySelectorAll('span')].some((s) => s.textContent === ${JSON.stringify(name)}))`,
+      );
+      await heading('Add connection');
+      await see(
+        `document.querySelector('input[aria-label="Search connections"]')?.value === ${JSON.stringify(name)} && !!document.querySelector('button[data-tool="${id}"]')`,
+        `${name} in Add connection`,
+      );
+      await press(button('Done'));
+      await heading('Connections');
+      await see(`!!(${button('Add connection')})`);
+    }
+
     // Add a source: Settings → Auto run → Add source → Zendesk → the view.
     await openSettings('Auto run');
     await press(button('Add source'));

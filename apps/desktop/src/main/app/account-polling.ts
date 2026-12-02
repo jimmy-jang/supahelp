@@ -1,22 +1,19 @@
-import type { BrowserWindow } from 'electron';
 import type { AccountService } from '../features/accounts/service';
 import type { NotificationDelivery } from '../features/notifications/service';
-import type { SyncService, SyncTransport } from '../features/sync/service';
+import type { SyncTransport } from '../features/sync/service';
 
 export function startAccountPolling({
   accounts,
-  sync,
+  sweep,
   teamTransport,
   notifications,
-  autoRun,
-  getWindow,
+  refreshWorkspaces,
 }: {
   accounts: AccountService;
-  sync: SyncService;
+  sweep(): Promise<void>;
   teamTransport?: SyncTransport;
   notifications: NotificationDelivery;
-  autoRun?: { refresh(): Promise<void> };
-  getWindow(): BrowserWindow | undefined;
+  refreshWorkspaces(): Promise<void>;
 }) {
   let checkingNotifications = false;
   const notificationPolling = new AbortController();
@@ -28,22 +25,20 @@ export function startAccountPolling({
     ) {
       checkingNotifications = true;
       const principal = accounts.principal();
+      const session = accounts.authenticationGeneration();
+      const current = () =>
+        !notificationPolling.signal.aborted &&
+        accounts.principal() === principal &&
+        accounts.authenticationGeneration() === session;
       void teamTransport
         .allNotifications(notificationPolling.signal)
         .then(async (value) => {
-          if (
-            !notificationPolling.signal.aborted &&
-            accounts.principal() === principal
-          ) {
+          if (current()) {
             await notifications.preferences(
               `${principal}/personal`,
               value.preferences,
             );
-            if (
-              notificationPolling.signal.aborted ||
-              accounts.principal() !== principal
-            )
-              return;
+            if (!current()) return;
             await notifications.deliver(
               `${principal}/team`,
               value.events,
@@ -56,19 +51,11 @@ export function startAccountPolling({
           checkingNotifications = false;
         });
     }
-    const team = accounts.snapshot().context.context.kind === 'team';
-    // Intake keeps polling without a window, so its team answer must too.
-    if (team) void autoRun?.refresh().catch(() => {});
-    if (getWindow()?.isFocused()) {
-      if (team)
-        void accounts
-          .refresh()
-          .then(() => sync.sync())
-          .catch(() => {});
-      else if (accounts.featureFlagsNeedRefresh()) void accounts.refresh();
-    }
-    sync.checkExpiry();
-    void sync.sweep();
+    void accounts
+      .refreshWhenSettled()
+      .then(refreshWorkspaces)
+      .catch(() => {});
+    void sweep().catch(() => {});
   }, 60_000);
   accountTimer.unref();
   return () => {

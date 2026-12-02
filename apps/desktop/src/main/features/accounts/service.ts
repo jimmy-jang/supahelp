@@ -96,12 +96,6 @@ export class AccountService {
       delete snapshot.view.featureFlags;
     return snapshot;
   }
-  featureFlagsNeedRefresh(): boolean {
-    return (
-      !!this.featureFlagExpiry &&
-      this.featureFlagExpiry.at - Date.now() <= 60_000
-    );
-  }
   private updateFeatureFlagExpiry(hasDecisions = false) {
     clearTimeout(this.featureFlagExpiry?.timer);
     this.featureFlagExpiry = hasDecisions
@@ -119,6 +113,48 @@ export class AccountService {
   }
   principal(): string | null {
     return this.state.context.accountId;
+  }
+  // Background stamps never share the renderer's navigation generations.
+  backgroundContext(context: ActiveContext): ContextStamp {
+    return {
+      accountId: this.principal(),
+      generation: -1 - this.authenticationGeneration(),
+      context,
+    };
+  }
+  assertBackgroundContext(stamp: ContextStamp) {
+    if (
+      stamp.accountId !== this.principal() ||
+      stamp.generation !== -1 - this.authenticationGeneration() ||
+      this.state.status === 'signing-in'
+    )
+      throw Error('case-context');
+    const context = stamp.context;
+    if (context.kind === 'team' && !this.hasWorkspace(context))
+      throw Error('case-context');
+  }
+  private hasWorkspace(context: Extract<ActiveContext, { kind: 'team' }>) {
+    const view = this.state.view;
+    return (
+      view?.account.id === this.principal() &&
+      view.workspaces.some(
+        (w) =>
+          w.id === context.workspaceId &&
+          w.organizationId === context.organizationId,
+      ) &&
+      view.organizations.some(
+        (o) =>
+          o.id === context.organizationId &&
+          ['active', 'read-only'].includes(o.access),
+      )
+    );
+  }
+  async canUseInBackground(capability: string) {
+    const stamp = this.backgroundContext({ kind: 'personal' });
+    this.assertBackgroundContext(stamp);
+    const allowed = await this.access.allows(capability, stamp.accountId);
+    this.assertBackgroundContext(stamp);
+    return allowed;
   }
   assertCurrentContext(input: unknown) {
     const stamp = input as ContextStamp | undefined;
@@ -245,6 +281,10 @@ export class AccountService {
     }
     return generation;
   }
+  async refreshWhenSettled() {
+    await this.cleanup.catch(() => {});
+    return this.refresh();
+  }
   async refresh(afterSignIn = false): Promise<void> {
     if (
       this.authenticationChanging ||
@@ -280,7 +320,7 @@ export class AccountService {
             ),
         );
       if (view.account.id !== this.principal() || !valid || this.switching) {
-        this.state.view = null;
+        this.state.view = view.account.id === this.principal() ? view : null;
         const firstTeam =
           view.account.id !== this.principal()
             ? view.workspaces.find((w) =>

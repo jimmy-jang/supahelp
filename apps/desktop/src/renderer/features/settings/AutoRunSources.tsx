@@ -72,14 +72,14 @@ export function SourceBrowser({
   notice,
   onBack,
   onTool,
-  onConnections,
+  onAddConnection,
 }: {
   settings: AutoRunSettings;
   linkOf: (kind: SourceKind) => Link;
   notice: ReactNode;
   onBack: () => void;
   onTool: (kind: SourceKind) => void;
-  onConnections: () => void;
+  onAddConnection: (name: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('all');
@@ -162,7 +162,9 @@ export function SourceBrowser({
                   key={tool.id}
                   type="button"
                   disabled={!tool.kind}
-                  onClick={() => (ready ? onTool(tool.kind!) : onConnections())}
+                  onClick={() =>
+                    ready ? onTool(tool.kind!) : onAddConnection(tool.name)
+                  }
                   className={cardClass}
                 >
                   <span
@@ -185,10 +187,10 @@ export function SourceBrowser({
                         : ready
                           ? `Connected${link.account ? ` · ${link.account}` : ''}`
                           : link.status === 'reconnect'
-                            ? 'Needs reconnecting · Open Connections'
+                            ? 'Needs reconnecting · View connection'
                             : link.status === 'connecting'
-                              ? 'Connecting… · Open Connections'
-                              : 'Not connected · Open Connections'}
+                              ? 'Connecting… · View connection'
+                              : 'Not connected · Set up connection'}
                     </span>
                   </span>
                   {!link ? (
@@ -234,7 +236,7 @@ export function SourcePicker({
   onBack,
   onDone,
   onSave,
-  onConnections,
+  onAddConnection,
   onReconnect,
 }: {
   kind: SourceKind;
@@ -249,7 +251,7 @@ export function SourcePicker({
   onDone: () => void;
   // Resolves true when the settings were saved.
   onSave: (sources: AutoRunSource[]) => Promise<boolean>;
-  onConnections: () => void;
+  onAddConnection: () => void;
   // A new Zendesk sign-in with the same site and access: an error line, or
   // undefined once connected.
   onReconnect: () => Promise<string | undefined>;
@@ -367,10 +369,10 @@ export function SourcePicker({
             !error.startsWith('zendesk-views-') && (
               <button
                 type="button"
-                onClick={onConnections}
+                onClick={onAddConnection}
                 className={linkClass}
               >
-                Open Connections
+                View connection
               </button>
             )
           )}
