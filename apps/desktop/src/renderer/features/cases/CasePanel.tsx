@@ -460,22 +460,10 @@ export function CasePanel({
   // What we know: Confirmed, Guess, other, then Ruled out folded away.
   const findingsBody = () => (
     <>
-      {(
-        [
-          ['Confirmed', findingIds.confirmed],
-          ['Guess', findingIds.guess],
-          ['Other', findingIds.other],
-        ] as const
-      ).map(
-        ([label, ids]) =>
-          ids.length > 0 && (
-            <div key={label}>
-              <div className="mt-2 mb-0.5 text-label font-medium text-ink-3">
-                {label}
-              </div>
-              {sectionBody('findings', [...ids], false)}
-            </div>
-          ),
+      {sectionBody(
+        'findings',
+        [...findingIds.confirmed, ...findingIds.guess, ...findingIds.other],
+        false,
       )}
       {findingIds.ruledOut.length > 0 && (
         <details className="mt-1 [&_summary::-webkit-details-marker]:hidden">
@@ -732,7 +720,7 @@ export function CasePanel({
                   ·
                 </span>
               )}
-              <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 px-1.5">
+              <span className="inline-flex max-w-full shrink-0 flex-wrap items-center gap-1.5 px-1.5 [&>button]:ml-0">
                 {node}
               </span>
             </Fragment>
@@ -751,7 +739,9 @@ export function CasePanel({
             : undefined
         }
       />
-      {!closed && resolveControls}
+      {!closed && resolveControls && (
+        <div className="mt-3">{resolveControls}</div>
+      )}
 
       {BRIEF.map((block) => {
         const keys = block.sections.filter(shown);
@@ -814,7 +804,7 @@ export function CasePanel({
               )}
             </Field>
           )}
-          {(d.contributorIds.length > 0 || !!bringIn) && (
+          {(d.contributorIds.length > 0 || canEdit) && (
             <Field label="Contributors">
               <CaseLookup
                 property="Contributors"
@@ -853,7 +843,7 @@ export function CasePanel({
               />
             </Field>
           )}
-          {(casePlaybooks.length > 0 || playbookLookup.length > 0) && (
+          {(casePlaybooks.length > 0 || canEdit) && (
             <Field label="Playbook">
               <CaseLookup
                 property="Playbook"

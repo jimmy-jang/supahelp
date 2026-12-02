@@ -677,13 +677,18 @@ app.whenReady().then(async () => {
         evaluate(
           `document.querySelector('aside[aria-label^="Case"] button[title="Look up ${property}"]').click()`,
         );
-      for (const property of [
-        'status',
-        'owner',
-        'contributors',
-        'ticket',
-        'playbook',
-      ]) {
+      // A personal case is always yours: no Owner in the meta line.
+      assert.equal(
+        await evaluate(
+          `!!document.querySelector('aside[aria-label^="Case"] button[title="Look up owner"]')`,
+        ),
+        false,
+      );
+      // Contributors and Playbook live in the collapsed Details fold.
+      await evaluate(
+        `document.querySelectorAll('aside[aria-label^="Case"] details').forEach(d=>{d.open=true})`,
+      );
+      for (const property of ['status', 'contributors', 'ticket', 'playbook']) {
         await openLookup(property);
         await waitFor(() =>
           evaluate(
