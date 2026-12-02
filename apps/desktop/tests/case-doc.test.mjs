@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import {
   applyChange,
   caseMarkdown,
+  forYouFirst,
+  groupFindings,
   undoChange,
 } from '../src/renderer/features/cases/caseDoc.ts';
 
@@ -51,39 +53,101 @@ const md = (d) =>
     },
   );
 
-test('Markdown keeps the panel headings, numbers and header fields', () => {
+test('Markdown follows the hand-off brief order', () => {
   assert.equal(
     md(doc()),
     `# Case #412 · Charged twice in March
 
 - **Status:** Needs approval
-- **Owner:** Jimmy (support)
-- **Contributors:** Sam (developer)
 - **Customer:** Brightway Studio · \`cus_Nf7a\` (Confirmed)
 - **Ticket:** \`ZD #48213\` · \`Linear ENG-311\`
-- **Playbook:** Duplicate charge after webhook retry (suggested)
-- **Updated:** 9:41 · AI for Jimmy
+- **Owner:** Jimmy (support)
 
-## 1. Summary
+## Where it stands
 
 Charged twice on renewal.
 
-## 2. Customer
+- **Next step:** Approve the refund.
 
-- **Account:** Team plan
-
-## 5. Findings
+## What we know
 
 - **Confirmed:** Two invoices — Stripe in_1 _(Jimmy)_
 
-## 8. Next step
+## Details
 
-Approve the refund.
+- **Contributors:** Sam (developer)
+- **Playbook:** Duplicate charge after webhook retry (suggested)
+- **Account:** Team plan
+- **Updated:** 9:41 · AI for Jimmy
 
 ## Similar cases
 
 - #287 · Retry duplicate — Refunded _(Marco)_
 `,
+  );
+});
+
+test('Markdown leaves out Owner and Contributors when unset', () => {
+  const out = md({ ...doc(), ownerId: '', contributorIds: [] });
+  assert.ok(!out.includes('**Owner:**'));
+  assert.ok(!out.includes('**Contributors:**'));
+});
+
+test('Markdown puts reproduction under Problem', () => {
+  const d = doc();
+  d.sections.problem = { rows: [['Observed', 'Two charges']] };
+  d.sections.reproduction = { rows: [['Expected', 'One invoice']] };
+  assert.ok(
+    md(d).includes(
+      '## Problem\n\n- **Observed:** Two charges\n\n### Steps to reproduce\n\n- **Expected:** One invoice',
+    ),
+  );
+});
+
+test('Markdown orders findings Confirmed, Guess, other, Ruled out', () => {
+  const d = doc();
+  const f = (id, pill) => ({ id, pill, text: id, by: 'AI' });
+  d.sections.findings = {
+    entries: [f('r', 'Ruled out'), f('g', 'Guess'), f('c', 'Confirmed')],
+  };
+  const out = md(d);
+  const at = (p) => out.indexOf(`**${p}:**`);
+  assert.ok(at('Confirmed') < at('Guess'));
+  assert.ok(at('Guess') < at('Ruled out'));
+});
+
+test('groupFindings puts unknown pills in other and keeps order', () => {
+  const e = ['Ruled out', 'Guess', 'Confirmed', 'Unverified', 'Confirmed'].map(
+    (pill, i) => ({ id: String(i), pill }),
+  );
+  const g = groupFindings(e);
+  assert.deepEqual(
+    g.confirmed.map((x) => x.id),
+    ['2', '4'],
+  );
+  assert.deepEqual(
+    g.guess.map((x) => x.id),
+    ['1'],
+  );
+  assert.deepEqual(
+    g.other.map((x) => x.pill),
+    ['Unverified'],
+  );
+  assert.deepEqual(
+    g.ruledOut.map((x) => x.id),
+    ['0'],
+  );
+});
+
+test('forYouFirst moves questions for me to the top, stable', () => {
+  const q = [{ id: 'a' }, { id: 'b', recipientId: 'me' }, { id: 'c' }];
+  assert.deepEqual(
+    forYouFirst(q, 'me').map((x) => x.id),
+    ['b', 'a', 'c'],
+  );
+  assert.deepEqual(
+    forYouFirst(q, undefined).map((x) => x.id),
+    ['a', 'b', 'c'],
   );
 });
 

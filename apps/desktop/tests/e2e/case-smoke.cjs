@@ -455,7 +455,7 @@ app.whenReady().then(async () => {
         evaluate("document.body.textContent.includes('Copied')"),
       );
       const markdown = await evaluate('window.__caseMarkdown');
-      assert.match(markdown, /## 5\. Findings/);
+      assert.match(markdown, /## What we know/);
       assert.match(markdown, /Later checked finding/);
       // Masking is pattern-only: emails and secrets, not names or addresses.
       assert.doesNotMatch(markdown, /alex@example.test/);
