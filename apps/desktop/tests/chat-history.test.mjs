@@ -22,7 +22,11 @@ async function settled(service, id) {
 
 test('chat history, titles and deletions survive window close and storage reopen', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'chat-history-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  let store;
+  t.after(async () => {
+    store?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
   const prompts = [];
   const provider = {
     open: () => ({
@@ -33,7 +37,7 @@ test('chat history, titles and deletions survive window close and storage reopen
       close() {},
     }),
   };
-  let store = await ChatStore.open(directory, 'local-chats', encryption);
+  store = await ChatStore.open(directory, 'local-chats', encryption);
   let chats = new ChatService(provider, () => {}, store);
   const id = chats.send({ text: 'Keep my conversation' });
   await settled(chats, id);
@@ -50,7 +54,6 @@ test('chat history, titles and deletions survive window close and storage reopen
   );
   store.close();
   store = await ChatStore.open(directory, 'local-chats', encryption);
-  t.after(() => store.close());
   chats = new ChatService(provider, () => {}, store);
   assert.deepEqual(chats.snapshot().chats, before);
   chats.send({ chatId: id, text: 'Continue after restart' });
@@ -68,7 +71,6 @@ for (const [storeName, moduleName] of [
   test(`an abruptly terminated ${storeName} process retains partial chat text and restarts idle`, async (t) => {
     const { spawn } = await import('node:child_process');
     const directory = await mkdtemp(join(tmpdir(), 'chat-crash-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
     const program = `
     import {ChatService} from ${JSON.stringify(new URL('../src/main/features/chat/service.ts', import.meta.url).href)};
     import {${storeName}} from ${JSON.stringify(new URL(`../src/main/platform/${moduleName}.ts`, import.meta.url).href)};
@@ -91,17 +93,22 @@ for (const [storeName, moduleName] of [
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );
-    t.after(() => child.kill('SIGKILL'));
+    const closed = new Promise((resolve) => child.once('close', resolve));
+    let store;
+    t.after(async () => {
+      child.kill('SIGKILL');
+      await closed;
+      store?.close();
+      await rm(directory, { recursive: true, force: true });
+    });
     await new Promise((resolve, reject) => {
       child.stdout.once('data', resolve);
       child.once('error', reject);
       child.once('exit', () => reject(Error('Process exited before saving')));
     });
-    const exited = new Promise((resolve) => child.once('exit', resolve));
     child.kill('SIGKILL');
-    await exited;
-    const store = await ChatStore.open(directory, 'local-chats', encryption);
-    t.after(() => store.close());
+    await closed;
+    store = await ChatStore.open(directory, 'local-chats', encryption);
     const chats = new ChatService(
       { open: () => assert.fail('must not resume a provider on startup') },
       () => {},

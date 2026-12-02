@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { join } from 'node:path';
 import { mockSubscriptionPolicy } from '../../support/subscription-policy.mjs';
 
 import { publicChatError } from '../../../src/main/features/chat/service.ts';
@@ -364,7 +365,7 @@ test('with Ask first, project edits wait for the user and a decline is refused',
   assert.equal((await options.canUseTool('Edit', edit, {})).behavior, 'allow');
   assert.deepEqual(asked[0], {
     tool: 'Edit',
-    path: 'src/a.ts',
+    path: join('src', 'a.ts'),
     before: 'a',
     after: 'b',
   });

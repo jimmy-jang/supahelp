@@ -43,7 +43,8 @@ test('encrypted credentials survive restart, isolate people and erase keys on re
   assert.deepEqual(await store().get('claude'), { mode: 'api-key', key });
   const file = join(home, 'claude.enc');
   assert.equal((await readFile(file)).includes(Buffer.from(key)), false);
-  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  if (process.platform !== 'win32')
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
   owner = 'person-b';
   assert.deepEqual(await store().get('claude'), { mode: 'disconnected' });
   owner = 'person-a';

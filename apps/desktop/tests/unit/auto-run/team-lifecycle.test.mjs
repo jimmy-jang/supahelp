@@ -256,7 +256,6 @@ async function mac(
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'team-run-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const now = Date.now();
   const accountId = `${person.repeat(8)}-1111-1111-1111-111111111111`;
   const m = {
@@ -415,6 +414,7 @@ async function mac(
   t.after(async () => {
     await m.queue.close().catch(() => {});
     await m.sync.deactivate();
+    await rm(dir, { recursive: true, force: true });
   });
   return m;
 }

@@ -444,9 +444,8 @@ test('restart hands off interrupted runs and starts waiting cases', async (t) =>
 
 // A database file as a crash leaves it: one case Investigating with nothing
 // running it, one queued behind it. Nothing has prepared the store that opens it.
-async function crashed(t) {
+async function crashed(t, currentFile = 'cases.db') {
   const dir = mkdtempSync(join(tmpdir(), 'auto-run-restart-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'cases.db');
   const { environment } = caseEnvironment();
   const cases = new CaseService(new CaseStore(file), () => {}, environment);
@@ -464,12 +463,18 @@ async function crashed(t) {
         op,
       )
     ).caseId;
-  const [running, queued] = [await add(1), await add(2)];
-  cases.run(running, op);
-  cases.run(queued, op);
-  await cases.setRunStatus(running, 'running', op);
-  cases.close();
-  return { dir, file, running, queued };
+  try {
+    const [running, queued] = [await add(1), await add(2)];
+    cases.run(running, op);
+    cases.run(queued, op);
+    await cases.setRunStatus(running, 'running', op);
+    cases.close();
+    const fixture = setup(t, new CaseStore(join(dir, currentFile)));
+    return { fixture, file, running, queued };
+  } finally {
+    cases.close();
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+  }
 }
 const ranInOrder = (s, ids) =>
   assert.deepEqual(
@@ -478,42 +483,39 @@ const ranInOrder = (s, ids) =>
   );
 
 test('launch recovers an unprepared database without rerunning the interrupted case', async (t) => {
-  const seeded = await crashed(t);
-  const s = setup(t, new CaseStore(seeded.file));
+  const { fixture: s, running, queued } = await crashed(t);
   assert.equal(s.cases.store.ready, false);
   await s.queue.recover();
   await started(s, 1);
-  ranInOrder(s, [seeded.queued]);
-  assert.equal(s.status(seeded.running), 'handoff');
-  assert.equal(s.status(seeded.queued), 'running');
+  ranInOrder(s, [queued]);
+  assert.equal(s.status(running), 'handoff');
+  assert.equal(s.status(queued), 'running');
 });
 
 test('an account switch recovers the next unprepared database', async (t) => {
-  const seeded = await crashed(t);
-  const s = setup(t, new CaseStore(join(seeded.dir, 'other.db')));
+  const { fixture: s, file, running, queued } = await crashed(t, 'other.db');
   await s.queue.recover();
   // As bootstrap's invalidate: close the queue, switch, activate, recover.
   await s.queue.close();
   s.switchContext();
-  await s.cases.activate(seeded.file);
+  await s.cases.activate(file);
   assert.equal(s.cases.store.ready, false);
   await s.queue.recover();
   await started(s, 1);
-  ranInOrder(s, [seeded.queued]);
-  assert.equal(s.status(seeded.running), 'handoff');
+  ranInOrder(s, [queued]);
+  assert.equal(s.status(running), 'handoff');
 });
 
 test('without Auto run, recovery starts nothing and leaves the cases to a person', async (t) => {
-  const seeded = await crashed(t);
-  const s = setup(t, new CaseStore(seeded.file));
+  const { fixture: s, running, queued } = await crashed(t);
   s.available = false;
   await s.queue.recover();
-  assert.equal(s.status(seeded.running), 'handoff');
-  assert.equal(s.status(seeded.queued), 'queued');
+  assert.equal(s.status(running), 'handoff');
+  assert.equal(s.status(queued), 'queued');
   await s.retry();
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(s.replies.length, 0);
-  for (const id of [seeded.running, seeded.queued])
+  for (const id of [running, queued])
     assert.deepEqual(s.cases.setStatus(id, 'inv', s.op()), {
       status: 'inv',
       pendingSync: false,
@@ -522,9 +524,9 @@ test('without Auto run, recovery starts nothing and leaves the cases to a person
 
 test('recovery does not migrate a database from before Auto run', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'auto-run-restart-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'cases.db');
   const s = setup(t, new CaseStore(file));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   await s.queue.recover();
   assert.equal(s.cases.store.ready, true);
   assert.deepEqual(await s.cases.runCases(s.op()), []);

@@ -189,32 +189,37 @@ export class CaseStore {
       (run) => this.transaction(run),
       (id, updated) => this.countPilotPublication(id, updated),
     );
-    this.configure();
-    const { user_version } = this.db.prepare('PRAGMA user_version').get() as {
-      user_version: number;
-    };
-    if (user_version === 0)
-      this.transaction(() => {
-        this.db.exec(SCHEMA);
-        this.db
-          .prepare(
-            "INSERT INTO workspaces (id, org_id, name, kind) VALUES (?, NULL, 'Personal', 'personal')",
-          )
-          .run(PERSONAL);
-        this.db.exec('PRAGMA user_version = 2');
-      });
-    else if (user_version > 6)
-      throw Error('This case database is from a newer Supahelp.');
-    this.schemaVersion = user_version || 2;
-    if (
-      !this.db
-        .prepare('PRAGMA table_info(cases)')
-        .all()
-        .some((c) => c.name === 'contributor_ids')
-    )
-      this.db.exec(
-        "ALTER TABLE cases ADD COLUMN contributor_ids TEXT NOT NULL DEFAULT '[]'",
-      );
+    try {
+      const { user_version } = this.db.prepare('PRAGMA user_version').get() as {
+        user_version: number;
+      };
+      if (user_version > 6)
+        throw Error('This case database is from a newer Supahelp.');
+      this.configure();
+      if (user_version === 0)
+        this.transaction(() => {
+          this.db.exec(SCHEMA);
+          this.db
+            .prepare(
+              "INSERT INTO workspaces (id, org_id, name, kind) VALUES (?, NULL, 'Personal', 'personal')",
+            )
+            .run(PERSONAL);
+          this.db.exec('PRAGMA user_version = 2');
+        });
+      this.schemaVersion = user_version || 2;
+      if (
+        !this.db
+          .prepare('PRAGMA table_info(cases)')
+          .all()
+          .some((c) => c.name === 'contributor_ids')
+      )
+        this.db.exec(
+          "ALTER TABLE cases ADD COLUMN contributor_ids TEXT NOT NULL DEFAULT '[]'",
+        );
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
   async activate(file: string) {

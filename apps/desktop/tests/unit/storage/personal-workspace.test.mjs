@@ -15,23 +15,16 @@ const encryption = {
 };
 test('stable case and chat services switch storage and restore only the selected workspace', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'personal-isolation-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const cases = new CaseStore(join(root, 'a.db'));
-  t.after(() => cases.close());
-  const a = await ChatStore.open(
-    join(root, 'a-chats'),
-    'local-chats',
-    encryption,
-  );
-  const b = await ChatStore.open(
-    join(root, 'b-chats'),
-    'local-chats',
-    encryption,
-  );
-  t.after(() => {
-    a.close();
-    b.close();
+  let cases, a, b;
+  t.after(async () => {
+    cases?.close();
+    a?.close();
+    b?.close();
+    await rm(root, { recursive: true, force: true });
   });
+  cases = new CaseStore(join(root, 'a.db'));
+  a = await ChatStore.open(join(root, 'a-chats'), 'local-chats', encryption);
+  b = await ChatStore.open(join(root, 'b-chats'), 'local-chats', encryption);
   const chats = new ChatService(
     {
       open() {
@@ -80,25 +73,30 @@ test('project selections do not cross workspace activation', async (t) => {
 test('personal directories reject untrusted account paths', async () => {
   const { personalDirectory } =
     await import('../../../src/main/platform/personal-workspace.ts');
-  assert.equal(personalDirectory('/profile', null), '/profile/personal/guest');
+  const profile = join(tmpdir(), 'profile');
+  assert.equal(
+    personalDirectory(profile, null),
+    join(profile, 'personal', 'guest'),
+  );
   const id = randomUUID();
   assert.equal(
-    personalDirectory('/profile', id),
-    `/profile/personal/accounts/${id}`,
+    personalDirectory(profile, id),
+    join(profile, 'personal', 'accounts', id),
   );
   for (const bad of ['../a', '', 'guest', 'a/b'])
-    assert.throws(() => personalDirectory('/profile', bad));
+    assert.throws(() => personalDirectory(profile, bad));
 });
 
 test('switching during a reply saves partial text only to the old chat store', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'personal-stream-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const a = await ChatStore.open(join(root, 'a'), 'local-chats', encryption),
-    b = await ChatStore.open(join(root, 'b'), 'local-chats', encryption);
-  t.after(() => {
-    a.close();
-    b.close();
+  let a, b;
+  t.after(async () => {
+    a?.close();
+    b?.close();
+    await rm(root, { recursive: true, force: true });
   });
+  a = await ChatStore.open(join(root, 'a'), 'local-chats', encryption);
+  b = await ChatStore.open(join(root, 'b'), 'local-chats', encryption);
   const entered = Promise.withResolvers();
   const chats = new ChatService(
     {
@@ -130,29 +128,35 @@ test('returning to A after a partially failed B activation reloads A rather than
   const { PersonalWorkspace, personalDirectory } =
     await import('../../../src/main/platform/personal-workspace.ts');
   const root = await mkdtemp(join(tmpdir(), 'personal-failed-switch-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  let store, cases, workspace;
+  t.after(async () => {
+    cases?.close();
+    if (workspace) workspace.close();
+    else store?.close();
+    await rm(root, { recursive: true, force: true });
+  });
   const a = randomUUID(),
     b = randomUUID(),
     directory = personalDirectory(root, a);
   await mkdir(directory, { recursive: true });
-  const store = await ChatStore.open(
+  store = await ChatStore.open(
     join(directory, 'chats'),
     'local-chats',
     encryption,
   );
   const chats = new ChatService(
-      {
-        open() {
-          assert.fail();
-        },
+    {
+      open() {
+        assert.fail();
       },
-      () => {},
-      store,
-    ),
-    cases = new CaseStore(join(directory, 'cases.db'));
+    },
+    () => {},
+    store,
+  );
+  cases = new CaseStore(join(directory, 'cases.db'));
   const activate = cases.activate.bind(cases);
   let fail = false;
-  const workspace = new PersonalWorkspace({
+  workspace = new PersonalWorkspace({
     root,
     encryption,
     chats,
@@ -167,10 +171,6 @@ test('returning to A after a partially failed B activation reloads A rather than
     models: { resetWorkspace() {}, attachPlaybooks() {} },
     resources: new ChatResources(join(directory, 'projects.json')),
     screenshots: { async activate() {} },
-  });
-  t.after(() => {
-    cases.close();
-    workspace.close();
   });
   await workspace.activate(a);
   chats.createLocalChat('Only A');

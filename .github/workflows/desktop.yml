@@ -30,10 +30,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       # tests/support/test-guard.mjs forces SUPAHELP_DISABLE_SUBSCRIPTIONS=1.
-      # Windows: informational until the suite stops assuming POSIX (open SQLite
-      # files at temp cleanup, shell-script fake claude/codex binaries).
       - run: npm test
-        continue-on-error: ${{ matrix.os == 'windows-latest' }}
 
   # The app reads its version from package.json; a mismatched tag would ship a build that
   # keeps offering itself as an update.

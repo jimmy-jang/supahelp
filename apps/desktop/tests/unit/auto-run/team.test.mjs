@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EMAIL_SHAPED } from '@supahelp/contracts/auto-run';
@@ -1245,16 +1245,15 @@ test("this install's case that already ended is not a won Run", async (t) => {
   assert.deepEqual(await a.cases.run('c1', a.op()), { status: 'queued' });
 });
 
-test('an id file that cannot be read now is kept, not replaced', async (t) => {
+test('a read error other than a missing device ID is reported without overwriting storage', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'device-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, 'device-id');
-  const { id } = await installDevice(file, 'Studio');
-  // Write-only: reading fails, writing would succeed.
-  await chmod(file, 0o200);
-  await assert.rejects(installDevice(file, 'Studio'), { code: 'EACCES' });
-  await chmod(file, 0o600);
-  assert.equal((await readFile(file, 'utf8')).trim(), id);
+  await mkdir(file);
+  const marker = join(file, 'keep');
+  await writeFile(marker, 'keep me');
+  await assert.rejects(installDevice(file, 'Studio'), { code: 'EISDIR' });
+  assert.equal(await readFile(marker, 'utf8'), 'keep me');
 });
 
 test('a member can assign an unowned case to a teammate (T14)', async (t) => {

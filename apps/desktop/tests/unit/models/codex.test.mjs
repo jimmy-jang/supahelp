@@ -10,18 +10,35 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
+import * as childProcess from 'node:child_process';
 import { mockSubscriptionPolicy } from '../../support/subscription-policy.mjs';
 
 import { DOCUMENT_DRAFT_INSTRUCTIONS } from '../../../src/main/integrations/document-draft.ts';
 
 mockSubscriptionPolicy();
+if (process.platform === 'win32') {
+  // Windows cannot launch a shebang script directly. Keep the real RPC pipes.
+  mock.module('node:child_process', {
+    defaultExport: childProcess.default,
+    namedExports: {
+      ...childProcess.default,
+      spawn: (file, args, options) => {
+        assert.equal(file, join(options.cwd, 'codex.cjs'));
+        return childProcess.spawn(process.execPath, [file, ...args], options);
+      },
+    },
+  });
+}
 const { Codex, codexConfig, codexEnvironment } =
   await import('../../../src/main/integrations/codex.ts');
 
 async function setup(t, mode = 'chatgpt', credentials) {
   const home = await mkdtemp(join(tmpdir(), 'supahelp-codex-test-'));
-  const executable = join(home, 'codex');
+  const executable = join(
+    home,
+    process.platform === 'win32' ? 'codex.cjs' : 'codex',
+  );
   await writeFile(
     executable,
     `#!${process.execPath}
@@ -55,12 +72,18 @@ createInterface({input:process.stdin}).on('line',line=>{
     { mode: 0o700 },
   );
   const provider = new Codex(home, executable, credentials);
+  const sessions = new Set();
+  const openSession = (...args) => {
+    const session = provider.open(...args);
+    sessions.add(session);
+    return session;
+  };
   t.after(async () => {
+    for (const session of sessions) session.close();
     provider.close();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 5 });
   });
-  return { provider, home };
+  return { provider, home, openSession };
 }
 
 test('isolates the Codex home and excludes API keys, inherited auth and unrelated secrets', () => {
@@ -94,12 +117,12 @@ test('isolates the Codex home and excludes API keys, inherited auth and unrelate
 
 test('explicit API keys use memory-only runtime login for status, models and every chat process', async (t) => {
   const key = 'synthetic-openai-key-for-test';
-  const { provider, home } = await setup(t, 'apiKey', {
+  const { provider, home, openSession } = await setup(t, 'apiKey', {
     get: async () => ({ mode: 'api-key', key }),
   });
   assert.equal((await provider.status()).state, 'ready');
   assert.doesNotMatch(JSON.stringify(await provider.status()), new RegExp(key));
-  const session = provider.open('test-model');
+  const session = openSession('test-model');
   for await (const _ of session.reply('hello', new AbortController().signal)) {
   }
   session.close();
@@ -169,9 +192,9 @@ test('projects subscription status without credentials and excludes hidden model
 });
 
 test('rejects API authentication and untrusted browser sign-in URLs', async (t) => {
-  const { provider } = await setup(t, 'apiKey');
+  const { provider, openSession } = await setup(t, 'apiKey');
   assert.equal((await provider.status()).state, 'signed-out');
-  const session = provider.open('default');
+  const session = openSession('default');
   await assert.rejects(async () => {
     for await (const _ of session.reply(
       'hello',
@@ -203,9 +226,8 @@ test('keeps sign-in pending until the native completion notification', async (t)
 });
 
 test('streams replies and reuses an ephemeral thread for follow-up context', async (t) => {
-  const { provider, home } = await setup(t);
-  const session = provider.open('test-model');
-  t.after(() => session.close());
+  const { home, openSession } = await setup(t);
+  const session = openSession('test-model');
   const replies = [];
   for (const text of ['hello', 'follow up']) {
     const output = [];
@@ -241,14 +263,13 @@ test('streams replies and reuses an ephemeral thread for follow-up context', asy
 });
 
 test('drafting starts an isolated ephemeral thread with fixed instructions and no project or connections', async (t) => {
-  const { provider, home } = await setup(t);
-  const session = provider.open(
+  const { home, openSession } = await setup(t);
+  const session = openSession(
     'test-model',
     { project: '/untrusted/project' },
     [],
     'document-draft',
   );
-  t.after(() => session.close());
   for await (const _ of session.reply(
     '{"fields":[]}',
     new AbortController().signal,
@@ -267,15 +288,14 @@ test('drafting starts an isolated ephemeral thread with fixed instructions and n
   assert.equal(thread.sandbox, 'read-only');
   assert.equal(thread.baseInstructions, DOCUMENT_DRAFT_INSTRUCTIONS);
   assert.throws(
-    () =>
-      provider.open('test-model', {}, [{ name: 'linear' }], 'document-draft'),
+    () => openSession('test-model', {}, [{ name: 'linear' }], 'document-draft'),
     /^Error: case-masking-failed$/,
   );
 });
 
 test('a failed turn preserves partial output and never exposes raw provider diagnostics', async (t) => {
-  const { provider } = await setup(t, 'failed');
-  const session = provider.open('default');
+  const { openSession } = await setup(t, 'failed');
+  const session = openSession('default');
   const output = [];
   await assert.rejects(
     async () => {
@@ -291,16 +311,16 @@ test('a failed turn preserves partial output and never exposes raw provider diag
 });
 
 test('a failed turn at the usage limit raises codex-limit', async (t) => {
-  const { provider } = await setup(t, 'limited');
-  const session = provider.open('default');
+  const { openSession } = await setup(t, 'limited');
+  const session = openSession('default');
   await assert.rejects(async () => {
     for await (const _ of session.reply('hello', new AbortController().signal));
   }, /^Error: codex-limit$/);
 });
 
 test('main-owned MCP bridges permit writes without a second Codex approval gate', async (t) => {
-  const { provider, home } = await setup(t);
-  const session = provider.open('test-model', {}, [
+  const { home, openSession } = await setup(t);
+  const session = openSession('test-model', {}, [
     {
       name: 'supahelp-case',
       url: 'http://127.0.0.1:12345/mcp',
@@ -308,7 +328,6 @@ test('main-owned MCP bridges permit writes without a second Codex approval gate'
       close() {},
     },
   ]);
-  t.after(() => session.close());
   for await (const _ of session.reply(
     'Add a local case entry',
     new AbortController().signal,
@@ -334,8 +353,8 @@ test('main-owned MCP bridges permit writes without a second Codex approval gate'
 });
 
 test('Stop settles a waiting stream and closes its child process', async (t) => {
-  const { provider } = await setup(t, 'hanging');
-  const session = provider.open('default');
+  const { openSession } = await setup(t, 'hanging');
+  const session = openSession('default');
   const controller = new AbortController();
   const stream = session.reply('hello', controller.signal);
   assert.equal((await stream.next()).value.type, 'model');
@@ -346,13 +365,12 @@ test('Stop settles a waiting stream and closes its child process', async (t) => 
 });
 
 test('passes project, effort, confirmation and attachments to the native provider', async (t) => {
-  const { provider, home } = await setup(t);
-  const session = provider.open('test-model', {
+  const { home, openSession } = await setup(t);
+  const session = openSession('test-model', {
     project: home,
     effort: 'high',
     confirmation: 'skip',
   });
-  t.after(() => session.close());
   for await (const _ of session.reply(
     'Look at these',
     new AbortController().signal,

@@ -1,11 +1,31 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
+import * as childProcess from 'node:child_process';
+import { promisify } from 'node:util';
 import { mockSubscriptionPolicy } from '../../support/subscription-policy.mjs';
 import { mkdtemp, writeFile, stat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const subscriptionPolicy = mockSubscriptionPolicy();
+const fixtureName = process.platform === 'win32' ? 'claude.cjs' : 'claude';
+const fixtures = new Set();
+if (process.platform === 'win32') {
+  // Preserve execFile's timeout and output handling while running the fixture.
+  const execute = promisify(childProcess.execFile);
+  const fixtureExecFile = (file, args, ...options) => {
+    assert.ok(fixtures.has(file));
+    return childProcess.execFile(process.execPath, [file, ...args], ...options);
+  };
+  fixtureExecFile[promisify.custom] = (file, args, options) => {
+    assert.ok(fixtures.has(file));
+    return execute(process.execPath, [file, ...args], options);
+  };
+  mock.module('node:child_process', {
+    defaultExport: childProcess.default,
+    namedExports: { ...childProcess.default, execFile: fixtureExecFile },
+  });
+}
 const { ClaudeCode, claudeEnvironment, windowsSignInCommand } =
   await import('../../../src/main/integrations/claude-code.ts');
 const { CodexRpc } = await import('../../../src/main/integrations/codex.ts');
@@ -24,7 +44,9 @@ test('Claude subscription status uses the native runtime; disconnect and explici
     join(tmpdir(), 'claude-subscription-fixture-'),
   );
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const executable = join(directory, 'claude');
+  const executable = join(directory, fixtureName);
+  fixtures.add(executable);
+  t.after(() => fixtures.delete(executable));
   await writeFile(
     executable,
     `#!${process.execPath}
