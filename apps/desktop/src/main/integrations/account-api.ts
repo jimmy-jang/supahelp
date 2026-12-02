@@ -279,20 +279,23 @@ export class AccountApi {
       typeof v.onboardingCompleted !== 'boolean'
     )
       throw bad();
-    const flags: unknown = v.featureFlags;
-    const playbookTemplates =
-      flags &&
-      typeof flags === 'object' &&
-      'release.playbook-templates' in flags
-        ? flags['release.playbook-templates']
-        : undefined;
+    const flags = v.featureFlags;
+    const featureFlags: NonNullable<AccountView['featureFlags']> = {};
+    if (flags && typeof flags === 'object' && !Array.isArray(flags)) {
+      const values = flags as Record<string, unknown>;
+      for (const key of [
+        'release.playbook-templates',
+        'release.auto-run',
+      ] as const) {
+        const decision = values[key];
+        if (typeof decision === 'boolean') featureFlags[key] = decision;
+      }
+    }
     return {
       account: person(v.account),
       organizations,
       workspaces,
-      ...(typeof playbookTemplates === 'boolean'
-        ? { featureFlags: { 'release.playbook-templates': playbookTemplates } }
-        : {}),
+      ...(Object.keys(featureFlags).length ? { featureFlags } : {}),
       ...(v.onboardingCompleted === undefined
         ? {}
         : { onboardingCompleted: v.onboardingCompleted }),

@@ -28,6 +28,7 @@ import type { Case } from './types';
 // answers for the current account context.
 export function useAutoRun(refresh: unknown) {
   const { snapshot, isCurrent } = useAccount();
+  const personalFlag = snapshot.view?.featureFlags?.['release.auto-run'];
   const [state, setState] = useState<{
     generation: number;
     value?: AutoRunSnapshot;
@@ -54,7 +55,7 @@ export function useAutoRun(refresh: unknown) {
     return () => {
       active = false;
     };
-  }, [snapshot.context.generation, refresh, changed]);
+  }, [snapshot.context.generation, personalFlag, refresh, changed]);
   // Another workspace's answer never stands in for this one's.
   return state?.generation === snapshot.context.generation
     ? state.value

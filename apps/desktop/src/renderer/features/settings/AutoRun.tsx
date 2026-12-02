@@ -55,6 +55,7 @@ const lockClass = 'm-0 flex items-center gap-2 text-meta text-ink-2';
 // detail.
 export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
   const { snapshot: account, isCurrent } = useAccount();
+  const personalFlag = account.view?.featureFlags?.['release.auto-run'];
   const team = account.context.context.kind === 'team';
   const zendesk = useZendesk().snapshot;
   const connectionsSnapshot = useConnections().snapshot;
@@ -75,13 +76,16 @@ export function AutoRun({ onPage }: { onPage: (page: SettingsPage) => void }) {
     } catch {
       setError('Auto run settings could not load. Try again.');
     }
-  }, [account.context.generation, isCurrent]);
+  }, [account.context.generation, isCurrent, personalFlag]);
 
   // A team's settings or role changed on the server.
   useEffect(() => window.supahelp.onAutoRunChanged(() => void load()), [load]);
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  useEffect(() => {
     void window.supahelp
       .getModelsSettings()
       .then((reply) => {

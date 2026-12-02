@@ -8,8 +8,15 @@ const account = {
   email: 'person@example.test',
 };
 test('account client accepts only known boolean feature flag decisions', async () => {
-  const key = 'release.playbook-templates';
-  let featureFlags = { [key]: true, 'release.unknown': true };
+  const templates = 'release.playbook-templates';
+  const autoRun = 'release.auto-run';
+  const teamAutoRun = 'release.auto-run-team';
+  let featureFlags = {
+    [templates]: true,
+    [autoRun]: true,
+    [teamAutoRun]: true,
+    'release.unknown': true,
+  };
   const api = new AccountApi(
     'https://api.example.test',
     async () => 'token',
@@ -20,8 +27,13 @@ test('account client accepts only known boolean feature flag decisions', async (
       }),
   );
   const signal = new AbortController().signal;
-  assert.deepEqual((await api.view(signal)).featureFlags, { [key]: true });
-  featureFlags = { [key]: 'true' };
+  assert.deepEqual((await api.view(signal)).featureFlags, {
+    [templates]: true,
+    [autoRun]: true,
+  });
+  featureFlags = { [autoRun]: false, [templates]: 'true' };
+  assert.deepEqual((await api.view(signal)).featureFlags, { [autoRun]: false });
+  featureFlags = { [autoRun]: 'true', [templates]: 'true' };
   assert.equal((await api.view(signal)).featureFlags, undefined);
   featureFlags = undefined;
   assert.equal((await api.view(signal)).featureFlags, undefined);
