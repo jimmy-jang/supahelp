@@ -5,6 +5,8 @@ export const EMAIL_SHAPED = /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i;
 const SUBDOMAIN = /^[a-z0-9-]{1,63}$/;
 const SLACK_ID = /^[A-Z0-9]{5,30}$/;
 const SLACK_TS = /^\d{10}\.\d{6}$/;
+const MAILBOX = /^[a-f0-9]{64}$/;
+const MAIL_ID = /^[A-Za-z0-9_+=/-]{1,512}$/;
 const STOP_REASONS = [
   'no-detail',
   'missing-tool',
@@ -52,14 +54,34 @@ export function parseRequestKey(key) {
     if (SLACK_ID.test(team) && SLACK_ID.test(channel) && SLACK_TS.test(ts))
       return { kind: 'slack', team, channel, ts };
   }
+  if ((prefix === 'gmail' || prefix === 'outlook') && parts.length === 2) {
+    const [mailbox, messageId] = parts;
+    if (MAILBOX.test(mailbox) && MAIL_ID.test(messageId))
+      return { kind: prefix, mailbox, messageId };
+  }
 }
 
 export function formatRequestKey(request) {
-  if (!['zendesk', 'slack'].includes(request?.kind)) fail();
-  const key =
-    request.kind === 'zendesk'
-      ? `zd:${request.subdomain}:${request.ticketId}`
-      : `sl:${request.team}:${request.channel}:${request.ts}`;
+  let key;
+  switch (request?.kind) {
+    case 'zendesk':
+      key = `zd:${request.subdomain}:${request.ticketId}`;
+      break;
+    case 'slack':
+      key = `sl:${request.team}:${request.channel}:${request.ts}`;
+      break;
+    case 'gmail':
+    case 'outlook':
+      if (
+        !matches(request.mailbox, MAILBOX) ||
+        !matches(request.messageId, MAIL_ID)
+      )
+        fail();
+      key = `${request.kind}:${request.mailbox}:${request.messageId}`;
+      break;
+    default:
+      fail();
+  }
   return parseRequestKey(key) ? key : fail();
 }
 
@@ -113,6 +135,28 @@ function checkedSource(input) {
     ]);
     if (!matches(team, SLACK_ID) || !matches(id, SLACK_ID)) fail();
     return { kind, team, id, name: text(name, 200) };
+  }
+  if (input?.kind === 'gmail-label' || input?.kind === 'outlook-folder') {
+    const { kind, mailbox, id, name, since } = only(input, [
+      'kind',
+      'mailbox',
+      'id',
+      'name',
+      'since',
+    ]);
+    if (!matches(mailbox, MAILBOX) || !matches(id, MAIL_ID)) fail();
+    if (
+      since !== undefined &&
+      (!Number.isSafeInteger(since) || since < 0 || since > 8640000000000000)
+    )
+      fail();
+    return {
+      kind,
+      mailbox,
+      id,
+      name: text(name, 200),
+      ...(since === undefined ? {} : { since }),
+    };
   }
   return fail();
 }

@@ -7,6 +7,7 @@ import type {
   ContextStamp,
 } from '../../../contracts/accounts';
 import {
+  isTeamSourceKind,
   sourceKey,
   type AutoRunSettings,
 } from '../../../contracts/auto-run.ts';
@@ -94,6 +95,8 @@ export class AutoRunState {
   /** PUT; the server checks the role and the version. */
   async save(settings: AutoRunSettings) {
     const { context } = this.deps.snapshot();
+    if (settings.sources.some((s) => !isTeamSourceKind(s.kind)))
+      throw Error('invalid-input');
     if (!this.team()) throw Error('unavailable');
     let value: TeamAutoRun;
     try {
@@ -134,8 +137,11 @@ function checkedTeamAutoRun(input: TeamAutoRun): TeamAutoRun {
     typeof input.ownerName !== 'string'
   )
     throw Error('invalid-input');
+  const settings = checkedAutoRunSettings(input.settings);
+  if (settings.sources.some((s) => !isTeamSourceKind(s.kind)))
+    throw Error('invalid-input');
   return {
-    settings: checkedAutoRunSettings(input.settings),
+    settings,
     canEdit: input.canEdit,
     ownerName: input.ownerName,
   };
@@ -198,7 +204,17 @@ export class AutoRunSettingsStore {
       return this.state!.save({ ...value, version: expectedVersion }).then(
         (saved) => saved.settings,
       );
-    if (this.get().version !== expectedVersion) throw Error('settings-changed');
+    const previous = this.get();
+    if (previous.version !== expectedVersion) throw Error('settings-changed');
+    const started = new Map(
+      previous.sources.flatMap((source) =>
+        'mailbox' in source ? [[sourceKey(source), source.since] as const] : [],
+      ),
+    );
+    const now = Date.now();
+    for (const source of value.sources)
+      if ('mailbox' in source)
+        source.since = started.get(sourceKey(source)) ?? now;
     this.store().put(KEY, value);
     return value;
   }

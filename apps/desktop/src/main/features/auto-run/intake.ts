@@ -1,5 +1,12 @@
 import type { ContextStamp } from '../../../contracts/accounts';
-import type { AutoRunSource, RequestKey } from '../../../contracts/auto-run';
+import { formatRequestKey } from '@supahelp/contracts/auto-run';
+import {
+  isTeamSourceKind,
+  mailProvider,
+  type AutoRunSource,
+  type MailSource,
+  type RequestKey,
+} from '../../../contracts/auto-run.ts';
 import {
   ZendeskHttpError,
   zendeskSubdomain,
@@ -11,6 +18,7 @@ import type { ZendeskConnector } from '../zendesk/service';
 import { sourceKey, type AutoRunSettingsStore } from './settings.ts';
 
 const CATCH_UP = 24 * 60 * 60 * 1000;
+const MAIL_OVERLAP = 2 * 60 * 1000;
 const MAX_DELAY = 10 * 60 * 1000;
 // History pages read in one poll; the next poll carries on from there.
 const SLACK_PAGES = 10;
@@ -108,14 +116,21 @@ type Deps = {
   >;
   settings: Pick<AutoRunSettingsStore, 'get'>;
   zendesk: Pick<ZendeskConnector, 'status' | 'snapshot' | 'viewTickets'>;
-  connections: Pick<Connections, 'status' | 'slackSource' | 'readForIntake'>;
+  connections: Pick<
+    Connections,
+    'status' | 'slackSource' | 'readForIntake' | 'mailTargets' | 'mailPage'
+  >;
   allowOwnSlackPosts?: boolean;
   available: () => boolean;
   // A team's server no longer knows a source: read its settings again.
   stale?: () => void;
   now: () => number;
   // Returns the cancel function.
-  setTimer: (run: () => Promise<void>, ms: number) => () => void;
+  setTimer: (
+    run: () => Promise<void>,
+    ms: number,
+    kind: AutoRunSource['kind'],
+  ) => () => void;
   // The current context; called once per poll.
   op: () => CaseOperation;
 };
@@ -127,6 +142,8 @@ export class Intake {
   private loops: Loop[] = [
     { kind: 'zendesk-view', every: 60_000, delay: 60_000 },
     { kind: 'slack-channel', every: 30_000, delay: 30_000 },
+    { kind: 'gmail-label', every: 60_000, delay: 60_000 },
+    { kind: 'outlook-folder', every: 60_000, delay: 60_000 },
   ];
   // ponytail: skipped counts live in memory and start over after a restart.
   private counts: Record<string, number> = {};
@@ -186,7 +203,11 @@ export class Intake {
   }
 
   private schedule(loop: Loop, life: AbortSignal, ms: number) {
-    loop.cancel = this.deps.setTimer(() => this.tick(loop, life), ms);
+    loop.cancel = this.deps.setTimer(
+      () => this.tick(loop, life),
+      ms,
+      loop.kind,
+    );
   }
 
   // The next poll is scheduled only after this one ends, so none overlap.
@@ -215,6 +236,8 @@ export class Intake {
   ): Promise<boolean | undefined> {
     if (!this.deps.available()) return false;
     const base = this.deps.op();
+    if (base.context.context.kind === 'team' && !isTeamSourceKind(loop.kind))
+      return false;
     const op = { ...base, signal: AbortSignal.any([base.signal, life]) };
     // Throws during an account switch, so settings are read only when they
     // belong to the same workspace as `op`.
@@ -232,7 +255,11 @@ export class Intake {
     if (loop.kind === 'zendesk-view') {
       if (this.deps.zendesk.snapshot().state !== 'connected')
         await this.deps.zendesk.status();
-    } else if (!this.deps.connections.slackSource())
+    } else if (
+      loop.kind === 'slack-channel'
+        ? !this.deps.connections.slackSource()
+        : !this.deps.connections.mailTargets(mailProvider(loop.kind)).length
+    )
       await this.deps.connections.status();
     sources = saved();
     const from = Math.max(
@@ -279,8 +306,13 @@ export class Intake {
         zendeskSubdomain(site) === source.site
       );
     }
-    const slack = this.deps.connections.slackSource();
-    return slack?.team === source.team && slack.channels.includes(source.id);
+    if (source.kind === 'slack-channel') {
+      const slack = this.deps.connections.slackSource();
+      return slack?.team === source.team && slack.channels.includes(source.id);
+    }
+    return this.deps.connections
+      .mailTargets(mailProvider(source.kind))
+      .some((target) => target.key === source.mailbox);
   }
 
   private async read(
@@ -293,9 +325,83 @@ export class Intake {
     const now = this.deps.now();
     const cursor = await this.deps.cases.cursor(key, op);
     check();
-    return source.kind === 'zendesk-view'
-      ? this.view(source, key, cursor, now, op, check)
-      : this.channel(source, key, cursor, now, op, check);
+    switch (source.kind) {
+      case 'zendesk-view':
+        return this.view(source, key, cursor, now, op, check);
+      case 'slack-channel':
+        return this.channel(source, key, cursor, now, op, check);
+      default:
+        return this.mail(source, key, cursor, now, op, check);
+    }
+  }
+
+  private async mail(
+    source: MailSource,
+    key: string,
+    cursor: string | undefined,
+    now: number,
+    op: CaseOperation,
+    check: () => void,
+  ) {
+    const { cases, connections } = this.deps;
+    const since = source.since ?? now;
+    const saved =
+      cursor === undefined
+        ? { since, checked: since }
+        : (JSON.parse(cursor) as { since: number; checked: number });
+    if (now <= saved.checked) {
+      if (cursor === undefined)
+        await cases.setCursor(key, JSON.stringify(saved), op);
+      return;
+    }
+    const provider = mailProvider(source.kind);
+    // Recheck the edge for mail the provider indexed after the previous poll.
+    // Never cross the initial baseline or the normal Auto Run catch-up window.
+    const after = Math.max(
+      saved.since,
+      saved.checked - MAIL_OVERLAP,
+      now - CATCH_UP,
+    );
+    const continuations = new Set<string>();
+    let page: string | undefined;
+    do {
+      check();
+      const result = await connections.mailPage(
+        provider,
+        source.mailbox,
+        source.id,
+        { after, through: now, page },
+        op.signal,
+      );
+      check();
+      for (const message of result.messages) {
+        if (message.receivedAt <= after || message.receivedAt > now) continue;
+        const requestKey = formatRequestKey({
+          kind: provider,
+          mailbox: source.mailbox,
+          messageId: message.id,
+        });
+        if (cases.hasRequest(requestKey, op)) continue;
+        await cases.intake(
+          {
+            requestKey,
+            title: message.subject || 'No subject',
+            ticket: provider === 'gmail' ? 'Gmail' : 'Outlook',
+            text: message.text || message.subject || 'No message text',
+            receivedAt: new Date(message.receivedAt).toISOString(),
+          },
+          op,
+        );
+      }
+      page = result.next;
+      if (page) {
+        if (continuations.has(page))
+          throw Error('Email pagination did not advance.');
+        continuations.add(page);
+      }
+    } while (page);
+    check();
+    await cases.setCursor(key, JSON.stringify({ ...saved, checked: now }), op);
   }
 
   // A ticket is new when its view has not shown it before, whatever its dates.

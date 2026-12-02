@@ -1,5 +1,13 @@
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { gmailThread } from './connection-api/gmail.ts';
+import {
+  isMailId,
+  mailTarget,
+  type MailFolder,
+  type MailPage,
+  type MailTarget,
+  type MailWindow,
+} from './connection-api/mail-intake.ts';
 import type { Operation } from './connection-api/operations.ts';
 import { configureProvider } from './connection-api/providers.ts';
 import { stripeChange, verifyStripe } from './connection-api/stripe-actions.ts';
@@ -24,6 +32,7 @@ export class ApiConnection {
   private operations: Operation[] = [];
   private account?: string;
   private actorId?: string;
+  private gmail?: MailTarget;
   constructor(
     provider: ConnectionProvider,
     record: CatalogRecord,
@@ -101,6 +110,7 @@ export class ApiConnection {
       if (this.provider.id === 'gmail') {
         if (typeof v.emailAddress !== 'string' || !v.emailAddress)
           throw Error('Gmail mailbox identity was not returned.');
+        this.gmail = mailTarget([v.emailAddress.toLowerCase()], v.emailAddress);
         return `Gmail · ${v.emailAddress.slice(0, 320)}`;
       }
       if (this.provider.id === 'intercom') {
@@ -256,6 +266,127 @@ export class ApiConnection {
       );
     return redactConnection(value, this.record);
   }
+  mailTargets() {
+    return this.gmail ? [this.gmail] : [];
+  }
+
+  async mailFolders(signal: AbortSignal): Promise<MailFolder[]> {
+    if (!this.gmail) throw Error('Connect Gmail to list labels.');
+    const target = this.gmail;
+    const result = (await this.request(
+      'GET',
+      '/labels?fields=labels(id,name,type)',
+      undefined,
+      signal,
+    )) as {
+      labels?: { id?: unknown; name?: unknown; type?: string }[];
+    };
+    return (result.labels ?? []).flatMap(({ id, name, type }) =>
+      isMailId(id) &&
+      typeof name === 'string' &&
+      (type === 'user' || id === 'INBOX')
+        ? [{ id, name: id === 'INBOX' ? 'Inbox' : name, target }]
+        : [],
+    );
+  }
+
+  async mailPage(
+    target: MailTarget,
+    folder: string,
+    window: MailWindow,
+    signal: AbortSignal,
+  ): Promise<MailPage> {
+    if (target.key !== this.gmail?.key || !isMailId(folder))
+      throw Error('Invalid Gmail source.');
+    const query = new URLSearchParams({
+      labelIds: folder,
+      q: `after:${Math.floor(window.after / 1000) - 1} before:${Math.floor(window.through / 1000) + 1} -in:sent -in:drafts`,
+      fields: 'messages(id),nextPageToken',
+      maxResults: '25',
+      ...(window.page ? { pageToken: window.page } : {}),
+    });
+    const page = (await this.request(
+      'GET',
+      `/messages?${query}`,
+      undefined,
+      signal,
+    )) as {
+      messages?: { id?: unknown }[];
+      nextPageToken?: string;
+    };
+    const messages: MailPage['messages'] = [];
+    for (const { id } of page.messages ?? []) {
+      if (!isMailId(id)) throw Error('Gmail returned an invalid message ID.');
+      const message = await this.gmailIntakeMessage(id, signal);
+      if (!message) continue;
+      const { internalDate, labelIds } = message;
+      const receivedAt = Number(internalDate);
+      if (!Number.isFinite(receivedAt))
+        throw Error('Gmail returned an invalid message date.');
+      if (
+        !labelIds?.includes(folder) ||
+        labelIds.some((label) =>
+          ['SENT', 'DRAFT', 'SPAM', 'TRASH'].includes(label),
+        )
+      )
+        continue;
+      const [mail] = gmailThread({ id, messages: [message] }).messages;
+      messages.push({
+        id,
+        receivedAt,
+        subject: mail.headers.subject,
+        text:
+          mail.bodyFormat === 'text' ? mail.body || mail.snippet : mail.snippet,
+      });
+    }
+    return { messages, next: page.nextPageToken };
+  }
+
+  private async gmailIntakeMessage(id: string, signal: AbortSignal) {
+    const fields = 'id,labelIds,internalDate,snippet';
+    const read = async (payload: string) => {
+      const query = new URLSearchParams({
+        format: 'full',
+        fields: `${fields},${payload}`,
+      });
+      return (await this.request(
+        'GET',
+        `/messages/${encodeURIComponent(id)}?${query}`,
+        undefined,
+        signal,
+      )) as { internalDate?: string; labelIds?: string[] };
+    };
+    try {
+      return await read(
+        'payload(mimeType,filename,headers,body/data,parts)',
+      ).catch((error: unknown) => {
+        if (
+          error instanceof Error &&
+          error.message === 'Provider result is too large.'
+        )
+          return read('payload(headers)');
+        throw error;
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('(HTTP 404)'))
+        return;
+      throw error;
+    }
+  }
+
+  async mailLink(target: MailTarget, id: string, signal: AbortSignal) {
+    if (target.key !== this.gmail?.key || !isMailId(id))
+      throw Error('Invalid Gmail message.');
+    const { threadId } = (await this.request(
+      'GET',
+      `/messages/${encodeURIComponent(id)}?format=metadata&fields=threadId`,
+      undefined,
+      signal,
+    )) as { threadId?: unknown };
+    if (!isMailId(threadId)) throw Error('Gmail returned no thread.');
+    return `https://mail.google.com/mail/?authuser=${encodeURIComponent(target.address)}#all/${encodeURIComponent(threadId)}`;
+  }
+
   async callTool(
     name: string,
     args: Record<string, unknown>,

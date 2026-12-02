@@ -9,6 +9,14 @@ import {
   type CatalogRecord,
 } from '../connection-oauth.ts';
 import { oauthApp } from '../oauth-apps.ts';
+import {
+  isMailId,
+  mailTarget,
+  type MailFolder,
+  type MailPage,
+  type MailTarget,
+  type MailWindow,
+} from './mail-intake.ts';
 
 const graph = 'https://graph.microsoft.com';
 const outlookRedirect = 'http://localhost:49154/callback';
@@ -51,6 +59,8 @@ type Message = {
   receivedDateTime?: string;
   webLink?: string;
   replyTo?: Recipient[];
+  isDraft?: boolean;
+  bodyPreview?: string;
   body?: { contentType?: string; content?: string };
 };
 type MailArgs = Record<string, unknown>;
@@ -235,6 +245,165 @@ export class OutlookConnection {
       return { address: own, path: '/me', shared: false };
     if (this.shared && value === this.shared.address) return this.shared;
     throw Error('Choose a connected Outlook mailbox.');
+  }
+
+  mailTargets() {
+    if (!this.identity) return [];
+    const { id, address } = this.identity;
+    const targets = [mailTarget([id], address)];
+    if (this.shared)
+      targets.push(
+        mailTarget(
+          [id, this.shared.address.toLowerCase()],
+          this.shared.address,
+        ),
+      );
+    return targets;
+  }
+
+  private intakeMailbox(target: MailTarget) {
+    const current = this.mailTargets().find(
+      (candidate) => candidate.key === target.key,
+    );
+    if (!current) throw Error('Choose a connected Outlook mailbox.');
+    return this.mailbox(current.address);
+  }
+
+  private pageLink(path: string, value: string) {
+    const link = new URL(value);
+    if (
+      link.origin !== graph ||
+      link.username ||
+      link.password ||
+      link.hash ||
+      decodeURIComponent(link.pathname) !== decodeURIComponent(`/v1.0${path}`)
+    )
+      throw Error(
+        'Microsoft returned a continuation outside the selected Outlook mailbox.',
+      );
+    return link;
+  }
+
+  async mailFolders(signal: AbortSignal): Promise<MailFolder[]> {
+    const result: MailFolder[] = [];
+    for (const target of this.mailTargets()) {
+      const mailbox = this.intakeMailbox(target);
+      const queue = [{ path: `${mailbox.path}/mailFolders`, parent: '' }];
+      const seen = new Set<string>();
+      for (const { path, parent } of queue) {
+        let next: string | undefined;
+        do {
+          const page = (await this.request(path, {
+            query: { $select: 'id,displayName,childFolderCount', $top: '100' },
+            continuation: next ? this.pageLink(path, next) : undefined,
+            signal,
+          })) as {
+            value: {
+              id?: unknown;
+              displayName?: unknown;
+              childFolderCount?: number;
+            }[];
+            '@odata.nextLink'?: string;
+          };
+          for (const folder of page.value) {
+            const { id, displayName } = folder;
+            if (
+              !isMailId(id) ||
+              typeof displayName !== 'string' ||
+              seen.has(id)
+            )
+              continue;
+            seen.add(id);
+            const name = parent ? `${parent} / ${displayName}` : displayName;
+            result.push({ id, name, target });
+            if (folder.childFolderCount)
+              queue.push({
+                path: `${mailbox.path}/mailFolders/${encodeURIComponent(id)}/childFolders`,
+                parent: name,
+              });
+          }
+          next = page['@odata.nextLink'];
+        } while (next);
+      }
+    }
+    return result;
+  }
+
+  async mailPage(
+    target: MailTarget,
+    folder: string,
+    window: MailWindow,
+    signal: AbortSignal,
+  ): Promise<MailPage> {
+    if (!isMailId(folder)) throw Error('Invalid Outlook source.');
+    const mailbox = this.intakeMailbox(target);
+    const path = `${mailbox.path}/mailFolders/${encodeURIComponent(folder)}/messages`;
+    const page = (await this.request(path, {
+      query: {
+        $select: 'id,subject,from,receivedDateTime,isDraft,bodyPreview',
+        $filter: `receivedDateTime gt ${new Date(window.after).toISOString()} and receivedDateTime le ${new Date(window.through).toISOString()}`,
+        $top: '25',
+      },
+      continuation: window.page ? this.pageLink(path, window.page) : undefined,
+      signal,
+    })) as { value: Message[]; '@odata.nextLink'?: string };
+    const messages: MailPage['messages'] = [];
+    for (const message of page.value) {
+      const from = message.from?.emailAddress?.address;
+      if (
+        message.isDraft ||
+        (typeof from === 'string' &&
+          from.toLowerCase() === mailbox.address.toLowerCase())
+      )
+        continue;
+      const receivedAt = Date.parse(message.receivedDateTime ?? '');
+      if (!isMailId(message.id) || !Number.isFinite(receivedAt))
+        throw Error('Microsoft returned an invalid message.');
+      const { id, subject, bodyPreview } = message;
+      let text = bodyPreview;
+      try {
+        const { body } = await this.readMessage(
+          mailbox,
+          this.reference(mailbox, id),
+          'body',
+          signal,
+        );
+        if (body?.contentType?.toLowerCase() === 'text')
+          text = body.content?.slice(0, 8000) || text;
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        if (error.message.includes('(HTTP 404)')) continue;
+        if (error.message !== 'Provider result is too large.') throw error;
+      }
+      messages.push({ id, receivedAt, subject, text });
+    }
+    return { messages, next: page['@odata.nextLink'] };
+  }
+
+  async mailLink(target: MailTarget, id: string, signal: AbortSignal) {
+    if (!isMailId(id)) throw Error('Invalid Outlook message.');
+    const mailbox = this.intakeMailbox(target);
+    const { webLink } = await this.readMessage(
+      mailbox,
+      this.reference(mailbox, id),
+      'webLink',
+      signal,
+    );
+    const url = new URL(webLink ?? '');
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.port ||
+      ![
+        'outlook.office.com',
+        'outlook.office365.com',
+        'outlook.live.com',
+        'outlook.cloud.microsoft',
+      ].includes(url.hostname)
+    )
+      throw Error('Microsoft returned an invalid message link.');
+    return url.toString();
   }
 
   async listTools(): Promise<Tool[]> {
@@ -443,20 +612,6 @@ export class OutlookConnection {
       createHmac('sha256', this.pagingKey)
         .update(JSON.stringify([query.$search, reference]))
         .digest();
-    const page = (value: string) => {
-      const link = new URL(value);
-      if (
-        link.origin !== graph ||
-        link.username ||
-        link.password ||
-        link.hash ||
-        decodeURIComponent(link.pathname) !== decodeURIComponent(`/v1.0${path}`)
-      )
-        throw Error(
-          'Microsoft returned a continuation outside the selected Outlook mailbox.',
-        );
-      return link;
-    };
     let continuation: URL | undefined;
     if (args.pageToken) {
       const [reference, encoded, ...extra] = String(args.pageToken).split('.');
@@ -469,7 +624,10 @@ export class OutlookConnection {
         throw Error(
           'Use a continuation from the selected Outlook mailbox and query.',
         );
-      continuation = page(this.resolveReference(mailbox, reference));
+      continuation = this.pageLink(
+        path,
+        this.resolveReference(mailbox, reference),
+      );
     }
     const result = (await this.request(path, {
       query,
@@ -480,7 +638,7 @@ export class OutlookConnection {
     let nextPageToken: string | undefined;
     if (next && next.length <= 10000) {
       try {
-        page(next);
+        this.pageLink(path, next);
         const reference = this.reference(mailbox, next);
         nextPageToken = `${reference}.${signature(reference).toString('base64url')}`;
       } catch {

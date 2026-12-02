@@ -12,6 +12,8 @@ export type {
   Handoff,
   InsightsResult,
   PersonInsights,
+  MailProvider,
+  MailSource,
   RequestKey,
   RequestRef,
   RunLogItem,
@@ -19,11 +21,22 @@ export type {
   TeamInsights,
 } from '@supahelp/contracts/auto-run';
 
-// `zd:<site>:view:<id>` or `sl:<team>:<channel>`.
-export const sourceKey = (source: AutoRunSource) =>
-  source.kind === 'zendesk-view'
-    ? `zd:${source.site}:view:${source.id}`
-    : `sl:${source.team}:${source.id}`;
+export const isTeamSourceKind = (kind: AutoRunSource['kind']) =>
+  kind === 'zendesk-view' || kind === 'slack-channel';
+
+export const mailProvider = (kind: 'gmail-label' | 'outlook-folder') =>
+  kind === 'gmail-label' ? 'gmail' : 'outlook';
+
+export function sourceKey(source: AutoRunSource) {
+  switch (source.kind) {
+    case 'zendesk-view':
+      return `zd:${source.site}:view:${source.id}`;
+    case 'slack-channel':
+      return `sl:${source.team}:${source.id}`;
+    default:
+      return `${source.kind}:${source.mailbox}:${source.id}`;
+  }
+}
 
 export type AutoRunSnapshot = {
   available: boolean;
@@ -60,7 +73,7 @@ export type AutoRunApi = {
   ): Promise<Reply<void | { takenBy: string }>>;
   // Resume required -> Queued.
   resumeAutoRunCase(caseId: string): Promise<Reply<{ status: 'queued' }>>;
-  // Opens the case's Zendesk ticket or Slack message in the browser.
+  // Opens the case's original request in the browser.
   openAutoRunSource(caseId: string): Promise<Reply<void>>;
   // Availability or a team's settings changed: call getAutoRun again.
   onAutoRunChanged(listener: () => void): () => void;

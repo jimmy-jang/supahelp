@@ -1,14 +1,24 @@
-// Auto run wire types. A request key is `zd:<subdomain>:<ticketId>` or
-// `sl:<team>:<channel>:<ts>`.
+// Auto run wire types and provider-scoped request keys.
 export type RequestKey = string;
 export declare const EMAIL_SHAPED: RegExp;
 export type RequestRef =
   | { kind: 'zendesk'; subdomain: string; ticketId: number }
-  | { kind: 'slack'; team: string; channel: string; ts: string };
+  | { kind: 'slack'; team: string; channel: string; ts: string }
+  | { kind: MailProvider; mailbox: string; messageId: string };
+
+export type MailProvider = 'gmail' | 'outlook';
+export type MailSource = {
+  kind: 'gmail-label' | 'outlook-folder';
+  mailbox: string;
+  id: string;
+  name: string;
+  since?: number;
+};
 
 export type AutoRunSource =
   | { kind: 'zendesk-view'; site: string; id: number; name: string }
-  | { kind: 'slack-channel'; team: string; id: string; name: string };
+  | { kind: 'slack-channel'; team: string; id: string; name: string }
+  | MailSource;
 
 // Same shape as the desktop's ModelSelection.
 export type ModelSelection = { provider: 'claude' | 'chatgpt'; model: string };

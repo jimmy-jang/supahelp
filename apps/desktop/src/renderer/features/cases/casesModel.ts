@@ -155,9 +155,11 @@ export function caseLine(
   return { text: summary?.text ?? '', attn: false };
 }
 
-// Intake writes "ZD #<id>" for Zendesk and "#<channel>" for Slack.
-export const sourceName = (c: Pick<CaseRecord, 'ticket'>) =>
-  c.ticket.startsWith('ZD ') ? 'Zendesk' : 'Slack';
+export const sourceName = (c: Pick<CaseRecord, 'ticket' | 'mailSource'>) => {
+  if (c.mailSource === 'gmail') return 'Gmail';
+  if (c.mailSource === 'outlook') return 'Outlook';
+  return c.ticket.startsWith('ZD ') ? 'Zendesk' : 'Slack';
+};
 
 // Title of the Resume required card. `provider` is the Auto run model's.
 export function limitTitle(provider?: string, name?: string): string {

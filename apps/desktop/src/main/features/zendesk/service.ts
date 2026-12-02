@@ -20,7 +20,7 @@ type Remote = Pick<
   | 'listViews'
   | 'viewTickets'
   | 'ticketState'
-  | 'requesterName'
+  | 'requester'
   | 'customerCommentedSince'
 >;
 type Store = {
@@ -405,10 +405,10 @@ export class ZendeskConnector {
   viewTickets(id: number, signal?: AbortSignal) {
     return this.intake((remote) => remote.viewTickets(id, signal));
   }
-  requesterName(site: string, id: number, signal: AbortSignal) {
+  requester(site: string, id: number, signal: AbortSignal) {
     return this.intake((remote) =>
       this.record.site && zendeskSubdomain(this.record.site) === site
-        ? remote.requesterName(id, signal)
+        ? remote.requester(id, signal)
         : Promise.resolve(undefined),
     );
   }

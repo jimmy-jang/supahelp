@@ -871,6 +871,7 @@ export class CaseStore {
       ...selected,
     ).map((c) => {
       const id = String(c.id);
+      const source = parseRequestKey(c.request_key)?.kind;
       return {
         id,
         playbookId: (resolutions?.get(id) ?? [])
@@ -882,8 +883,11 @@ export class CaseStore {
         status: c.status as CaseRecord['status'],
         // Absent, not undefined, on other cases and before schema 6.
         ...(c.from_source ? { fromSource: true as const } : {}),
-        ...(parseRequestKey(c.request_key)?.kind === 'zendesk'
+        ...(source === 'zendesk'
           ? { zendeskTicketAvailable: true as const }
+          : {}),
+        ...(source === 'gmail' || source === 'outlook'
+          ? { mailSource: source }
           : {}),
         ...(c.run_started_at ? { runStartedAt: String(c.run_started_at) } : {}),
         ...(c.handoff

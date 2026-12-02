@@ -432,6 +432,7 @@ function ipc(
     cancel = new AbortController(),
     lookupTimeout,
     teamFails = false,
+    teamSettings,
   } = {},
 ) {
   const context = {
@@ -451,6 +452,7 @@ function ipc(
   const state = new AutoRunState({
     snapshot,
     read: async () => {
+      if (teamSettings) return teamSettings;
       throw Object.assign(Error('not found'), { status: 404 });
     },
     write: async () => {
@@ -551,6 +553,7 @@ function ipc(
   return {
     call,
     handlers,
+    state,
     rows,
     listed,
     context,
@@ -648,6 +651,36 @@ test('a team whose server has not turned Auto run on sees available false and ca
     false,
   );
   assert.equal(rows.size, 0);
+});
+
+test('an enabled team refuses mail sources before listing folders or sending settings', async (t) => {
+  const model = { provider: 'claude', model: 'opus' };
+  const { call, state } = ipc(t, {
+    kind: 'team',
+    teamSettings: {
+      settings: { model, sources: [], version: 0 },
+      canEdit: true,
+      ownerName: 'Sam',
+    },
+  });
+  await state.refresh();
+  assert.equal((await call('get')).value.available, true);
+  for (const kind of ['gmail-label', 'outlook-folder']) {
+    assert.equal(
+      (await call('source-options', { kind })).error,
+      'invalid-input',
+    );
+    const source = {
+      kind,
+      mailbox: 'a'.repeat(64),
+      id: 'inbox',
+      name: 'Inbox',
+    };
+    assert.equal(
+      (await call('save', { model, sources: [source], version: 0 })).error,
+      'invalid-input',
+    );
+  }
 });
 
 test('auto run handlers refuse when the flag is off', async (t) => {

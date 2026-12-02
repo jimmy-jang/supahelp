@@ -67,6 +67,7 @@ export function BackLink({
 export const limitLine = `Up to ${MAX_SOURCES} sources in total. Remove one to add another.`;
 
 export function SourceBrowser({
+  team,
   settings,
   linkOf,
   notice,
@@ -74,6 +75,7 @@ export function SourceBrowser({
   onTool,
   onConnections,
 }: {
+  team: boolean;
   settings: AutoRunSettings;
   linkOf: (kind: SourceKind) => Link;
   notice: ReactNode;
@@ -84,8 +86,10 @@ export function SourceBrowser({
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('all');
   const q = query.trim().toLowerCase();
+  const groups = SOURCE_GROUPS.filter((group) => !team || group.id !== 'email');
   const found = SOURCE_TOOLS.filter(
     (tool) =>
+      (!team || tool.group !== 'email') &&
       (group === 'all' || tool.group === group) &&
       `${tool.name} ${tool.summary}`.toLowerCase().includes(q),
   );
@@ -93,7 +97,7 @@ export function SourceBrowser({
     !!tool.kind && linkOf(tool.kind).status === 'connected';
   const sections = [
     { id: 'connected', title: 'Connected', tools: found.filter(connected) },
-    ...SOURCE_GROUPS.map((g) => ({
+    ...groups.map((g) => ({
       ...g,
       tools: found.filter((tool) => tool.group === g.id && !connected(tool)),
     })),
@@ -133,7 +137,7 @@ export function SourceBrowser({
           aria-label="Show one group"
           className="flex flex-wrap gap-1.5"
         >
-          {[{ id: 'all', title: 'All' }, ...SOURCE_GROUPS].map((g) => (
+          {[{ id: 'all', title: 'All' }, ...groups].map((g) => (
             <button
               key={g.id}
               type="button"
@@ -218,6 +222,8 @@ export function SourceBrowser({
 const EMPTY: Record<SourceKind, string> = {
   'zendesk-view': 'Zendesk lists no active views.',
   'slack-channel': 'The Slack connection has no allowed channels.',
+  'gmail-label': 'Gmail lists no available labels.',
+  'outlook-folder': 'Outlook lists no available folders.',
 };
 
 export function SourcePicker({
@@ -254,6 +260,7 @@ export function SourcePicker({
 }) {
   const tool = toolOf(kind);
   const unit = tool.unit!;
+  const email = kind === 'gmail-label' || kind === 'outlook-folder';
   const [reply, setReply] = useState<Reply<SourceOption[]>>();
   const [query, setQuery] = useState('');
   const [only, setOnly] = useState<'all' | 'added'>('all');
@@ -336,6 +343,12 @@ export function SourcePicker({
           </p>
         </div>
       </div>
+      {email && (
+        <p className="m-0 text-ink-2">
+          New incoming email creates a case while Supahelp is running. Running
+          the case shares its saved content with your selected AI provider.
+        </p>
+      )}
       {!reply && (
         <p role="status" className="m-0 text-ink-2">
           Loading {unit}s…
@@ -416,7 +429,7 @@ export function SourcePicker({
               {shown.map((row) => {
                 const missed = row.added ? skipped(row.source) : 0;
                 const detail = [
-                  kind === 'slack-channel' && row.detail,
+                  kind !== 'zendesk-view' && row.detail,
                   missed > 0 && `${missed} skipped while offline`,
                 ]
                   .filter(Boolean)

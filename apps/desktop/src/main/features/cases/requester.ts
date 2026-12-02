@@ -5,11 +5,13 @@ import type { ZendeskConnector } from '../zendesk/service';
 export async function lookupRequester(
   request: RequestRef,
   signal: AbortSignal,
-  zendesk: Pick<ZendeskConnector, 'requesterName'>,
+  zendesk: Pick<ZendeskConnector, 'requester'>,
   connections: Pick<Connections, 'readForIntake' | 'slackSource'>,
 ) {
   if (request.kind === 'zendesk')
-    return zendesk.requesterName(request.subdomain, request.ticketId, signal);
+    return zendesk.requester(request.subdomain, request.ticketId, signal);
+
+  if (request.kind !== 'slack') return;
 
   const read = async (tool: string, args: Record<string, string>) => {
     signal.throwIfAborted();
@@ -44,5 +46,5 @@ export async function lookupRequester(
     profile.real_name,
     profile.name,
   ].find((value) => typeof value === 'string' && value.trim());
-  return typeof name === 'string' ? name : undefined;
+  return typeof name === 'string' ? { name } : undefined;
 }

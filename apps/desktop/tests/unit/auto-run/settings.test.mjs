@@ -95,3 +95,23 @@ test('settings follow the current personal store', () => {
   store = memory();
   assert.equal(settings.get().version, 0);
 });
+
+test('saving assigns a trusted email activation time and preserves it through other edits', () => {
+  const store = memory();
+  const settings = new AutoRunSettingsStore(() => store);
+  const source = {
+    kind: 'gmail-label',
+    id: 'Label_1',
+    name: 'Support',
+    mailbox: 'a'.repeat(64),
+  };
+  const before = Date.now();
+  let saved = settings.save({ model, sources: [{ ...source, since: 1 }] }, 0);
+  const since = saved.sources[0].since;
+  assert.ok(since >= before && since <= Date.now());
+  saved = settings.save(
+    { model, sources: [{ ...source, name: 'Requests', since: 2 }] },
+    saved.version,
+  );
+  assert.deepEqual(saved.sources, [{ ...source, name: 'Requests', since }]);
+});

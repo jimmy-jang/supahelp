@@ -646,6 +646,7 @@ export async function startApplication() {
     chats,
     async () => (await models.settings()).selected,
     (caseId, chatIds) => hasUnsettledActions(chatIds, caseId),
+    (url) => shell.openExternal(url),
   );
   registerPilotMetricsIpc(
     featureIpc,

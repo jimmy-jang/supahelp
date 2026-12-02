@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { insights } from '../../../src/main/features/auto-run/insights.ts';
-import { formatDuration } from '../../../src/renderer/features/insights/insightsModel.ts';
+import {
+  formatDuration,
+  insightsRange,
+  resolutionBars,
+} from '../../../src/renderer/features/insights/insightsModel.ts';
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -27,6 +31,48 @@ const resolvedAfter = (id, minutes) => [
   event(id, 'received', 0),
   event(id, 'resolved', minutes),
 ];
+
+test('selecting a preset scopes Insights to that rolling window', () => {
+  const events = [
+    event('recent', 'resolved', -12 * 60),
+    event('earlier', 'resolved', -10 * 24 * 60),
+    event('last-year', 'resolved', -180 * 24 * 60),
+    event('older', 'resolved', -366 * 24 * 60),
+    event('at-end', 'resolved', 0),
+  ];
+  for (const [preset, days, expected] of [
+    ['Last 24 hours', 1, 1],
+    ['Last 7 days', 7, 1],
+    ['Last 4 weeks', 28, 2],
+    ['Last 12 weeks', 84, 2],
+    ['Last 1 year', 365, 3],
+  ]) {
+    const { from, to } = insightsRange(preset, START);
+    assert.equal(from, iso(START - days * DAY));
+    assert.equal(to, FROM);
+    assert.equal(run(events, from, to).resolved, expected);
+  }
+});
+
+test('a year of weekly counts is grouped without losing resolved cases', () => {
+  const { from, to } = insightsRange('Last 1 year', START);
+  const result = run(
+    [
+      event('latest', 'resolved', -1),
+      event('earlier', 'resolved', -50 * 24 * 60),
+    ],
+    from,
+    to,
+  );
+  const bars = resolutionBars(result.perWeek);
+  assert.equal(bars.length, 14);
+  assert.equal(bars[0].week, from);
+  assert.equal(bars.at(-1).resolved, 1);
+  assert.equal(
+    bars.reduce((sum, bar) => sum + bar.resolved, 0),
+    result.resolved,
+  );
+});
 
 test('median of fixed events', () => {
   const result = run([8, 2, 6, 4].flatMap((m) => resolvedAfter(`c${m}`, m)));

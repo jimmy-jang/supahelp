@@ -504,7 +504,7 @@ export class ZendeskRemote {
           : 0,
       }));
   }
-  async requesterName(id: number, signal: AbortSignal) {
+  async requester(id: number, signal: AbortSignal) {
     const { ticket } = await this.request<{ ticket?: Ticket }>(
       `/api/v2/tickets/${positiveId(id)}.json`,
       {},
@@ -517,7 +517,8 @@ export class ZendeskRemote {
       {},
       signal,
     );
-    if (user?.id === requester) return textOf(user.name);
+    if (user?.id === requester)
+      return { name: textOf(user.name), zendeskUserId: requester };
   }
   async ticketState(
     id: number,
