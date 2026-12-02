@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { composerState } from '../../../src/contracts/cases.ts';
 import {
-  chatElsewhere,
   claimControls,
   countCases,
   filterLabel,
@@ -53,7 +52,7 @@ test('runLine shows stale after 12 minutes', () => {
   assert.equal(runLine(record('running'), now), "On Sam's Mac");
 });
 
-test('non-owner sees the synced hand-off card', () => {
+test('the shared hand-off log lists checked tools', () => {
   const c = record('handoff', {
     runStartedAt: ago(MINUTE),
     runDevice: { id: 'd1', name: "Sam's MacBook Air" },
@@ -65,41 +64,6 @@ test('non-owner sees the synced hand-off card', () => {
       { tool: 'zendesk/search', at: ago(MINUTE) },
     ],
   });
-  // The chat is not on this Mac: say whose it is on.
-  assert.equal(chatElsewhere(c, []), "The investigation chat is on Sam's Mac");
-  // Its run chat here, so nothing to say.
-  assert.equal(
-    chatElsewhere({ ...c, chatIds: ['r'] }, [{ id: 'r', autoRun: true }]),
-    undefined,
-  );
-  // A chat started here by hand is not the investigation chat.
-  assert.ok(chatElsewhere({ ...c, chatIds: ['m'] }, [{ id: 'm' }]));
-  // Never ran: there is no investigation chat anywhere.
-  assert.equal(chatElsewhere(record('handoff'), []), undefined);
-  // After a hand-off the new owner's Mac never held the run.
-  assert.equal(
-    chatElsewhere(
-      {
-        ...c,
-        runDevice: undefined,
-        collaborationChanges: [{ type: 'handoff', at: ago(0) }],
-      },
-      [],
-    ),
-    'The investigation chat is on another Mac',
-  );
-  // A hand-off before the run started says nothing about where it ran.
-  assert.equal(
-    chatElsewhere(
-      {
-        ...c,
-        runDevice: undefined,
-        collaborationChanges: [{ type: 'handoff', at: ago(2 * MINUTE) }],
-      },
-      [],
-    ),
-    "The investigation chat is on Sam's Mac",
-  );
   assert.deepEqual(runLogTools(c.runLog), {
     title: 'Checked 2 tools',
     items: [
@@ -146,15 +110,22 @@ test('T21: a writer who does not own a case is locked only where everyone is', (
     'Supahelp is investigating. The chat opens when it hands off.',
   );
   // Only the owner can resume, so others are told whose case it is.
-  assert.equal(as(record('resume')), 'Sam Lee owns this case.');
+  assert.equal(
+    as(record('resume')),
+    'Sam Lee owns this case and can resume Auto run.',
+  );
   assert.equal(
     as(record('resume'), { me: 'sam' }),
     'Resume the case, or wait for the limit to reset.',
   );
+  assert.equal(
+    as(record('resume'), { canWrite: false }),
+    'Only the case owner can resume Auto run.',
+  );
   // A viewer stays read-only on someone else's case.
   assert.equal(
     as(record('handoff'), { canWrite: false }),
-    'Sam Lee owns this case.',
+    'Viewers can read this case. A team member with edit access can continue the investigation.',
   );
   assert.equal(
     as(record('handoff', { fromSource: false }), { canWrite: false }),
@@ -176,24 +147,20 @@ test('T21: who opens on the card, and who gets Continue', () => {
       canWrite: true,
       ...extra,
     });
-  const line = "The investigation chat is on Sam's Mac";
   // A teammate: the card, no empty chat, and Continue without being assigned.
-  assert.deepEqual(open(ran), { line, stays: true, canContinue: true });
+  assert.deepEqual(open(ran), { stays: true, canContinue: true });
   // The owner on another Mac: the same.
   assert.deepEqual(open(ran, { me: 'sam' }), {
-    line,
     stays: true,
     canContinue: true,
   });
   assert.deepEqual(open(ran, { canWrite: false }), {
-    line,
     stays: true,
     canContinue: false,
   });
   // Handed off before it ran: no chat anywhere, still Continue for a teammate.
   const never = record('handoff', { handoff: {} });
   assert.deepEqual(open(never), {
-    line: undefined,
     stays: true,
     canContinue: true,
   });
@@ -206,7 +173,6 @@ test('T21: who opens on the card, and who gets Continue', () => {
   );
   // Locked statuses stay on the card without Continue.
   assert.deepEqual(open(record('resume')), {
-    line: undefined,
     stays: true,
     canContinue: false,
   });
@@ -371,7 +337,7 @@ test('a dismissed team case is read-only for everyone', () => {
     // Main's rule (openToChat, cases:resume): the same function.
     assert.deepEqual(composerState(dismissed, runsOn), {
       locked: true,
-      reason: 'This case was dismissed.',
+      reason: 'This case was dismissed. The case and its chat are read-only.',
     });
     // Personal is as before.
     assert.deepEqual(
@@ -380,7 +346,10 @@ test('a dismissed team case is read-only for everyone', () => {
     );
     for (const me of ['sam', 'priya']) {
       const who = { team: true, me, runsOn, canWrite: true };
-      assert.ok(lockReason(dismissed, who));
+      assert.equal(
+        lockReason(dismissed, who),
+        'This case was dismissed. The case and its chat are read-only.',
+      );
       const opened = openOnCard(dismissed, [], who);
       assert.equal(opened.stays, true);
       assert.equal(opened.canContinue, false);

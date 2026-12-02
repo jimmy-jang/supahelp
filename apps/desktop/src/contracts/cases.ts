@@ -52,7 +52,10 @@ export function composerState(
     !!c.ownerId &&
     c.ownerId !== 'local'
   )
-    return { locked: true, reason: 'This case was dismissed.' };
+    return {
+      locked: true,
+      reason: 'This case was dismissed. The case and its chat are read-only.',
+    };
   const reason =
     c.fromSource && !assignedNew(c) && (autoRun || c.status === 'running')
       ? LOCKS[c.status]

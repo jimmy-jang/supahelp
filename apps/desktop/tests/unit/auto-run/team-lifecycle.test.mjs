@@ -643,7 +643,7 @@ test('restart hands off an interrupted running case and starts waiting ones', as
   );
   assert.equal(
     api.records.get(caseId(1)).handoff.stoppedDetail,
-    'Supahelp closed during the run',
+    'Auto run ended before Supahelp could finish the investigation.',
   );
   assert.equal(api.records.get(caseId(3)).status, 'queued');
   assert.equal(api.records.get(caseId(4)).status, 'running');
@@ -674,7 +674,7 @@ test('a quit hand-off still in the outbox is not handed off again at restart', a
   await drained(a);
   assert.equal(
     api.records.get(caseId(1)).handoff.stoppedDetail,
-    'Supahelp closed during the run',
+    'Supahelp closed before Auto run finished.',
   );
   assert.equal(api.ops('run-status', 'handoff').length, 1);
   assert.equal(a.turns.length, 1);
@@ -1164,7 +1164,7 @@ test('a running that landed with a lost reply is handed off at the next sync', a
   );
   assert.equal(
     api.records.get(caseId(1)).handoff.stoppedDetail,
-    'Supahelp closed during the run',
+    'Auto run ended before Supahelp could finish the investigation.',
   );
   a.timers
     .filter((timer) => timer.ms === 5_000)

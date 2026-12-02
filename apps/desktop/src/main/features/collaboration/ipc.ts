@@ -316,9 +316,9 @@ export function registerCollaborationIpc(
           kind === 'collaborate'
             ? ({
                 'case-changed':
-                  'Ownership changed. Check the case, then try again.',
+                  'This case changed before Supahelp could update the owner or contributors. Check the current case status and ownership, then try again if the action is still available.',
                 forbidden:
-                  'That assignment is not allowed. The case owner can assign teammates.',
+                  'Supahelp couldn’t make this change. Ask the case owner to assign the case or add a contributor.',
               }[(error as { code?: string }).code ?? ''] as string | undefined)
             : undefined;
         if (refused) void sync.sync().catch(() => {});

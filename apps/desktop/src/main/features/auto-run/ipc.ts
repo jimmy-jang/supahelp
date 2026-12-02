@@ -78,12 +78,10 @@ const messages: Record<string, string> = {
   'zendesk-disconnected': 'Connect Zendesk to list views.',
   'slack-disconnected': 'Connect Slack to list channels.',
   'insights-unavailable':
-    'Team Insights could not load. Check the connection, then try again.',
+    'Supahelp couldn’t load Team Insights for this date range. Select Try again to reload the results.',
   forbidden: 'Only workspace owners and admins change Auto run settings.',
   'device-unavailable':
     "Supahelp could not save this computer's id. Check that its data folder is writable, then restart Supahelp.",
-  'claim-unconfirmed':
-    'The server did not confirm this. Check the case, then try again.',
   'gmail-disconnected': 'Connect the Gmail mailbox in Settings → Connections.',
   'outlook-disconnected':
     'Connect the Outlook mailbox in Settings → Connections.',
@@ -97,15 +95,23 @@ const caseMessage = (error: unknown) => {
   const text = publicCaseError(error);
   return text === publicCaseError(undefined) ? undefined : text;
 };
-const failure = (error: unknown) => {
+const unconfirmedActions: Record<string, string> = {
+  run: 'this case was queued for Auto run',
+  dismiss: 'this case was dismissed',
+  resume: 'Auto run was requeued',
+};
+const failure = (error: unknown, name: string) => {
   const code = error instanceof Error ? error.message : '';
+  const unconfirmed = code === 'claim-unconfirmed' && unconfirmedActions[name];
   return {
     ok: false as const,
-    error: CODES.has(code)
-      ? code
-      : (messages[code] ??
-        caseMessage(error) ??
-        'Auto run could not complete this request.'),
+    error: unconfirmed
+      ? `Supahelp couldn’t confirm that ${unconfirmed}. Check the case status before trying again.`
+      : CODES.has(code)
+        ? code
+        : (messages[code] ??
+          caseMessage(error) ??
+          'Auto run could not complete this request.'),
   };
 };
 // A year, with the leap day.
@@ -368,7 +374,7 @@ export function registerAutoRunIpc(
         guard();
         return { ok: true, value };
       } catch (error) {
-        return failure(error);
+        return failure(error, name);
       }
     });
 }

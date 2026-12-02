@@ -516,10 +516,14 @@ function ipc(
         operationSignal: () => signal,
         run(caseId, op) {
           calls.push(['run', caseId, op]);
+          if (caseId === 'unconfirmed') throw Error('claim-unconfirmed');
           if (caseId === 'taken') throw Error('case-changed');
           return { status: 'queued' };
         },
-        dismiss: (caseId, op) => void calls.push(['dismiss', caseId, op]),
+        dismiss: (caseId, op) => {
+          calls.push(['dismiss', caseId, op]);
+          if (caseId === 'unconfirmed') throw Error('claim-unconfirmed');
+        },
         requestKey: (caseId) =>
           caseId === 'manual' ? undefined : 'zd:acme:48213',
         async insightEvents(op) {
@@ -544,6 +548,7 @@ function ipc(
         enqueue: (caseId) => void calls.push(['enqueue', caseId]),
         async resume(caseId, op) {
           calls.push(['resume', caseId, op]);
+          if (caseId === 'unconfirmed') throw Error('claim-unconfirmed');
         },
       },
     },
@@ -754,6 +759,20 @@ const RANGE = {
   to: '2026-11-09T00:00:00.000Z',
 };
 
+test('an unconfirmed case action names the action before asking for a status check', async (t) => {
+  const { call } = ipc(t);
+  for (const [name, outcome] of [
+    ['run', 'this case was queued for Auto run'],
+    ['dismiss', 'this case was dismissed'],
+    ['resume', 'Auto run was requeued'],
+  ]) {
+    assert.deepEqual(await call(name, { caseId: 'unconfirmed' }), {
+      ok: false,
+      error: `Supahelp couldn’t confirm that ${outcome}. Check the case status before trying again.`,
+    });
+  }
+});
+
 test('insights work in the Personal workspace without auto run', async (t) => {
   const { call, calls, context, signal } = ipc(t, { flag: false });
   assert.deepEqual(await call('insights', RANGE), {
@@ -784,7 +803,7 @@ test('team insights that cannot be read say so', async (t) => {
   assert.deepEqual(await call('insights', RANGE), {
     ok: false,
     error:
-      'Team Insights could not load. Check the connection, then try again.',
+      'Supahelp couldn’t load Team Insights for this date range. Select Try again to reload the results.',
   });
 });
 

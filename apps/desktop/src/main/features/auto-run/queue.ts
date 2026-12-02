@@ -110,7 +110,12 @@ export class RunQueue {
     const lost = ids.filter((id) => !this.live.has(id));
     this.deps.cases.releaseRuns(
       lost,
-      (c) => stoppedHandoff(c, 'stopped', 'Supahelp closed during the run'),
+      (c) =>
+        stoppedHandoff(
+          c,
+          'stopped',
+          'Auto run ended before Supahelp could finish the investigation.',
+        ),
       false,
       context,
     );
@@ -187,7 +192,12 @@ export class RunQueue {
         // Marked only once queued: a read-only or locked cache retries later.
         for (const id of this.deps.cases.releaseRuns(
           stranded,
-          (c) => stoppedHandoff(c, 'stopped', 'Supahelp closed during the run'),
+          (c) =>
+            stoppedHandoff(
+              c,
+              'stopped',
+              'Auto run ended before Supahelp could finish the investigation.',
+            ),
           false,
           context,
         ))
@@ -253,7 +263,9 @@ export class RunQueue {
    * database or team cache closes or switches. Cases still waiting stay
    * queued. True when a team run was handed off (into its outbox).
    */
-  async close(detail = 'Supahelp closed during the run'): Promise<boolean> {
+  async close(
+    detail = 'Supahelp closed before Auto run finished.',
+  ): Promise<boolean> {
     const context = this.context;
     this.context = undefined;
     this.cancelRetry?.();

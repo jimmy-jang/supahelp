@@ -28,7 +28,6 @@ import {
   useAutoRun,
 } from './features/cases/CasesView';
 import {
-  chatElsewhere,
   countCases,
   filterLabel,
   lockReason,
@@ -604,7 +603,9 @@ export function App() {
       canWrite={canWrite}
       provider={autoRun?.settings.model.provider}
       lost={lost?.id === record.id ? lost.name : undefined}
-      elsewhere={team ? chatElsewhere(record, live.chats) : undefined}
+      showRunLog={
+        team && !!record.runStartedAt && !latestRunChat(record, live.chats)
+      }
       onContinue={
         openOnCard(record, live.chats, who).canContinue
           ? () => void continueCase(record)

@@ -414,7 +414,7 @@ export function CasePanel({
                 personItem(
                   owner,
                   canStop
-                    ? 'Current owner · choose to stop the run'
+                    ? 'Current owner · Select to stop Auto run and keep ownership'
                     : 'Current owner',
                   canStop ? () => handOff!(owner.id) : undefined,
                 ),

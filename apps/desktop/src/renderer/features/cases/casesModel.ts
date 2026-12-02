@@ -6,7 +6,6 @@ import type {
 import {
   assignedNew,
   composerState,
-  latestRunChat,
   type CaseRecord,
 } from '../../../contracts/cases.ts';
 import { matchesQuery } from './filterCases.ts';
@@ -272,6 +271,7 @@ export function lockReason(
 ): string | undefined {
   const reason = composerState(c, who.runsOn).reason;
   if (
+    c.status === 'dismissed' ||
     !who.team ||
     !who.runsOn ||
     !c.fromSource ||
@@ -282,32 +282,12 @@ export function lockReason(
     (who.canWrite && !reason)
   )
     return reason;
-  return `${c.ownerName || 'Teammate'} owns this case.`;
-}
-
-// A team source case that ran, whose run chat is not among this Mac's `chats`.
-export function chatElsewhere(
-  c: Pick<
-    CaseRecord,
-    | 'fromSource'
-    | 'runStartedAt'
-    | 'runDevice'
-    | 'ownerName'
-    | 'chatIds'
-    | 'collaborationChanges'
-  >,
-  chats: { id: string; autoRun?: boolean }[],
-): string | undefined {
-  if (!c.fromSource || !c.runStartedAt || latestRunChat(c, chats)) return;
-  // The server drops runDevice on a hand-off; the new owner's Mac never ran it,
-  // and no field records whose did.
-  // Both times are the server's.
-  const moved =
-    !c.runDevice &&
-    c.collaborationChanges?.some(
-      (x) => x.type === 'handoff' && x.at > c.runStartedAt!,
-    );
-  return `The investigation chat is on ${moved ? 'another' : `${firstName(c.ownerName)}'s`} Mac`;
+  if (c.status === 'resume') {
+    if (!who.canWrite || !c.ownerName)
+      return 'Only the case owner can resume Auto run.';
+    return `${c.ownerName} owns this case and can resume Auto run.`;
+  }
+  return 'Viewers can read this case. A team member with edit access can continue the investigation.';
 }
 
 // The synced run log as the hand-off card shows it. Supahelp's own case and
@@ -334,19 +314,17 @@ export function runLogTools(log: RunLogItem[] | undefined) {
 // is someone else's handed-off work. Continue starts a chat where this person
 // may type (T21); it assigns nothing.
 export function openOnCard(
-  c: Parameters<typeof chatElsewhere>[0] &
-    Parameters<typeof lockReason>[0] &
-    Pick<CaseRecord, 'handoff'>,
+  c: Parameters<typeof lockReason>[0] &
+    Pick<CaseRecord, 'chatIds' | 'handoff' | 'runStartedAt'>,
   chats: { id: string; autoRun?: boolean }[],
   who: Parameters<typeof lockReason>[1],
 ) {
-  const line = who.team ? chatElsewhere(c, chats) : undefined;
   const lock = lockReason(c, who);
   const theirs = c.ownerId !== who.me && !!(c.handoff || c.runStartedAt);
   const stays =
     who.team &&
     !!c.fromSource &&
     !chats.some((chat) => c.chatIds.includes(chat.id)) &&
-    !!(line || lock || theirs);
-  return { line, stays, canContinue: stays && !lock && who.canWrite };
+    !!(c.runStartedAt || lock || theirs);
+  return { stays, canContinue: stays && !lock && who.canWrite };
 }

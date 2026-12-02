@@ -33,7 +33,7 @@ export function RunCards({
   canWrite,
   provider,
   lost,
-  elsewhere,
+  showRunLog,
   onContinue,
   onTaken,
   onDismissed,
@@ -50,8 +50,8 @@ export function RunCards({
   provider?: string;
   // Who claimed this case first, after a lost Run, Dismiss or Resume.
   lost?: string;
-  // The investigation chat is on another Mac; says whose.
-  elsewhere?: string;
+  // Show the shared log when the chat does not already show the run's steps.
+  showRunLog: boolean;
   // Opens a new chat about the case, where this person may type (T21).
   onContinue?: () => void;
   onTaken: (caseId: string, name: string) => void;
@@ -146,7 +146,7 @@ export function RunCards({
         // Opening the source is Personal only.
         canOpen={autoRun && !team}
         // On the Mac that ran it, the chat already shows the steps.
-        tools={elsewhere ? runLogTools(record.runLog) : undefined}
+        tools={showRunLog ? runLogTools(record.runLog) : undefined}
         // A failed Run or Resume stays in view when this card replaces its own.
         actionError={error}
       />
@@ -174,14 +174,11 @@ export function RunCards({
           {error}
         </p>
       )}
-      {(elsewhere || onContinue) && (
-        <div className="flex flex-wrap items-center gap-2 text-meta text-ink-2">
-          {elsewhere && <span>{elsewhere}</span>}
-          {onContinue && (
-            <Button kind="secondary" onClick={onContinue}>
-              Continue
-            </Button>
-          )}
+      {onContinue && (
+        <div>
+          <Button kind="secondary" onClick={onContinue}>
+            Continue
+          </Button>
         </div>
       )}
     </>
