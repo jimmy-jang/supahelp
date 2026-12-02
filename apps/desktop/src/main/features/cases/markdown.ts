@@ -74,8 +74,12 @@ export function storedCaseMarkdown(
   );
   const ticket = [c.ticket, c.issue].filter(Boolean);
   if (ticket.length) field('Ticket', ticket.join(' · '));
-  if (c.ownerId !== null)
-    field('Owner', name(c.ownerId) ?? c.ownerName ?? person(c.ownerId));
+  field(
+    'Owner',
+    c.ownerId === null
+      ? 'Nobody yet'
+      : (name(c.ownerId) ?? c.ownerName ?? person(c.ownerId)),
+  );
 
   const summary = of('summary');
   const next = of('next');
@@ -84,7 +88,11 @@ export function storedCaseMarkdown(
     heading('## Where it stands');
     summary.forEach(write);
     if (summary.length && (next.length || notDone.length)) out.push('');
-    for (const entry of next) field('Next step', entry.text);
+    for (const entry of next)
+      field(
+        'Next step',
+        entry.detail ? `${entry.text} — ${entry.detail}` : entry.text,
+      );
     for (const item of notDone) field('Not done (Auto run)', item);
   }
 

@@ -77,7 +77,18 @@ test('stored Markdown keeps every entry text', () => {
   for (const e of r.entries) assert.ok(md.includes(e.text), e.text);
 });
 
-test('stored Markdown omits Owner when null', () => {
+test('stored Markdown says Nobody yet when no one owns the case', () => {
   const md = storedCaseMarkdown(record({ ownerId: null }));
-  assert.ok(!md.includes('**Owner:**'));
+  assert.ok(md.includes('- **Owner:** Nobody yet'), md);
+});
+
+test('stored Markdown keeps the Next step detail', () => {
+  const r = record();
+  r.entries.find((e) => e.section === 'next').detail =
+    'after billing signs off';
+  assert.ok(
+    storedCaseMarkdown(r).includes(
+      '- **Next step:** Approve the refund — after billing signs off',
+    ),
+  );
 });
