@@ -16,7 +16,14 @@ import { menuRow, Popover } from '../../components/Popover';
 import { member, members } from '../../fixtures/team';
 import { useAccount } from '../accounts/AccountProvider';
 import { QuestionControls } from '../collaboration/QuestionControls';
-import { caseMarkdown, SECTIONS, sectionTitle } from './caseDoc';
+import {
+  BRIEF,
+  caseMarkdown,
+  forYouFirst,
+  groupFindings,
+  SECTIONS,
+  sectionTitle,
+} from './caseDoc';
 import { WhereItStands } from './WhereItStands';
 import { CaseEntryEditor } from './CaseEntryEditor';
 import { CaseLookup } from './CaseLookup';
@@ -419,9 +426,75 @@ export function CasePanel({
     </>
   );
 
+  // Entries of a section, stored (record) or preview.
+  const sectionEntries = (key: SectionKey): (Entry | CaseEntry)[] =>
+    record
+      ? record.entries.filter((e) => e.section === key)
+      : (d.sections[key]?.entries ?? []);
+  const groups = groupFindings(sectionEntries('findings'));
+  const findingIds = {
+    all: sectionEntries('findings'),
+    confirmed: groups.confirmed.map((e) => e.id),
+    guess: groups.guess.map((e) => e.id),
+    other: groups.other.map((e) => e.id),
+    ruledOut: groups.ruledOut.map((e) => e.id),
+  };
+  const forMe = record
+    ? record.entries.filter(
+        (e) => e.section === 'questions' && myId && e.recipientId === myId,
+      ).length
+    : 0;
+  const blockNote = (id: string) =>
+    id === 'known'
+      ? [
+          findingIds.confirmed.length &&
+            `${findingIds.confirmed.length} confirmed`,
+          findingIds.guess.length &&
+            `${findingIds.guess.length} ${findingIds.guess.length === 1 ? 'guess' : 'guesses'}`,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : id === 'questions' && forMe
+        ? `${forMe} for you`
+        : '';
+  // What we know: Confirmed, Guess, other, then Ruled out folded away.
+  const findingsBody = () => (
+    <>
+      {(
+        [
+          ['Confirmed', findingIds.confirmed],
+          ['Guess', findingIds.guess],
+          ['Other', findingIds.other],
+        ] as const
+      ).map(
+        ([label, ids]) =>
+          ids.length > 0 && (
+            <div key={label}>
+              <div className="mt-2 mb-0.5 text-label font-medium text-ink-3">
+                {label}
+              </div>
+              {sectionBody('findings', [...ids], false)}
+            </div>
+          ),
+      )}
+      {findingIds.ruledOut.length > 0 && (
+        <details className="mt-1 [&_summary::-webkit-details-marker]:hidden">
+          <summary className="-mx-2 inline-flex list-none items-center gap-1.5 rounded-item px-2 py-1 text-meta text-ink-3 hover:bg-hover">
+            <Icon name="chev" size={12} />
+            Ruled out ({findingIds.ruledOut.length})
+          </summary>
+          <div className="text-ink-2">
+            {sectionBody('findings', findingIds.ruledOut, false)}
+          </div>
+        </details>
+      )}
+      {sectionBody('findings', [], true)}
+    </>
+  );
+
   // One section's entries, edit controls and empty state. `ids` picks and
   // orders entries (findings groups, questions for you first).
-  const sectionBody = (key: SectionKey, ids?: string[]) => {
+  const sectionBody = (key: SectionKey, ids?: string[], add = true) => {
     const s = d.sections[key];
     const title = sectionTitle(key);
     const pick = <T extends { id: string }>(all: T[]) =>
@@ -499,7 +572,7 @@ export function CasePanel({
                 </div>
               </div>
             )}
-            {canEdit && key !== 'resolution' && (
+            {add && canEdit && key !== 'resolution' && (
               <button
                 type="button"
                 aria-label={`Add entry to ${title}`}
@@ -679,125 +752,175 @@ export function CasePanel({
         }
       />
       {!closed && resolveControls}
-      <dl className="m-0 mt-4 grid grid-cols-[96px_1fr] gap-x-3 gap-y-1.5">
-        {record?.fromSource && (
-          <Field label="Run">
-            {runInfo(record, shared) === 'Not run' ? (
-              <span className="text-ink-3">Not run</span>
-            ) : (
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                <Icon name="bolt" size={14} />
-                <span className="truncate">{runInfo(record, shared)}</span>
-              </span>
-            )}
-          </Field>
-        )}
-        <Field label="Contributors">
-          <CaseLookup
-            property="Contributors"
-            value={
-              d.contributorIds.length ? (
-                d.contributorIds.map((id) => (
-                  <PersonValue key={id} person={person(id)} />
-                ))
-              ) : (
-                <span className="text-ink-3">None yet</span>
-              )
-            }
-            items={[
-              ...d.contributorIds.map((id) =>
-                personItem(person(id), 'Contributor'),
-              ),
-              // The server refuses bring-in on a case nobody owns.
-              ...(bringIn &&
-              !actions?.assigning &&
-              !closed &&
-              !(shared && unclaimed)
-                ? people
-                    .filter(
-                      (p) =>
-                        p.role !== 'viewer' &&
-                        !d.contributorIds.includes(p.id) &&
-                        canAssignTo(p.id) &&
-                        (p.id !== owner.id || p.id === myId),
-                    )
-                    .map((p) => personItem(named(p), '', () => bringIn(p.id)))
-                : []),
-            ]}
-            empty="No contributors available."
-          />
-        </Field>
-        <Field label="Playbook">
-          <CaseLookup
-            property="Playbook"
-            value={
-              casePlaybooks.length ? (
-                casePlaybooks.map((book) => (
-                  <span
-                    key={book.id}
-                    className="inline-flex min-w-0 flex-wrap items-center gap-1.5"
-                  >
-                    <Icon name="book" size={14} />
-                    <span className="truncate">{book.title}</span>
-                    <span className="text-meta text-ink-3">{book.detail}</span>
+
+      {BRIEF.map((block) => {
+        const keys = block.sections.filter(shown);
+        if (!keys.length) return null;
+        return (
+          <DocSection
+            key={block.id}
+            title={
+              <>
+                {block.title}
+                {blockNote(block.id) && (
+                  <span className="text-meta font-normal text-ink-3">
+                    {blockNote(block.id)}
                   </span>
-                ))
-              ) : (
-                <span className="text-ink-3">None yet</span>
-              )
+                )}
+              </>
             }
-            items={[
-              ...casePlaybooks,
-              ...playbookLookup.filter(
-                (book) =>
-                  !casePlaybooks.some((linked) => linked.id === book.id),
-              ),
-            ].map((book) => ({
-              id: book.id,
-              search: book.title,
-              content: (
-                <>
-                  <Icon name="book" size={14} />
-                  <span className="truncate">{book.title}</span>
-                  {book.detail && (
-                    <span className="shrink-0 text-meta text-ink-3">
-                      {book.detail}
-                    </span>
-                  )}
-                </>
-              ),
-              select: () => onOpenPlaybook(book.id),
-            }))}
-            empty="No Playbooks available."
-          />
-        </Field>
-        <Field label="Updated">
-          <span className="text-meta text-ink-2">{updatedAt || d.updated}</span>
-        </Field>
-      </dl>
+          >
+            {keys.map((key) => (
+              <div key={key} id={`case-sec-${key}`} className="scroll-mt-4">
+                {key === 'reproduction' && keys.includes('problem') && (
+                  <div className="mt-3 mb-1.5 text-label font-medium text-ink-3">
+                    Steps to reproduce
+                  </div>
+                )}
+                {key === 'findings' && findingIds.all.length
+                  ? findingsBody()
+                  : key === 'questions'
+                    ? sectionBody(
+                        key,
+                        forYouFirst(sectionEntries(key), myId ?? undefined).map(
+                          (e) => e.id,
+                        ),
+                      )
+                    : sectionBody(key)}
+              </div>
+            ))}
+          </DocSection>
+        );
+      })}
 
-      {SECTIONS.filter(([key]) => key !== 'summary' && key !== 'next').map(
-        ([key, title]) =>
-          shown(key) && (
-            <DocSection key={key} id={`case-sec-${key}`} title={title}>
-              {sectionBody(key)}
-            </DocSection>
-          ),
-      )}
+      <details
+        open={focus?.section === 'customer'}
+        className="mt-5 border-t border-line pt-2 [&_summary::-webkit-details-marker]:hidden"
+      >
+        <summary className="-mx-2 inline-flex list-none items-center gap-1.5 rounded-item px-2 py-1 text-meta text-ink-3 hover:bg-hover">
+          <Icon name="chev" size={12} />
+          Details
+        </summary>
+        <dl className="m-0 mt-2 grid grid-cols-[96px_1fr] gap-x-3 gap-y-1.5">
+          {record?.fromSource && (
+            <Field label="Run">
+              {runInfo(record, shared) === 'Not run' ? (
+                <span className="text-ink-3">Not run</span>
+              ) : (
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <Icon name="bolt" size={14} />
+                  <span className="truncate">{runInfo(record, shared)}</span>
+                </span>
+              )}
+            </Field>
+          )}
+          {(d.contributorIds.length > 0 || !!bringIn) && (
+            <Field label="Contributors">
+              <CaseLookup
+                property="Contributors"
+                value={
+                  d.contributorIds.length ? (
+                    d.contributorIds.map((id) => (
+                      <PersonValue key={id} person={person(id)} />
+                    ))
+                  ) : (
+                    <span className="text-ink-3">None yet</span>
+                  )
+                }
+                items={[
+                  ...d.contributorIds.map((id) =>
+                    personItem(person(id), 'Contributor'),
+                  ),
+                  // The server refuses bring-in on a case nobody owns.
+                  ...(bringIn &&
+                  !actions?.assigning &&
+                  !closed &&
+                  !(shared && unclaimed)
+                    ? people
+                        .filter(
+                          (p) =>
+                            p.role !== 'viewer' &&
+                            !d.contributorIds.includes(p.id) &&
+                            canAssignTo(p.id) &&
+                            (p.id !== owner.id || p.id === myId),
+                        )
+                        .map((p) =>
+                          personItem(named(p), '', () => bringIn(p.id)),
+                        )
+                    : []),
+                ]}
+                empty="No contributors available."
+              />
+            </Field>
+          )}
+          {(casePlaybooks.length > 0 || playbookLookup.length > 0) && (
+            <Field label="Playbook">
+              <CaseLookup
+                property="Playbook"
+                value={
+                  casePlaybooks.length ? (
+                    casePlaybooks.map((book) => (
+                      <span
+                        key={book.id}
+                        className="inline-flex min-w-0 flex-wrap items-center gap-1.5"
+                      >
+                        <Icon name="book" size={14} />
+                        <span className="truncate">{book.title}</span>
+                        <span className="text-meta text-ink-3">
+                          {book.detail}
+                        </span>
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-ink-3">None yet</span>
+                  )
+                }
+                items={[
+                  ...casePlaybooks,
+                  ...playbookLookup.filter(
+                    (book) =>
+                      !casePlaybooks.some((linked) => linked.id === book.id),
+                  ),
+                ].map((book) => ({
+                  id: book.id,
+                  search: book.title,
+                  content: (
+                    <>
+                      <Icon name="book" size={14} />
+                      <span className="truncate">{book.title}</span>
+                      {book.detail && (
+                        <span className="shrink-0 text-meta text-ink-3">
+                          {book.detail}
+                        </span>
+                      )}
+                    </>
+                  ),
+                  select: () => onOpenPlaybook(book.id),
+                }))}
+                empty="No Playbooks available."
+              />
+            </Field>
+          )}
+          <Field label="Updated">
+            <span className="text-meta text-ink-2">
+              {updatedAt || d.updated}
+            </span>
+          </Field>
+        </dl>
+        {shown('customer') && (
+          <div id="case-sec-customer" className="mt-2 scroll-mt-4">
+            {sectionBody('customer')}
+          </div>
+        )}
+      </details>
 
-      {empty.length > 0 && (
-        <div className="flex items-center gap-1.5 pt-3 text-meta text-ink-3">
-          <Icon name="doc" size={13} />
-          <span className="min-w-0 flex-1">
-            {listed(empty.map(sectionTitle))}{' '}
-            {empty.length > 1 ? 'are empty, so they’re' : 'is empty, so it’s'}{' '}
-            hidden.
-          </span>
+      {empty.filter((k) => !record || k !== 'resolution').length > 0 && (
+        <div className="pt-2">
           <Popover
             title="Add section"
             area="bottom span-left"
             className="w-[200px]"
-            buttonClass="inline-flex items-center gap-1 rounded-chip px-2 py-[3px] text-ink-2 hover:bg-hover"
+            buttonClass="-mx-2 inline-flex items-center gap-1 rounded-chip px-2 py-[3px] text-meta text-ink-2 hover:bg-hover"
             label={
               <>
                 <Icon name="plus" size={13} />
@@ -910,9 +1033,6 @@ export function CasePanel({
     </DocPanel>
   );
 }
-
-const listed = (xs: string[]) =>
-  xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0];
 
 type Person = {
   id: string;

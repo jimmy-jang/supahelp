@@ -56,7 +56,7 @@ const findingOrder = <T extends { pill?: string }>(entries: T[]) => {
 };
 
 // Questions addressed to `me` first; otherwise stored order.
-export const forYouFirst = <T extends { recipientId?: string }>(
+export const forYouFirst = <T extends { id: string; recipientId?: string }>(
   entries: T[],
   me?: string,
 ) =>
