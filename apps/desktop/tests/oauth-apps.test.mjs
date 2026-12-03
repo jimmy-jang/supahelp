@@ -17,6 +17,7 @@ import {
   OAuthBrokerError,
 } from '../src/main/integrations/oauth-broker.ts';
 import { connectionProviders } from '../src/main/integrations/connection-providers.ts';
+import { registerConnectionsIpc } from '../src/main/features/connections/ipc.ts';
 
 const json = (value) =>
   new Response(JSON.stringify(value), {
@@ -598,6 +599,52 @@ test('Google uses the Supahelp desktop app with PKCE and keeps credentials out o
     redirectUri: 'https://127.0.0.1:49154/callback',
   });
   assert.equal(record.tokens.refresh_token, 'google-refresh');
+});
+
+test('a pending Gmail sign-in tells a second request how to proceed', async (t) => {
+  env(t, {
+    SUPAHELP_GMAIL_CLIENT_ID: 'supahelp-gmail',
+    SUPAHELP_GMAIL_DESKTOP_CLIENT_SECRET: 'fixture-secret',
+  });
+  t.mock.method(ConnectionReturn.prototype, 'start', async () => {});
+  const opened = Promise.withResolvers();
+  let opens = 0;
+  const service = new Connections(
+    () => ({ load: async () => undefined, save: async () => {} }),
+    async () => {
+      if (++opens > 1) throw Error('Opened a duplicate sign-in');
+      opened.resolve();
+    },
+    () => {},
+  );
+  const location = 'http://localhost:5173/';
+  const sender = { mainFrame: {}, getURL: () => location };
+  const handlers = new Map();
+  registerConnectionsIpc(
+    { handle: (channel, handler) => handlers.set(channel, handler) },
+    () => ({ webContents: sender }),
+    location,
+    service,
+    { refreshTools: () => {} },
+  );
+  const event = { sender, senderFrame: sender.mainFrame };
+  const input = { id: 'gmail', access: 'read', values: {} };
+  const connect = () => handlers.get('connections:connect')(event, input);
+  const pending = connect();
+  const duplicate = connect();
+  try {
+    await opened.promise;
+    assert.deepEqual(await duplicate, {
+      ok: false,
+      error:
+        'Finish sign-in in your browser or cancel it in Connections, then try again.',
+    });
+    assert.equal(opens, 1);
+  } finally {
+    await service.disconnect('gmail');
+    await pending;
+    await service.close();
+  }
 });
 
 test('Gmail connects a mailbox and exposes only read-only search and thread tools to chat', async (t) => {

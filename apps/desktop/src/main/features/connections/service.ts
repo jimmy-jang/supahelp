@@ -564,13 +564,14 @@ export class Connections {
   async connect(input: CatalogSetup, guard?: () => void) {
     await this.loaded;
     if (this.signingIn)
-      throw Error('Finish or cancel the current sign-in first.');
+      throw new ProviderError(
+        'Finish sign-in in your browser or cancel it in Connections, then try again.',
+      );
     if (input?.id === 'custom-mcp' || input?.id === 'custom-api')
       throw Error('Add this as a new connection.');
     const item = isCustomInstance(input?.id)
       ? (this.items.get(input.id) ?? this.add(input.id, providerFor(input.id)))
       : this.item(input.id);
-    await this.restoring.get(item.id);
     const p = providerFor(input.id);
     const { values } = connectionSetup(input);
     if (p.id === 'outlook' && !oauthAvailable(p.id))
@@ -579,6 +580,7 @@ export class Connections {
       );
     this.signingIn = input.id;
     try {
+      await this.restoring.get(item.id);
       if (p.requiresSupahelpAccount) {
         if (!this.broker) throw new OAuthBrokerError('unavailable');
         await this.broker.requireSignIn(new AbortController().signal);
