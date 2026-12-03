@@ -15,13 +15,70 @@ export const SECTIONS: [SectionKey, string][] = [
   ['summary', 'Summary'],
   ['customer', 'Customer'],
   ['problem', 'Problem'],
-  ['reproduction', 'Reproduction'],
-  ['findings', 'Findings'],
-  ['actions', 'Actions'],
+  ['reproduction', 'Steps to reproduce'],
+  ['findings', 'What we know'],
+  ['actions', 'What we tried'],
   ['questions', 'Open questions'],
   ['next', 'Next step'],
   ['resolution', 'Resolution'],
 ];
+
+// The hand-off brief: blocks after "Where it stands" (summary + next step),
+// in reading order. Customer rows live in Details.
+export type BriefBlock = {
+  id: 'problem' | 'known' | 'tried' | 'questions' | 'resolution';
+  title: string;
+  sections: SectionKey[];
+};
+export const BRIEF: BriefBlock[] = [
+  { id: 'problem', title: 'Problem', sections: ['problem', 'reproduction'] },
+  { id: 'known', title: 'What we know', sections: ['findings'] },
+  { id: 'tried', title: 'What we tried', sections: ['actions'] },
+  { id: 'questions', title: 'Open questions', sections: ['questions'] },
+  { id: 'resolution', title: 'Resolution', sections: ['resolution'] },
+];
+
+// Findings read Confirmed, Guess, anything else, then Ruled out.
+export function groupFindings<T extends { pill?: string }>(entries: T[]) {
+  const by = (p: string) => entries.filter((e) => e.pill === p);
+  return {
+    confirmed: by('Confirmed'),
+    guess: by('Guess'),
+    other: entries.filter(
+      (e) => !['Confirmed', 'Guess', 'Ruled out'].includes(e.pill ?? ''),
+    ),
+    ruledOut: by('Ruled out'),
+  };
+}
+const findingOrder = <T extends { pill?: string }>(entries: T[]) => {
+  const g = groupFindings(entries);
+  return [...g.confirmed, ...g.guess, ...g.other, ...g.ruledOut];
+};
+
+// Questions addressed to `me` first; otherwise stored order.
+export const forYouFirst = <T extends { id: string; recipientId?: string }>(
+  entries: T[],
+  me?: string,
+) =>
+  me
+    ? [
+        ...entries.filter((e) => e.recipientId === me),
+        ...entries.filter((e) => e.recipientId !== me),
+      ]
+    : entries;
+
+// Which rows the "Where it stands" box shows, in order. Empty = no box.
+export function standRows(s: {
+  summary?: boolean;
+  next?: boolean;
+  notDone?: string[];
+}) {
+  const rows: ('summary' | 'next' | 'notDone')[] = [];
+  if (s.summary) rows.push('summary');
+  if (s.next) rows.push('next');
+  if (s.notDone?.length) rows.push('notDone');
+  return rows;
+}
 
 export const sectionTitle = (key: SectionKey) =>
   SECTIONS.find(([k]) => k === key)![1];
@@ -67,7 +124,7 @@ export function undoChange(
 
 const line = (s: string) => s.replace(/\s*\n\s*/g, ' ').trim();
 
-// "Copy as Markdown": same headings and numbers as the panel.
+// "Copy as Markdown": same headings and order as the panel.
 export function caseMarkdown(
   c: {
     number: number;
@@ -82,45 +139,65 @@ export function caseMarkdown(
   },
 ) {
   const d = c.doc;
+  const s = d.sections;
   const out = [`# Case #${c.number} · ${line(c.title)}`, ''];
   const field = (k: string, v: string) => out.push(`- **${k}:** ${line(v)}`);
+  const rows = (sec?: Section) => {
+    for (const [k, v] of sec?.rows ?? []) field(k, v);
+  };
+  const heading = (h: string) => out.push('', h, '');
   field('Status', extra.status);
-  field('Owner', extra.person(d.ownerId));
-  field('Contributors', d.contributorIds.map(extra.person).join(', ') || '—');
   field(
     'Customer',
     `${d.customer.name || 'Not set'}${d.customer.id ? ` · \`${d.customer.id}\`` : ''} (${d.customer.confirmed ? 'Confirmed' : 'Unconfirmed'})`,
   );
-  field(
-    'Ticket',
-    [c.ticket, d.issue]
-      .filter(Boolean)
-      .map((t) => `\`${t}\``)
-      .join(' · '),
-  );
+  const ticket = [c.ticket, d.issue].filter(Boolean);
+  if (ticket.length) field('Ticket', ticket.map((t) => `\`${t}\``).join(' · '));
+  if (d.ownerId) field('Owner', extra.person(d.ownerId));
+
+  if (s.summary?.text || s.next?.text) {
+    heading('## Where it stands');
+    if (s.summary?.text) out.push(line(s.summary.text));
+    if (s.summary?.text && s.next?.text) out.push('');
+    if (s.next?.text) field('Next step', s.next.text);
+  }
+
+  for (const block of BRIEF) {
+    if (!block.sections.some((k) => s[k])) continue;
+    heading(`## ${block.title}`);
+    for (const key of block.sections) {
+      const sec = s[key];
+      if (!sec) continue;
+      if (key === 'reproduction' && s.problem)
+        heading('### Steps to reproduce');
+      if (sec.text) out.push(line(sec.text));
+      rows(sec);
+      const entries =
+        key === 'findings'
+          ? findingOrder(sec.entries ?? [])
+          : (sec.entries ?? []);
+      for (const e of entries)
+        out.push(
+          `- **${e.pill}:** ${line(e.text)}${e.detail ? ` — ${line(e.detail)}` : ''} _(${e.by})_`,
+        );
+    }
+  }
+
+  heading('## Details');
+  if (d.contributorIds.length)
+    field('Contributors', d.contributorIds.map(extra.person).join(', '));
   if (extra.playbook)
     field(
       'Playbook',
       `${extra.playbook} (${d.playbook?.state ?? 'suggested'})`,
     );
+  rows(s.customer);
   field('Updated', d.updated);
 
-  SECTIONS.forEach(([key, title], i) => {
-    const s = d.sections[key];
-    if (!s) return;
-    out.push('', `## ${i + 1}. ${title}`, '');
-    if (s.text) out.push(line(s.text));
-    for (const [k, v] of s.rows ?? []) out.push(`- **${k}:** ${line(v)}`);
-    for (const e of s.entries ?? [])
-      out.push(
-        `- **${e.pill}:** ${line(e.text)}${e.detail ? ` — ${line(e.detail)}` : ''} _(${e.by})_`,
-      );
-  });
-
   if (d.similar.length) {
-    out.push('', '## Similar cases', '');
-    for (const s of d.similar)
-      out.push(`- ${line(s.title)} — ${line(s.note)} _(${s.by})_`);
+    heading('## Similar cases');
+    for (const sim of d.similar)
+      out.push(`- ${line(sim.title)} — ${line(sim.note)} _(${sim.by})_`);
   }
   return `${out.join('\n')}\n`;
 }
