@@ -330,6 +330,66 @@ app
       'three New cases',
     );
 
+    // Both entry points show setup while the configured model is disconnected.
+    const savedSettings = (await autoRun()).settings;
+    await call(
+      `window.supahelp.saveAutoRun(${JSON.stringify({
+        ...savedSettings,
+        model: { provider: 'claude', model: 'sonnet' },
+      })})`,
+    );
+    await openSettings('Models');
+    await call("window.supahelp.disconnectProvider('chatgpt')");
+    assert.equal((await autoRun()).modelReady, false);
+    await rail('Cases');
+    const connectRow = labelled(
+      'Connect AI model for Refund for double charge',
+    );
+    await see(
+      `!!(${connectRow}) && !(${labelled('Run Refund for double charge')})`,
+    );
+    assert.equal(
+      await evaluate(`!!(${labelled('Dismiss Refund for double charge')})`),
+      false,
+    );
+    await press(connectRow);
+    await heading('Models');
+    await press(labelled('Back (Esc)'));
+    await press(button('Refund for double charge'));
+    const newCard = `document.querySelector('section[aria-label="Nobody has run this yet"]')`;
+    await see(
+      `!!(${newCard}) && !!(${button('Connect AI model', newCard)}) && !(${button('Run', newCard)})`,
+    );
+    await press(button('Connect AI model', newCard));
+    await heading('Models');
+    assert.equal((await caseTitled('Refund for double charge')).status, 'new');
+    await press(labelled('Back (Esc)'));
+    await see(`!!(${newCard}) && !!(${button('Connect AI model', newCard)})`);
+    // Provider setup can finish after the person has already returned.
+    await call(
+      "window.supahelp.setProviderApiKey('chatgpt', 'controlled-fixture-api-key-only')",
+    );
+    await see(`!!(${newCard}) && !!(${button('Run', newCard)})`);
+    const connectedRun = await autoRun();
+    assert.equal(connectedRun.settings.model.provider, 'claude');
+    assert.equal(connectedRun.modelReady, true);
+    assert.equal('model' in connectedRun, false);
+
+    await openSettings('Models');
+    await see(
+      `!!document.querySelector('select[aria-label="Default ChatGPT model"]')`,
+    );
+    await openSettings('Auto run');
+    const autoRunPicker = `document.querySelector('select[aria-label="Model for auto run"]')`;
+    await see(`!!(${autoRunPicker})`);
+    assert.equal(await evaluate(`(${autoRunPicker}).value`), 'sonnet');
+    assert.equal(
+      await evaluate(
+        'document.body.textContent.includes("while the default provider is disconnected")',
+      ),
+      false,
+    );
+
     // Open Cases and run one New case to Handed off.
     await rail('Cases');
     await see(`(${section('New')}).includes('Refund for double charge')`);
@@ -366,15 +426,20 @@ app
     // Signed out, the owner is the OS user.
     await see(`(${section('Handed off')}).includes('Fixture Person')`);
 
-    // Dismiss the other one.
-    await press(labelled('Dismiss Password reset loop'));
+    // Dismiss is an explicit action inside the case.
+    assert.equal(
+      await evaluate(`!!(${labelled('Dismiss Password reset loop')})`),
+      false,
+    );
+    await press(button('Password reset loop'));
+    await press(button('Dismiss', newCard));
     await waitFor(
       async () =>
         (await caseTitled('Password reset loop')).status === 'dismissed',
       'the dismissal',
     );
     await see(
-      `!document.querySelector('main').textContent.includes('Password reset loop')`,
+      `!!(${labelled('Run Closed before investigation')}) && !document.querySelector('main').textContent.includes('Password reset loop')`,
     );
     await shot('cases-handoff');
 

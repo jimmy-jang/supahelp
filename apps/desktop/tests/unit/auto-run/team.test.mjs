@@ -178,6 +178,61 @@ function server() {
 }
 
 // One Mac signed in to the team workspace.
+test('a Team viewer resolves the requester locally through their own connection', async (t) => {
+  const api = server();
+  api.add('request');
+  let reads = 0;
+  const viewer = mac(t, api, {
+    role: 'viewer',
+    lookupRequester(ref) {
+      assert.deepEqual(ref, {
+        kind: 'zendesk',
+        subdomain: 'acme',
+        ticketId: 5,
+      });
+      reads++;
+      return { name: 'Local requester', zendeskUserId: 12 };
+    },
+  });
+  await viewer.sync.sync();
+  assert.deepEqual(await viewer.cases.requester('request', viewer.op()), {
+    source: 'zendesk',
+    name: 'Local requester',
+    profileAvailable: true,
+  });
+  assert.equal(
+    await viewer.cases.requesterProfile('request', viewer.op()),
+    'https://acme.zendesk.com/agent/users/12',
+  );
+  assert.equal(reads, 2);
+  assert.deepEqual(api.calls, []);
+  await assert.rejects(
+    viewer.cases.requester('unknown', viewer.op()),
+    /unknown-case/,
+  );
+  assert.equal(reads, 2);
+});
+
+test('a Team requester read is discarded if the workspace changes before the connection replies', async (t) => {
+  const api = server();
+  api.add('request');
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const viewer = mac(t, api, {
+    role: 'viewer',
+    lookupRequester() {
+      started.resolve();
+      return reply.promise;
+    },
+  });
+  await viewer.sync.sync();
+  const pending = viewer.cases.requester('request', viewer.op());
+  await started.promise;
+  viewer.switch();
+  reply.resolve({ name: 'Local requester' });
+  await assert.rejects(pending, /case-context/);
+});
+
 function mac(
   t,
   api,
@@ -187,6 +242,7 @@ function mac(
     id = '1',
     person = id,
     name = `Person ${id}`,
+    lookupRequester,
   } = {},
 ) {
   const now = Date.now();
@@ -265,6 +321,7 @@ function mac(
   };
   const environment = {
     encryption,
+    lookupRequester,
     context: () => structuredClone(m.context),
     assertContext(stamp) {
       if (JSON.stringify(stamp) !== JSON.stringify(m.context))
@@ -1179,7 +1236,11 @@ test('auto-run IPC claims in a team and queues only a won run', async (t) => {
       },
       settings: b.settings,
       available: () => b.state.available(),
-      chatDefault: async () => model,
+      models: async () => ({
+        selected: model,
+        models: [model],
+        defaults: { [model.provider]: model },
+      }),
       skipped: () => ({}),
       forget: async () => {},
       zendesk: {},

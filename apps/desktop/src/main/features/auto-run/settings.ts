@@ -10,6 +10,7 @@ import {
   sourceKey,
   type AutoRunSettings,
 } from '../../../contracts/auto-run.ts';
+import type { ModelsSettings } from '../../../contracts/chat.ts';
 
 export { sourceKey };
 
@@ -21,6 +22,25 @@ const KEY = 'auto-run/settings';
 // ChatModels' own last resort; auto-run:get shows the live chat default
 // instead until the first save.
 const FALLBACK_MODEL = { provider: 'claude', model: 'sonnet' } as const;
+
+export function resolveAutoRunModel(
+  settings: AutoRunSettings,
+  catalog: Pick<ModelsSettings, 'models' | 'defaults' | 'selected'>,
+) {
+  const configured = settings.version ? settings.model : catalog.selected;
+  const sameProvider = catalog.defaults[configured.provider];
+  const configuredAvailable =
+    sameProvider &&
+    catalog.models.some(
+      (model) =>
+        model.provider === configured.provider &&
+        model.model === configured.model,
+    );
+  const effective = configuredAvailable
+    ? configured
+    : (sameProvider ?? catalog.defaults.claude ?? catalog.defaults.chatgpt);
+  return { configured, effective };
+}
 
 // The build switch for signed-out dogfood; Vite defines it in packaged builds.
 export const autoRunBuild = () =>

@@ -70,10 +70,14 @@ type Deps = {
     signal: AbortSignal,
     selection?: ModelSelection,
   ) => Promise<RunResult>;
-  selection?: () => Promise<ModelSelection>;
+  selection?: () => Promise<ModelSelection | undefined>;
   slots?: RunSlots;
   // Why a queued case cannot start yet; undefined when it can.
-  missing: (caseId: string, op: CaseOperation) => Promise<string | undefined>;
+  missing: (
+    caseId: string,
+    op: CaseOperation,
+    selection?: ModelSelection,
+  ) => Promise<string | undefined>;
   context: () => ContextStamp;
   // `context` is the workspace the run belonged to.
   notify: (caseId: string, text: string, context: ContextStamp) => void;
@@ -405,8 +409,9 @@ export class RunQueue {
             this.drop(id);
             continue;
           }
-          missing = await this.deps.missing(id, this.op(context));
-          if (!missing) selection = await this.deps.selection?.();
+          selection = await this.deps.selection?.();
+          if (this.deps.selection && !selection) continue;
+          missing = await this.deps.missing(id, this.op(context), selection);
         } catch (error) {
           if (error instanceof Error && error.message === 'unknown-case')
             this.drop(id);

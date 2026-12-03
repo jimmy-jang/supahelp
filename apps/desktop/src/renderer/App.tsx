@@ -139,8 +139,15 @@ export function App() {
   const [casesOwner, setCasesOwner] = useState<OwnerFilter>('All cases');
   // The case a Cases row opened: its chat stays under Cases in the rail.
   const [fromCases, setFromCases] = useState<string>();
-  // Read again on every view change, so Settings → Auto run edits show up.
-  const autoRun = useAutoRun(view.kind);
+  // Read on navigation so model connections and Auto run edits show up.
+  const autoRun = useAutoRun(
+    view.kind,
+    view.kind === 'cases' || view.kind === 'case' || view.kind === 'chat',
+  );
+  const onConnectAutoRunModel =
+    autoRun?.available && !autoRun.modelReady
+      ? () => void openSettings('models')
+      : undefined;
   // Source cases lock only while Auto run is on; locked until main answers.
   const runsOn = autoRun?.available !== false;
   const me = team ? (account.context.accountId ?? '') : 'local';
@@ -590,7 +597,7 @@ export function App() {
     setView({ kind: 'chat', id: chatId });
     return true;
   }
-  // A Run or Dismiss on a row that lost: open the case and say who won.
+  // A Run or Resume on a row that lost: open the case and say who won.
   const openTaken = async (id: string, name: string) => {
     if (!(await setPanel({ kind: 'case', id }))) return;
     setLost({ id, name });
@@ -605,7 +612,7 @@ export function App() {
       team={team}
       me={me}
       canWrite={canWrite}
-      provider={autoRun?.settings.model.provider}
+      onConnectModel={onConnectAutoRunModel}
       lost={lost?.id === record.id ? lost.name : undefined}
       showRunLog={
         team && !!record.runStartedAt && !latestRunChat(record, live.chats)
@@ -1153,6 +1160,7 @@ export function App() {
                 }
                 autoRun={!!autoRun?.available}
                 canWrite={canWrite}
+                onConnectModel={onConnectAutoRunModel}
                 onTaken={(id, name) => void openTaken(id, name)}
                 onOpenCase={(id) => {
                   setFromCases(id);

@@ -6,6 +6,7 @@ import type {
   BillingRequest,
   ContextStamp,
 } from '../../../contracts/accounts.ts';
+import type { ProviderId } from '../../../contracts/chat.ts';
 import { AccountApi, AccountApiError } from '../../integrations/account-api.ts';
 import type { AuthKit } from '../../integrations/authkit.ts';
 import type { LocalAccess } from '../../platform/local-access.ts';
@@ -830,6 +831,11 @@ export class AccountService {
   async canUse(capability: string): Promise<boolean> {
     return this.canManageConnection(capability);
   }
+  async canUseModel(provider: ProviderId, ready: boolean) {
+    const capability = `model:${provider}`;
+    await this.observe(capability, ready);
+    return this.canUse(capability);
+  }
   async canManageConnection(
     capability: string,
     pendingAllowed = false,
@@ -986,8 +992,8 @@ export class AccountService {
     else if (channel === 'models:settings') {
       const allowed = new Set<string>();
       for (const p of next.providers ?? []) {
-        await this.observe(`model:${p.id}`, p.state === 'ready');
-        if (await this.canUse(`model:${p.id}`)) allowed.add(p.id);
+        if (await this.canUseModel(p.id, p.state === 'ready'))
+          allowed.add(p.id);
       }
       next.providers = (next.providers ?? []).map((p: Record<string, any>) =>
         allowed.has(p.id)

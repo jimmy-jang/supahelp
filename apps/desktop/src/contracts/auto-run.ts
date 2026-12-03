@@ -37,6 +37,8 @@ export function sourceKey(source: AutoRunSource) {
 
 export type AutoRunSnapshot = {
   available: boolean;
+  // Whether this device has a usable model for Auto run.
+  modelReady: boolean;
   // From a team's server: false for members, who see the settings read-only.
   // Always true in Personal.
   canEdit: boolean;

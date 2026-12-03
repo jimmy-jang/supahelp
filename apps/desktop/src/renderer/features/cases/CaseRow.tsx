@@ -22,6 +22,7 @@ export function CaseRow({
   busy,
   onOpen,
   onAct,
+  onConnectModel,
 }: {
   record: CaseRecord;
   kase?: Case;
@@ -33,51 +34,43 @@ export function CaseRow({
   runner?: string;
   draft?: boolean;
   actions: ReturnType<ReturnType<typeof useItemActions>>;
-  // Run, Dismiss and Resume show only while Auto run is available.
+  // Run and Resume show only while Auto run is available.
   busy?: boolean;
   onOpen: () => void;
-  onAct?: (action: 'run' | 'dismiss' | 'resume') => void;
+  onAct?: (action: 'run' | 'resume') => void;
+  onConnectModel?: () => void;
 }) {
   const bucket = bucketOf(record);
   const line = caseLine(record, step);
-  const stop =
-    (action: 'run' | 'dismiss' | 'resume') => (e: React.MouseEvent) => {
-      e.stopPropagation();
-      onAct?.(action);
-    };
+  const stop = (action: 'run' | 'resume') => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onAct?.(action);
+  };
+  const connect = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onConnectModel?.();
+  };
   const act =
     onAct && bucket === 'new' ? (
-      <span className="flex items-center gap-1">
-        <button
-          type="button"
-          aria-label={`Run ${record.title}`}
-          disabled={busy}
-          className={`${small} bg-ink text-on-ink`}
-          onClick={stop('run')}
-        >
-          <Icon name="bolt" size={14} />
-          Run
-        </button>
-        <button
-          type="button"
-          title="Dismiss"
-          aria-label={`Dismiss ${record.title}`}
-          disabled={busy}
-          className="no-drag grid size-[26px] place-items-center rounded-item text-ink-2 hover:bg-hover hover:text-ink disabled:opacity-45"
-          onClick={stop('dismiss')}
-        >
-          <Icon name="close" size={14} />
-        </button>
-      </span>
+      <button
+        type="button"
+        aria-label={`${onConnectModel ? 'Connect AI model for' : 'Run'} ${record.title}`}
+        disabled={busy}
+        className={`${small} bg-ink text-on-ink`}
+        onClick={onConnectModel ? connect : stop('run')}
+      >
+        {!onConnectModel && <Icon name="bolt" size={14} />}
+        {onConnectModel ? 'Connect AI model' : 'Run'}
+      </button>
     ) : onAct && bucket === 'resume' ? (
       <button
         type="button"
-        aria-label={`Resume ${record.title}`}
+        aria-label={`${onConnectModel ? 'Connect AI model for' : 'Resume'} ${record.title}`}
         disabled={busy}
         className={`${small} bg-surface text-ink shadow-1`}
-        onClick={stop('resume')}
+        onClick={onConnectModel ? connect : stop('resume')}
       >
-        Resume
+        {onConnectModel ? 'Connect AI model' : 'Resume'}
       </button>
     ) : undefined;
   return (

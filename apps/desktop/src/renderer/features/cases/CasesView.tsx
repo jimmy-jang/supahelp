@@ -26,11 +26,12 @@ import type { Case } from './types';
 
 // `auto-run:get`, read again whenever `refresh` changes. Undefined until it
 // answers for the current account context.
-export function useAutoRun(refresh: unknown) {
+export function useAutoRun(refresh: unknown, watchModel = false) {
   const { snapshot, isCurrent } = useAccount();
   const personalFlag = snapshot.view?.featureFlags?.['release.auto-run'];
   const [state, setState] = useState<{
     generation: number;
+    refresh: unknown;
     value?: AutoRunSnapshot;
   }>();
   // Bumped when main says availability or a team's settings changed.
@@ -42,22 +43,32 @@ export function useAutoRun(refresh: unknown) {
   useEffect(() => {
     const context = snapshot.context;
     let active = true;
-    void window.supahelp
-      .getAutoRun()
-      .then((r) => {
-        if (active && isCurrent(context))
-          setState({
-            generation: context.generation,
-            value: r.ok ? r.value : undefined,
-          });
-      })
-      .catch(() => {});
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      try {
+        const reply = await window.supahelp.getAutoRun();
+        if (!active || !isCurrent(context)) return;
+        const value = reply.ok ? reply.value : undefined;
+        setState({ generation: context.generation, refresh, value });
+        // Browser sign-in can finish after the person has returned to a case.
+        if (watchModel && value?.available && !value.modelReady)
+          retry = setTimeout(() => void load(), 4_000);
+      } catch {
+        // Navigation or the next change notification can retry.
+      }
+    };
+    const focus = () => setChanged((n) => n + 1);
+    if (watchModel) window.addEventListener('focus', focus);
+    void load();
     return () => {
       active = false;
+      clearTimeout(retry);
+      if (watchModel) window.removeEventListener('focus', focus);
     };
-  }, [snapshot.context.generation, personalFlag, refresh, changed]);
+  }, [snapshot.context.generation, personalFlag, refresh, changed, watchModel]);
   // Another workspace's answer never stands in for this one's.
-  return state?.generation === snapshot.context.generation
+  return state?.generation === snapshot.context.generation &&
+    state.refresh === refresh
     ? state.value
     : undefined;
 }
@@ -301,6 +312,7 @@ export function CasesView({
   draftCaseIds,
   autoRun,
   canWrite,
+  onConnectModel,
   onOpenCase,
   onTaken,
   onRenameItem,
@@ -317,6 +329,7 @@ export function CasesView({
   autoRun: boolean;
   // False for a team viewer.
   canWrite: boolean;
+  onConnectModel?: () => void;
   onOpenCase: (id: string) => void;
   onTaken: (caseId: string, name: string) => void;
 } & Parameters<typeof useItemActions>[0]) {
@@ -373,9 +386,11 @@ export function CasesView({
               {(autoRun || g.status !== 'new') && HINTS[g.status] && (
                 <span>
                   ·{' '}
-                  {!personal && g.status === 'new'
-                    ? 'Whoever clicks Run owns the case, and it runs on their Mac.'
-                    : HINTS[g.status]}
+                  {g.status === 'new' && canWrite && onConnectModel
+                    ? 'Connect an AI model for Auto run to investigate a case.'
+                    : !personal && g.status === 'new'
+                      ? 'Whoever clicks Run owns the case, and it runs on their Mac.'
+                      : HINTS[g.status]}
                 </span>
               )}
             </h2>
@@ -408,6 +423,7 @@ export function CasesView({
                     actions={itemActions('case', r.id)}
                     busy={busy.has(r.id)}
                     onOpen={() => onOpenCase(r.id)}
+                    onConnectModel={onConnectModel}
                     onAct={
                       claim.run || claim.resume
                         ? (action) => void act(r.id, action)

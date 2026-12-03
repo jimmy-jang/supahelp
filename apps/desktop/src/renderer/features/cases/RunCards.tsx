@@ -31,7 +31,7 @@ export function RunCards({
   team,
   me,
   canWrite,
-  provider,
+  onConnectModel,
   lost,
   showRunLog,
   onContinue,
@@ -46,8 +46,7 @@ export function RunCards({
   me: string;
   // False for a team viewer.
   canWrite: boolean;
-  // The Auto run model's provider, when known.
-  provider?: string;
+  onConnectModel?: () => void;
   // Who claimed this case first, after a lost Run, Dismiss or Resume.
   lost?: string;
   // Show the shared log when the chat does not already show the run's steps.
@@ -83,10 +82,10 @@ export function RunCards({
             <Actions>
               <Button
                 disabled={pending}
-                onClick={() => void act(record.id, 'run')}
+                onClick={onConnectModel ?? (() => void act(record.id, 'run'))}
               >
-                <Icon name="bolt" size={14} />
-                Run
+                {!onConnectModel && <Icon name="bolt" size={14} />}
+                {onConnectModel ? 'Connect AI model' : 'Run'}
               </Button>
               <Button
                 kind="secondary"
@@ -111,21 +110,25 @@ export function RunCards({
         <Card
           record={record}
           title={limitTitle(
-            provider,
+            undefined,
             team ? record.ownerName : account.view?.account.name,
           )}
           error={error}
         >
           <p className="m-0 text-ink-2">
-            Resume queues the case again. Try it after the usage limit resets.
+            {claim.resume && onConnectModel
+              ? 'Connect the AI model for Auto run before resuming.'
+              : 'Resume queues the case again. Try it after the usage limit resets.'}
           </p>
           {claim.resume && (
             <Actions>
               <Button
                 disabled={pending}
-                onClick={() => void act(record.id, 'resume')}
+                onClick={
+                  onConnectModel ?? (() => void act(record.id, 'resume'))
+                }
               >
-                Resume
+                {onConnectModel ? 'Connect AI model' : 'Resume'}
               </Button>
             </Actions>
           )}

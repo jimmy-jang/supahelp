@@ -32,6 +32,7 @@ import { Runner } from '../features/auto-run/runner';
 import {
   AutoRunSettingsStore,
   AutoRunState,
+  resolveAutoRunModel,
 } from '../features/auto-run/settings';
 import { registerCasesIpc } from '../features/cases/ipc';
 import { ResolveService } from '../features/cases/resolve';
@@ -878,11 +879,11 @@ export async function startApplication() {
         setTimer,
         op: () => ({ context, signal: scopedCases.operationSignal() }),
       });
-      const model = async () => {
-        const value = settings.get();
-        return value.version
-          ? value.model
-          : (await models.settings(true)).selected;
+      const resolveModel = async () => {
+        accounts.assertBackgroundContext(context);
+        const catalog = await models.settings(true);
+        accounts.assertBackgroundContext(context);
+        return resolveAutoRunModel(settings.get(), catalog);
       };
       const runner: Runner = new Runner({
         cases: scopedCases,
@@ -899,7 +900,10 @@ export async function startApplication() {
         connections,
         settings,
         available,
-        model,
+        model: async () => {
+          const { configured, effective } = await resolveModel();
+          return effective ?? configured;
+        },
         signedOut: async (id) =>
           (await modelCredentials.get(id)).mode === 'disconnected',
         op: () => queue.operation(),
@@ -911,8 +915,9 @@ export async function startApplication() {
         cases: scopedCases,
         runOne: (caseId, signal, selection) =>
           runner.runOne(caseId, signal, selection),
-        missing: (caseId, op) => runner.missing(caseId, op),
-        selection: model,
+        missing: (caseId, op, selection) =>
+          runner.missing(caseId, op, selection, false),
+        selection: async () => (await resolveModel()).effective,
         slots,
         context: () => context,
         notify: (caseId, text, stamp) => {
@@ -960,7 +965,11 @@ export async function startApplication() {
         accounts,
         settings: scope.settings,
         available: () => scope.state.available(),
-        chatDefault: async () => (await models.settings()).selected,
+        models: () =>
+          models.settings(false, (provider) => {
+            accounts.assertCurrentContext(context);
+            return accounts.canUseModel(provider, true);
+          }),
         skipped: () => scope.intake.skipped(),
         forget: (sources) => scope.intake.forget(sources),
         zendesk,

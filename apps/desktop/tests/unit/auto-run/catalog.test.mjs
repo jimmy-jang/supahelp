@@ -9,6 +9,7 @@ import {
 } from '../../../src/main/features/auto-run/ipc.ts';
 import {
   AutoRunSettingsStore,
+  resolveAutoRunModel,
   AutoRunState,
 } from '../../../src/main/features/auto-run/settings.ts';
 
@@ -433,6 +434,7 @@ function ipc(
     lookupTimeout,
     teamFails = false,
     teamSettings,
+    providerReady = async () => true,
   } = {},
 ) {
   const context = {
@@ -492,7 +494,21 @@ function ipc(
         },
       },
       settings,
-      chatDefault: async () => ({ provider: 'chatgpt', model: 'gpt-5.5' }),
+      models: async () => {
+        const claude = { provider: 'claude', model: 'sonnet' };
+        const chatgpt = { provider: 'chatgpt', model: 'gpt-5.5' };
+        const defaults = {};
+        const models = [];
+        if (await providerReady('claude')) {
+          defaults.claude = claude;
+          models.push(claude, { provider: 'claude', model: 'opus' });
+        }
+        if (await providerReady('chatgpt')) {
+          defaults.chatgpt = chatgpt;
+          models.push(chatgpt);
+        }
+        return { models, defaults, selected: chatgpt };
+      },
       skipped: () => ({ 'zd:acme:view:11': 4 }),
       forget: async (keys) => void forgotten.push(keys),
       zendesk: {
@@ -616,6 +632,7 @@ test('auto run get shows the chat default until settings are saved', async (t) =
     value: {
       available: true,
       canEdit: true,
+      modelReady: true,
       settings: {
         model: { provider: 'chatgpt', model: 'gpt-5.5' },
         sources: [],
@@ -634,6 +651,95 @@ test('auto run get shows the chat default until settings are saved', async (t) =
   assert.equal(stale.error, 'settings-changed');
   for (const bad of [null, 'x', { model, sources: [] }])
     assert.equal((await call('save', bad)).error, 'invalid-input');
+});
+
+test('Auto run uses the exact configured model when it is available again', () => {
+  const sonnet = { provider: 'claude', model: 'sonnet' };
+  const luna = { provider: 'chatgpt', model: 'gpt-luna' };
+  const gptDefault = { provider: 'chatgpt', model: 'gpt-default' };
+  const settings = { version: 1, sources: [], model: luna };
+  const catalog = {
+    selected: sonnet,
+    defaults: { claude: sonnet },
+    models: [sonnet],
+  };
+  assert.deepEqual(resolveAutoRunModel(settings, catalog), {
+    configured: luna,
+    effective: sonnet,
+  });
+  catalog.defaults.chatgpt = gptDefault;
+  catalog.models.push(gptDefault);
+  assert.deepEqual(
+    resolveAutoRunModel(settings, catalog).effective,
+    gptDefault,
+  );
+  catalog.models.push(luna);
+  assert.deepEqual(resolveAutoRunModel(settings, catalog).effective, luna);
+});
+
+test('Personal Auto run uses a connected model when the saved provider is disconnected', async (t) => {
+  const ready = new Set();
+  const { call, calls } = ipc(t, {
+    providerReady: async (provider) => ready.has(provider),
+  });
+  const model = { provider: 'claude', model: 'opus' };
+  assert.equal(
+    (await call('save', { model, sources: [], version: 0 })).value.modelReady,
+    false,
+  );
+  assert.equal((await call('get')).value.modelReady, false);
+  for (const action of ['run', 'resume'])
+    assert.deepEqual(await call(action, { caseId: 'c1' }), {
+      ok: false,
+      error: 'Connect the AI model for Auto run in Settings → Models.',
+    });
+  assert.deepEqual(calls, []);
+  assert.equal((await call('dismiss', { caseId: 'c2' })).ok, true);
+
+  ready.add('chatgpt');
+  const { value } = await call('get');
+  assert.equal(value.modelReady, true);
+  assert.equal('model' in value, false);
+  assert.deepEqual(value.settings.model, model);
+  assert.equal((await call('run', { caseId: 'c1' })).ok, true);
+  assert.equal((await call('resume', { caseId: 'c3' })).ok, true);
+  assert.deepEqual(
+    calls.map(([action, id]) => [action, id]),
+    [
+      ['dismiss', 'c2'],
+      ['run', 'c1'],
+      ['enqueue', 'c1'],
+      ['resume', 'c3'],
+    ],
+  );
+  ready.add('claude');
+  assert.deepEqual((await call('get')).value.settings.model, model);
+});
+
+test('Team Auto run can run with a personal provider fallback without exposing it', async (t) => {
+  const model = { provider: 'chatgpt', model: 'gpt-luna' };
+  const { call, calls, state } = ipc(t, {
+    kind: 'team',
+    teamSettings: {
+      settings: { model, sources: [], version: 1 },
+      canEdit: false,
+      ownerName: 'Sam',
+    },
+    providerReady: async (provider) => provider === 'claude',
+  });
+  await state.refresh();
+  const { value } = await call('get');
+  assert.equal(value.modelReady, true);
+  assert.equal('model' in value, false);
+  assert.deepEqual(value.settings.model, model);
+  assert.equal((await call('run', { caseId: 'c1' })).ok, true);
+  assert.deepEqual(
+    calls.map(([action, id]) => [action, id]),
+    [
+      ['run', 'c1'],
+      ['enqueue', 'c1'],
+    ],
+  );
 });
 
 test('a team whose server has not turned Auto run on sees available false and cannot save', async (t) => {

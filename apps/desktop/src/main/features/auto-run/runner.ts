@@ -141,9 +141,9 @@ export class Runner {
     caseId: string,
     op: CaseOperation,
     selection?: ModelSelection,
+    running = !!selection,
   ): Promise<string | undefined> {
     const { deps } = this;
-    const running = !!selection;
     if (!deps.available()) return 'Auto run is not available';
     const ref = parseRequestKey(deps.cases.requestKey(caseId, op));
     const sources = deps.settings.get().sources;

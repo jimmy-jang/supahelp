@@ -8,7 +8,7 @@ import {
   type TeamInsights,
   type SourceOption,
 } from '../../../contracts/auto-run.ts';
-import type { ModelSelection } from '../../../contracts/chat';
+import type { ModelsSettings } from '../../../contracts/chat';
 import { isTrustedSender } from '../../ipc/trusted-sender.ts';
 import { zendeskSubdomain } from '../../integrations/zendesk.ts';
 import { publicCaseError } from '../cases/errors.ts';
@@ -17,7 +17,11 @@ import type { Connections } from '../connections/service.ts';
 import type { ZendeskConnector } from '../zendesk/service.ts';
 import { insights } from './insights.ts';
 import type { RunQueue } from './queue.ts';
-import { sourceKey, type AutoRunSettingsStore } from './settings.ts';
+import {
+  resolveAutoRunModel,
+  sourceKey,
+  type AutoRunSettingsStore,
+} from './settings.ts';
 
 type Deps = {
   accounts: {
@@ -26,8 +30,7 @@ type Deps = {
   settings: AutoRunSettingsStore;
   // AutoRunState.available: the one availability rule.
   available: () => boolean;
-  // The chat's default model, shown until the settings are first saved.
-  chatDefault: () => Promise<ModelSelection>;
+  models: () => Promise<ModelsSettings>;
   // Source key to items older than the catch-up window (from intake).
   skipped: () => Record<string, number>;
   // Drops what intake remembers about source keys no longer saved.
@@ -75,6 +78,8 @@ const CODES = new Set([
 const messages: Record<string, string> = {
   context: 'The account or workspace changed. Try again.',
   unavailable: 'Auto run is not available in this workspace.',
+  'model-not-connected':
+    'Connect the AI model for Auto run in Settings → Models.',
   'zendesk-disconnected': 'Connect Zendesk to list views.',
   'slack-disconnected': 'Connect Slack to list channels.',
   'insights-unavailable':
@@ -135,14 +140,23 @@ const plain = (value: unknown, keys: string[]) => {
 
 function handlersFor(deps: Deps) {
   const { settings, available } = deps;
+  const requireModel = async (guard: () => void) => {
+    const catalog = await deps.models();
+    guard();
+    if (!available()) throw Error('unavailable');
+    if (!resolveAutoRunModel(settings.get(), catalog).effective)
+      throw Error('model-not-connected');
+  };
   const snapshot = async (): Promise<AutoRunSnapshot> => {
-    const value = settings.get();
+    const catalog = await deps.models();
+    const saved = settings.get();
+    const on = available();
+    const { configured, effective } = resolveAutoRunModel(saved, catalog);
     return {
-      available: available(),
+      available: on,
+      modelReady: on && !!effective,
       canEdit: settings.canEdit(),
-      settings: value.version
-        ? value
-        : { ...value, model: await deps.chatDefault() },
+      settings: saved.version ? saved : { ...saved, model: configured },
       skipped: deps.skipped(),
     };
   };
@@ -252,8 +266,9 @@ function handlersFor(deps: Deps) {
       context: ContextStamp,
     ) => Promise<unknown>
   > = {
-    run: async (input, _guard, context) => {
+    run: async (input, guard, context) => {
       const { caseId, op } = caseInput(input, context);
+      await requireModel(guard);
       const result = await deps.cases.run(caseId, op);
       // A team case another Mac won is not this Mac's to run.
       if (result && 'status' in result) deps.queue.enqueue(caseId);
@@ -263,8 +278,9 @@ function handlersFor(deps: Deps) {
       const { caseId, op } = caseInput(input, context);
       return await deps.cases.dismiss(caseId, op);
     },
-    resume: async (input, _guard, context) => {
+    resume: async (input, guard, context) => {
       const { caseId, op } = caseInput(input, context);
+      await requireModel(guard);
       await deps.queue.resume(caseId, op);
       return { status: 'queued' as const };
     },

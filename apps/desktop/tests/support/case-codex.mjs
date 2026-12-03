@@ -29,6 +29,10 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     apiKey = true;
     result({ type: 'apiKey' });
   }
+  if (request.method === 'account/logout') {
+    apiKey = false;
+    result({});
+  }
   if (request.method === 'account/read')
     result({
       account: {
