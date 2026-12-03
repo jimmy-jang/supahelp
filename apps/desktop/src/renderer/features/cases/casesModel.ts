@@ -188,26 +188,6 @@ export const handoffTitle = (
     ? `Stopped early: ${h.stoppedDetail || STOPPED[h.stoppedReason]}`
     : 'Investigation finished';
 
-// The case panel's Run line, for a source case. The Mac's name is known once a
-// run has logged a tool call. A team names the run's device only while the run
-// is still on it.
-export function runInfo(
-  c: Pick<CaseRecord, 'status' | 'runStartedAt' | 'runLog' | 'runDevice'>,
-  team = false,
-): string {
-  if (team) {
-    const on = (name?: string) => (name ? ` on ${name}` : '');
-    if (c.status === 'queued') return `Queued${on(c.runDevice?.name)}`;
-    if (c.status === 'running') return `Running${on(c.runDevice?.name)}`;
-    return c.runStartedAt ? `Ran${on(c.runLog?.[0]?.device)}` : 'Not run';
-  }
-  if (c.status === 'queued') return 'Queued on this Mac';
-  if (c.status === 'running') return 'Running on this Mac';
-  return c.runStartedAt
-    ? `Ran on ${c.runLog?.[0]?.device || 'this Mac'}`
-    : 'Not run';
-}
-
 // A run is capped at 10 minutes, so one still running after 12 is stale.
 const STALE = 12 * 60_000;
 

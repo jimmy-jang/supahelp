@@ -9,7 +9,6 @@ import {
   lockReason,
   openOnCard,
   raceBanner,
-  runInfo,
   runLine,
   runLogTools,
   shownStatus,
@@ -282,27 +281,6 @@ test('the race banner names the winner and never says you', () => {
     "The case is Sam's now and opens read-only.",
   ]);
   assert.ok(!/\byou\b/i.test(raceBanner('Jimmy Chang').join(' ')));
-});
-
-test('a team Run line names the device only while the run is on it', () => {
-  const device = { id: 'd', name: "Sam's MacBook Air" };
-  const runLog = [{ tool: 'zendesk/x', at: ago(0), device: 'Old Mac' }];
-  const line = (status, extra) =>
-    runInfo(record(status, { runStartedAt: ago(0), ...extra }), true);
-  assert.equal(
-    line('queued', { runDevice: device }),
-    "Queued on Sam's MacBook Air",
-  );
-  assert.equal(
-    line('running', { runDevice: device }),
-    "Running on Sam's MacBook Air",
-  );
-  assert.equal(
-    line('handoff', { runDevice: device, runLog }),
-    'Ran on Old Mac',
-  );
-  assert.equal(line('inv', { runDevice: device }), 'Ran');
-  assert.equal(runInfo(record('handoff'), true), 'Not run');
 });
 
 test('team insights rows per person', () => {

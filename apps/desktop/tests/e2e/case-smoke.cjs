@@ -108,6 +108,10 @@ app.whenReady().then(async () => {
       await showCases(title);
       await evaluate(`${caseRow(title)}.click()`);
     };
+    const displayedTicket = () =>
+      evaluate(
+        'document.querySelector(\'button[title="Look up ticket"]\')?.textContent.trim()',
+      );
     await waitFor(() =>
       evaluate('!!window.supahelp && !!document.querySelector("textarea")'),
     );
@@ -173,6 +177,28 @@ app.whenReady().then(async () => {
         async () =>
           (await evaluate('window.supahelp.getChats()')).value.chats.length ===
           0,
+      );
+      const slackTitle = 'Checkout fails after applying a coupon';
+      await running.cases.intake(
+        {
+          requestKey: 'sl:T00000001:C00000001:1770000000.000001',
+          title: slackTitle,
+          ticket: '#support',
+          text: slackTitle,
+          receivedAt: new Date().toISOString(),
+        },
+        {
+          context: running.accounts.snapshot().context,
+          signal: new AbortController().signal,
+        },
+      );
+      await openCase(slackTitle);
+      assert.equal(await displayedTicket(), slackTitle);
+      assert.equal(
+        await evaluate(
+          `[...document.querySelectorAll('aside[aria-label^=Case] dt')].some(label => label.textContent.trim() === 'Run')`,
+        ),
+        false,
       );
       console.log(
         'PASS: a separate Electron process reopened the saved case and masked change history with local ownership intact.',
@@ -275,6 +301,7 @@ app.whenReady().then(async () => {
           'document.querySelector(\'button[aria-label="Rename case title"]\')?.textContent.trim()==="Double invoice investigation"',
         ),
       );
+      assert.equal(await displayedTicket(), 'Double invoice investigation');
       await showCases('Double invoice investigation');
       await itemAction('Double invoice investigation', 'Remove');
       await waitFor(() => evaluate('!!document.querySelector("dialog[open]")'));

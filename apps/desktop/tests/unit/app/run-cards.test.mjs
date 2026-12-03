@@ -4,7 +4,6 @@ import { composerState, latestRunChat } from '../../../src/contracts/cases.ts';
 import {
   handoffTitle,
   limitTitle,
-  runInfo,
   sourceName,
 } from '../../../src/renderer/features/cases/casesModel.ts';
 
@@ -91,23 +90,6 @@ test('the hand-off title says why a run stopped early', () => {
     handoffTitle({ stoppedReason: 'time-limit' }),
     'Stopped early: 10 minute limit',
   );
-});
-
-test('run info says where the case ran', () => {
-  const ran = {
-    runStartedAt: '2026-11-29T10:00:00Z',
-    runLog: [{ tool: 'zendesk/read', at: 'x', device: 'Sam’s MacBook' }],
-  };
-  assert.equal(runInfo(source('new')), 'Not run');
-  assert.equal(runInfo(source('queued', ran)), 'Queued on this Mac');
-  assert.equal(runInfo(source('running')), 'Running on this Mac');
-  assert.equal(runInfo(source('handoff', ran)), 'Ran on Sam’s MacBook');
-  assert.equal(
-    runInfo(source('inv', { runStartedAt: ran.runStartedAt })),
-    'Ran on this Mac',
-  );
-  // Closed before it ran.
-  assert.equal(runInfo(source('handoff')), 'Not run');
 });
 
 test('the source name follows the ticket', () => {

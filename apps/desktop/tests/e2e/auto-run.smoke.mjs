@@ -358,7 +358,10 @@ app
     assert.deepEqual(openedTickets, [
       'https://acme.zendesk.com/agent/tickets/126',
     ]);
-    await see(`(${ticketLookup})?.textContent.trim() === 'ZD #126'`);
+    assert.equal(
+      await evaluate(`(${ticketLookup})?.textContent.trim()`),
+      'Closed before investigation',
+    );
     assert.equal(
       await evaluate(
         '!!document.querySelector(\':popover-open input[aria-label="Search ticket"]\')',

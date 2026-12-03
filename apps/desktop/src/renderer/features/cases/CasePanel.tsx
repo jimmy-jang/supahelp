@@ -19,7 +19,7 @@ import { QuestionControls } from '../collaboration/QuestionControls';
 import { caseMarkdown, SECTIONS, sectionTitle } from './caseDoc';
 import { CaseEntryEditor } from './CaseEntryEditor';
 import { CaseLookup } from './CaseLookup';
-import { claimControls, runInfo, shownStatus, sourceName } from './casesModel';
+import { claimControls, shownStatus, sourceName } from './casesModel';
 import { STATUS } from './status';
 import { StatusPill } from './StatusPill';
 import { caseLink, type Case, type Entry, type SectionKey } from './types';
@@ -432,18 +432,6 @@ export function CasePanel({
             />
           )}
         </Field>
-        {record?.fromSource && (
-          <Field label="Run">
-            {runInfo(record, shared) === 'Not run' ? (
-              <span className="text-ink-3">Not run</span>
-            ) : (
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                <Icon name="bolt" size={14} />
-                <span className="truncate">{runInfo(record, shared)}</span>
-              </span>
-            )}
-          </Field>
-        )}
         <Field label="Contributors">
           <CaseLookup
             property="Contributors"
@@ -501,9 +489,7 @@ export function CasePanel({
             property="Ticket"
             value={
               kase.ticket || d.issue ? (
-                <Mono>
-                  {[kase.ticket, d.issue].filter(Boolean).join(' · ')}
-                </Mono>
+                <span className="min-w-0 wrap-anywhere">{kase.title}</span>
               ) : (
                 <span className="text-ink-3">None yet</span>
               )
@@ -518,12 +504,10 @@ export function CasePanel({
                   id: c.id,
                   search: `${reference} ${c.title}`,
                   content: (
-                    <>
+                    <span className="grid min-w-0">
+                      <span className="truncate">{c.title}</span>
                       <Mono>{reference}</Mono>
-                      <span className="truncate text-meta text-ink-3">
-                        {c.title}
-                      </span>
-                    </>
+                    </span>
                   ),
                   select: c.id === kase.id ? undefined : () => onOpenCase(c.id),
                 };
