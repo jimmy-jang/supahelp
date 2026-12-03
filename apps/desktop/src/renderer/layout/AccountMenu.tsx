@@ -1,20 +1,18 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Avatar } from '../components/Avatar';
 import { Icon, type IconName } from '../components/Icon';
+import { Popover, menuRow } from '../components/Popover';
 import { shortcutLabel } from '../components/shortcuts';
 import { openSupport } from '../components/support';
 import { useAccount } from '../features/accounts/AccountProvider';
 
-// Opens upward from the avatar at the bottom of the sidebar.
 export function AccountMenu({
-  onClose,
   onSettings,
   onShortcuts,
   onAccount,
   onQuickTour,
   onContextChange,
 }: {
-  onClose: () => void;
   onSettings: () => void;
   onShortcuts: () => void;
   onAccount: () => void;
@@ -23,27 +21,7 @@ export function AccountMenu({
 }) {
   const { snapshot, run, isCurrent } = useAccount();
   const account = snapshot.view?.account;
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>('[role=menuitem]')?.focus();
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Element;
-      // The avatar button toggles the menu itself.
-      if (!ref.current?.contains(t) && !t.closest?.('[data-menu-anchor]'))
-        onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    // Defer so the click that opened the menu doesn't close it.
-    const t = setTimeout(() => window.addEventListener('mousedown', onDown));
-    window.addEventListener('keydown', onKey);
-    return () => {
-      clearTimeout(t);
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [onClose]);
+  const name = account?.name || account?.email || 'Personal';
 
   const item = (
     icon: IconName,
@@ -51,15 +29,7 @@ export function AccountMenu({
     onClick?: () => void,
     kbd?: string,
   ) => (
-    <button
-      type="button"
-      role="menuitem"
-      onClick={() => {
-        onClick?.();
-        onClose();
-      }}
-      className="flex h-[30px] items-center gap-2.5 rounded-[7px] px-2 text-left text-ink outline-none hover:bg-hover focus-visible:bg-hover"
-    >
+    <button type="button" onClick={onClick} className={menuRow}>
       <span className="text-ink-2">
         <Icon name={icon} />
       </span>
@@ -71,11 +41,19 @@ export function AccountMenu({
   );
 
   return (
-    <div
-      ref={ref}
-      role="menu"
-      aria-label="Account"
-      className="no-drag absolute bottom-[50px] left-2 z-10 flex w-64 flex-col gap-px rounded-card bg-surface p-1.5 shadow-2 ring-[0.5px] ring-line"
+    <Popover
+      title="Account"
+      area="bottom span-left"
+      buttonClass="grid size-8 flex-none place-items-center rounded-full hover:bg-hover"
+      className="w-64"
+      label={
+        <>
+          <span className="sr-only">Account</span>
+          <span aria-hidden="true">
+            <Avatar name={name} size={22} />
+          </span>
+        </>
+      }
     >
       <div className="flex items-center gap-2.5 px-2 pt-2 pb-2.5">
         <Avatar
@@ -108,6 +86,6 @@ export function AccountMenu({
           if ((await onContextChange()) && isCurrent(snapshot.context))
             void run(() => window.supahelp.signOutAccount());
         })}
-    </div>
+    </Popover>
   );
 }

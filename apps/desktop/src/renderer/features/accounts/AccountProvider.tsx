@@ -15,6 +15,7 @@ import type {
 } from '../../../contracts/accounts';
 import type { Reply } from '../../../contracts/chat';
 import { isContextChanged, newerAccount, sameContext } from './snapshots';
+import { rememberWorkspace } from './workspace-preference';
 
 const initial: AccountSnapshot = {
   revision: -1,
@@ -62,6 +63,9 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         const current = latest.current;
         if (!newerAccount(current, next)) return;
         if (next.context.generation !== current.context.generation) {
+          // Preserve the last choice when startup or sign-in opens a default workspace.
+          if (next.context.accountId === current.context.accountId)
+            rememberWorkspace(next.context);
           intents.current.clear();
           pending.current = false;
           setBusy(false);

@@ -1,8 +1,9 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useConfirmation } from '../components/ConfirmationProvider';
-import { Icon } from '../components/Icon';
+import { Icon, IconButton } from '../components/Icon';
 import { InlineTitle } from '../components/InlineTitle';
 import { Popover, menuRow } from '../components/Popover';
+import { shortcutLabel } from '../components/shortcuts';
 import { useAccount } from '../features/accounts/AccountProvider';
 import type { CaseFilter } from '../features/cases/casesModel';
 import type { Case } from '../features/cases/types';
@@ -170,9 +171,26 @@ export function useItemActions({ onRenameItem, onRemoveItem }: ItemActions) {
   });
 }
 
+export function SidebarToggle({
+  expanded,
+  onClick,
+}: {
+  expanded: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <IconButton
+      name="panel"
+      label={`${expanded ? 'Hide' : 'Show'} sidebar (${shortcutLabel('\\')})`}
+      onClick={onClick}
+    />
+  );
+}
+
 // The Home sidebar: Chats and Playbooks. Cases have their own view.
 export function Sidebar({
   chats,
+  onCollapse,
   cases,
   playbooks,
   view,
@@ -195,6 +213,7 @@ export function Sidebar({
   draftPlaybookIds,
 }: {
   chats: Chat[];
+  onCollapse: () => void;
   // Only for search.
   cases: Case[];
   playbooks: Playbook[];
@@ -225,9 +244,10 @@ export function Sidebar({
   return (
     <aside className="relative flex w-[248px] flex-none flex-col bg-sidebar pt-2">
       <section className="flex flex-col px-2 pt-1 pb-2.5" aria-label="Chats">
-        <h2 className="flex h-[26px] items-center px-2 text-meta font-normal text-ink-3">
-          Chats
-        </h2>
+        <div className="flex items-center justify-between pl-2">
+          <h2 className="text-meta font-normal text-ink-3">Chats</h2>
+          <SidebarToggle expanded onClick={onCollapse} />
+        </div>
         <button
           type="button"
           onClick={onHome}

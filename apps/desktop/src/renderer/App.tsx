@@ -1,6 +1,5 @@
 import { localName } from './features/accounts/snapshots';
 import { useEffect, useRef, useState } from 'react';
-import appIcon from '../../assets/supahelp.png';
 import {
   composerState,
   latestRunChat,
@@ -56,7 +55,7 @@ import { FileApprovalCard } from './features/chat/FileApprovalCard';
 import { PlaybookChatCard } from './features/playbooks/PlaybookChatCard';
 import { PlaybookDoc } from './features/playbooks/PlaybookDoc';
 import { usePlaybooks } from './features/playbooks/usePlaybooks';
-import { SettingsView, settingsTitle } from './features/settings/SettingsView';
+import { SettingsView } from './features/settings/SettingsView';
 import type { SettingsPage } from './features/settings/pages';
 import { PrivacyReview } from './features/sync/PrivacyReview';
 import { SyncStatus } from './features/sync/SyncStatus';
@@ -67,8 +66,13 @@ import {
 } from './features/tour/QuickTour';
 import { useQuickTour } from './features/tour/useQuickTour';
 import { hasCommandKey, shortcutLabel } from './components/shortcuts';
+import { AccountMenu } from './layout/AccountMenu';
 import { Rail, type RailItem } from './layout/Rail';
-import { Sidebar, type View } from './layout/Sidebar';
+import { Sidebar, SidebarToggle, type View } from './layout/Sidebar';
+import {
+  OrganizationSwitcher,
+  WorkspaceSwitcher,
+} from './layout/WorkspaceSwitcher';
 
 export function App() {
   const { snapshot: account, isCurrent, error: accountError } = useAccount();
@@ -844,14 +848,6 @@ export function App() {
     view.kind === 'cases'
       ? filterLabel(view.filter, account.view?.account.name)
       : (kase?.title ?? chat?.title ?? realChat?.title ?? caseRecord?.title);
-  const pageTitle =
-    view.kind === 'notifications'
-      ? 'Notifications'
-      : railItem === 'cases'
-        ? 'Cases'
-        : railItem === 'insights'
-          ? 'Insights'
-          : 'Home';
   const showPaneHeader =
     title || realChat || kase || chat?.attached.caseId || (!sidebar && hasSide);
 
@@ -914,39 +910,26 @@ export function App() {
         aria-label="Window toolbar"
         className="drag col-span-full flex h-[52px] items-center gap-2 border-b border-line bg-surface pr-[calc(14px+var(--bar-right))] pl-[var(--bar-left)] select-none"
       >
-        <span className="flex shrink-0 items-center gap-1.5 font-semibold">
-          <img className="size-[18px]" src={appIcon} alt="" draggable={false} />
-          Supahelp
-        </span>
-        <span aria-hidden="true" className="mx-1 h-4 w-px bg-line" />
-        {hasSide ? (
-          <IconButton
-            name="panel"
-            label={`${sidebar ? 'Hide' : 'Show'} sidebar (${shortcutLabel('\\')})`}
-            onClick={() => setSidebar(!sidebar)}
-          />
-        ) : view.kind !== 'settings' ? (
-          <span aria-hidden="true" className="size-7 shrink-0" />
-        ) : null}
-        {view.kind === 'settings' ? (
-          <>
-            <IconButton
-              name="back"
-              label="Back (Esc)"
-              onClick={closeSettings}
-            />
-            <span className="truncate text-ink-3">
-              Settings ›{' '}
-              <span className="font-medium text-ink">
-                {settingsTitle(view.page)}
-              </span>
-            </span>
-          </>
-        ) : (
-          <span className="truncate font-medium">{pageTitle}</span>
+        <WorkspaceSwitcher onContextChange={leavePlaybook} />
+        {view.kind === 'settings' && (
+          <IconButton name="back" label="Back (Esc)" onClick={closeSettings} />
         )}
-        <span className="flex-1" />
+        <span className="min-w-0 flex-1" />
         {bell}
+        <OrganizationSwitcher
+          onBilling={(id) =>
+            void openSettings('billing', id ? { id } : undefined)
+          }
+          onNewOrganization={() => void openSettings('new-organization')}
+          onContextChange={leavePlaybook}
+        />
+        <AccountMenu
+          onSettings={() => void openSettings('general')}
+          onAccount={() => void openSettings('account')}
+          onShortcuts={() => void openSettings('general')}
+          onQuickTour={tour.start}
+          onContextChange={leavePlaybook}
+        />
       </header>
       <Rail
         active={railItem}
@@ -961,16 +944,10 @@ export function App() {
               : openInsights())
         }
         onSettings={() => void openSettings('general')}
-        onAccount={() => void openSettings('account')}
-        onBilling={(id) =>
-          void openSettings('billing', id ? { id } : undefined)
-        }
-        onNewOrganization={() => void openSettings('new-organization')}
-        onQuickTour={tour.start}
-        onContextChange={leavePlaybook}
       />
       {homeSide && (
         <Sidebar
+          onCollapse={() => setSidebar(false)}
           chats={chats.filter((c) => !c.playbookId)}
           cases={openCases}
           playbooks={playbooks}
@@ -1007,11 +984,21 @@ export function App() {
 
       {sidebar && railItem === 'cases' && (
         <CasesSidebar
+          onCollapse={() => setSidebar(false)}
           records={stored.records}
           filter={view.kind === 'cases' ? view.filter : undefined}
           onFilter={(f) => void openCasesView(f)}
           sources={autoRun?.available ? autoRun.settings.sources : undefined}
         />
+      )}
+
+      {!sidebar && hasSide && (
+        <aside
+          aria-label="Collapsed sidebar"
+          className="flex flex-col items-center bg-sidebar px-1 pt-3"
+        >
+          <SidebarToggle expanded={false} onClick={() => setSidebar(true)} />
+        </aside>
       )}
 
       <main className="relative col-start-3 row-start-2 flex min-h-0 min-w-0 bg-canvas">

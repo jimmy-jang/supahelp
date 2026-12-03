@@ -7,7 +7,7 @@ import { ConnectionLogo } from '../../components/ConnectionLogo';
 import { Icon } from '../../components/Icon';
 import { Popover, menuRow } from '../../components/Popover';
 import { hasCommandKey, shortcutLabel } from '../../components/shortcuts';
-import { useItemActions } from '../../layout/Sidebar';
+import { SidebarToggle, useItemActions } from '../../layout/Sidebar';
 import { useAccount } from '../accounts/AccountProvider';
 import { stepLabel } from '../chat/step-label';
 import { sourceName as watchedName, toolOf } from '../settings/autoRunModel';
@@ -109,11 +109,13 @@ const item =
 // The Cases view's sidebar: status filters, then the Auto run sources.
 export function CasesSidebar({
   records,
+  onCollapse,
   filter,
   onFilter,
   sources,
 }: {
   records: CaseRecord[];
+  onCollapse: () => void;
   // Undefined while a case is open.
   filter?: CaseFilter;
   onFilter: (filter: CaseFilter) => void;
@@ -138,9 +140,15 @@ export function CasesSidebar({
       aria-label="Filter by status"
       className="relative flex w-[248px] flex-none flex-col gap-px overflow-y-auto bg-sidebar px-2 pt-3 pb-2.5"
     >
-      <div className="flex items-center justify-between px-2 pb-2">
-        <h2 className="m-0 text-title font-semibold">Cases</h2>
-        <span className="text-meta text-ink-3">{workspace}</span>
+      <div className="flex items-center gap-2 pb-2 pl-2">
+        <h2 className="m-0 mr-auto text-title font-semibold">Cases</h2>
+        <span
+          className="min-w-0 truncate text-meta text-ink-3"
+          title={workspace}
+        >
+          {workspace}
+        </span>
+        <SidebarToggle expanded onClick={onCollapse} />
       </div>
       {(
         [

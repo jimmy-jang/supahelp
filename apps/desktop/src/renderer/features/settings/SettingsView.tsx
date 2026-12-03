@@ -8,14 +8,6 @@ import {
   type SettingsPage,
 } from './pages';
 
-export function settingsTitle(page: SettingsPage) {
-  if (page === 'new-organization') return 'New organization';
-  if (page === 'add-connection') return 'Add connection';
-  for (const g of SETTINGS_NAV)
-    for (const i of g.items) if (i.page === page) return i.title;
-  return 'Settings';
-}
-
 // Settings in the main area: its own nav column and a scrolling content panel.
 export function SettingsView({
   page,
@@ -43,7 +35,7 @@ export function SettingsView({
     <div className="flex min-h-0 flex-1 pr-2 pb-2">
       <nav
         aria-label="Settings"
-        className="flex w-[224px] flex-none flex-col gap-px pr-2 pl-2.5"
+        className="flex w-[224px] flex-none flex-col gap-px pt-2 pr-2 pl-2.5"
       >
         <label className="mb-2.5 flex h-7 items-center gap-2 rounded-item bg-surface px-2 text-ink-3 shadow-1">
           <Icon name="search" size={14} />

@@ -139,20 +139,20 @@ components:
 ## Layout
 
 - A 272px sidebar and a flexible chat area. When a case or Playbook is open, a **document panel** (about 540px, `surface`, separated by a hairline) sits on the right of the chat and can expand to full width.
+- The window toolbar shows the workspace dropdown on the left and notifications, the organization dropdown, and the account avatar on the right. The workspace menu lists Personal and the active organization's workspaces. Choosing another organization opens the last workspace used there on this device, or the first available workspace.
+- The left rail holds navigation for Home, Cases, Insights, and Settings.
 - Sidebar, top to bottom:
-  - collapse button (⌘\)
-  - **workspace switcher** (paid only): workspace mark, name, sync state. It opens a menu with the personal workspace and the organization's workspaces. Free users don't see it.
   - **Chats**: New chat, the 4 most recent chats, Show all. No date groups.
   - hairline divider
   - **Cases**: Mine filter, search field, then case rows (status dot, title, time; second line "status · customer", then an ink count badge when an open question is for you, and the owner's avatar), sorted with "needs you" first.
   - hairline divider
   - **Playbooks**: the 3 most recent, Show all.
   - **Customers**: searchable customer records and their cases.
-  - footer: account on the left, global search on the right
+  - footer: global search on the right
 - Chats and cases are listed separately: a case is a document, and the chats that worked on it stay under Chats.
-- When the sidebar is collapsed, the panel button and New chat sit next to the traffic lights.
+- The Chats and Cases sidebars have a collapse button in their heading. When collapsed, a narrow strip holds the reopen button and New chat sits in the content header.
 - The chat reading column and the composer share one centred column, at most 680px wide.
-- The chat title lives in the toolbar; the case number and sync state live in the panel header.
+- The chat title lives in the content header. The case number and sync state live in the panel header.
 - Spacing scale: 4, 8, 12, 16, 24 and 32px. Dense lists (sidebar, panel rows) use 8px gaps; the chat uses 16px between messages.
 - Minimum window width is about 1280px with the panel open. Below that, the panel opens full width over the chat.
 
