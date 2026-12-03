@@ -435,11 +435,11 @@ app.whenReady().then(async () => {
     await settings();
     await evaluate(`(${openWorkspace}).click()`);
     await waitFor(teamHome);
-    assert.equal(
+    assert.deepEqual(
       await evaluate(
-        'document.querySelectorAll("[aria-label=Chats] button").length',
+        '[...document.querySelectorAll("[aria-label=Chats] button")].map(button => button.textContent.trim()).filter(Boolean)',
       ),
-      1,
+      ['New personal chat'],
     );
     assert.equal(
       (

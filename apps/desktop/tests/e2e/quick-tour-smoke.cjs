@@ -19,9 +19,10 @@ app.on('quit', () => {
   rmSync(profile, { recursive: true, force: true });
 });
 require(
-  path.join(
+  path.resolve(
     root,
-    `out/Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar/.vite/build/main.cjs`,
+    process.env.SUPAHELP_SMOKE_PACKAGE_DIR || 'out',
+    `Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar/.vite/build/main.cjs`,
   ),
 );
 
@@ -107,12 +108,14 @@ app.whenReady().then(async () => {
       'the sample case is gone after the tour',
     );
 
-    await evaluate(`document.querySelector('[data-menu-anchor]').click()`);
+    await evaluate(
+      `document.querySelector('header[aria-label="Window toolbar"] button[title="Account"]').click()`,
+    );
     await waitFor(
-      () => evaluate(`!!document.querySelector('[role=menu]')`),
+      () => evaluate(`!!document.querySelector(':popover-open')`),
       'account menu',
     );
-    await evaluate(`[...document.querySelectorAll('[role=menuitem]')]
+    await evaluate(`[...document.querySelectorAll(':popover-open button')]
       .find((item) => item.textContent.includes('Quick tour')).click()`);
     await see('Welcome to Supahelp');
     await click('Start tour');
@@ -137,7 +140,7 @@ app.whenReady().then(async () => {
     await waitFor(
       () =>
         evaluate(
-          `document.querySelector('header[aria-label="Window toolbar"]')?.textContent.includes('Models')`,
+          `document.querySelector('nav[aria-label="Settings"] button[aria-current="page"]')?.textContent.trim() === 'Models'`,
         ),
       'Models settings',
     );

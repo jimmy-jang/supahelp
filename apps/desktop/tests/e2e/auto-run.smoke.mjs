@@ -372,7 +372,7 @@ app
     );
     await rail('Insights');
     await see(
-      `document.querySelector('header[aria-label="Window toolbar"]').textContent.includes('Insights') && document.querySelector('main').textContent.includes('Median time to hand off')`,
+      `document.querySelector('nav[aria-label="Workspace"] button[aria-current="page"]')?.textContent.trim() === 'Insights' && document.querySelector('main').textContent.includes('Median time to hand off')`,
     );
     assert.notEqual(
       await evaluate(

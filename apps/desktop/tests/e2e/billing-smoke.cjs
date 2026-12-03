@@ -15,6 +15,7 @@ app.whenReady().then(async () => {
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
+        backgroundThrottling: false,
       },
     });
     window.webContents.on('console-message', (_event, ...args) =>
@@ -43,25 +44,76 @@ app.whenReady().then(async () => {
       await run(`window.billingTest.reset(${JSON.stringify(mode)})`);
       await new Promise((r) => setTimeout(r, 100));
     };
+    const workspace = 'button[title="Switch workspace"]';
+    const organization = 'button[title="Switch organization"]';
+    const openSwitcher = async (selector) => {
+      await wait(`!!document.querySelector('${selector}')`);
+      await run(`document.querySelector('${selector}').click()`);
+      await wait(`!!document.querySelector(':popover-open')`);
+    };
+    const choose = async (label) => {
+      const button = `[...document.querySelectorAll(':popover-open button')].find(button=>button.textContent.includes(${JSON.stringify(label)}))`;
+      await wait(`!!(${button})`);
+      await run(`(${button}).click()`);
+    };
+    const activeWorkspace = (label) =>
+      wait(
+        `document.querySelector('${workspace}')?.textContent.includes(${JSON.stringify(label)})`,
+      );
     await reset('icon-switcher');
-    // The rail's workspace tile carries the organization icon.
-    const tile = 'button[aria-label="Acme · General"]';
-    await wait(`document.querySelector('${tile} img')?.naturalWidth > 0`);
-    await run(`document.querySelector('${tile}').click()`);
-    await wait(`!!document.querySelector('${tile}[aria-current]')`);
-    const previousIcon = await run(`document.querySelector('${tile} img').src`);
+    await activeWorkspace('Personal');
+    await openSwitcher(organization);
+    await wait(
+      `[...document.querySelectorAll(':popover-open button img')].some(img=>img.naturalWidth > 0)`,
+    );
+    await choose('Acme');
+    await activeWorkspace('General');
+    const previousIcon = await run(
+      `document.querySelector('${organization} img').src`,
+    );
     await run(`window.billingTest.setIcon('blue')`);
     await wait(
-      `document.querySelector('${tile} img')?.src !== ${JSON.stringify(previousIcon)} && document.querySelector('${tile} img')?.naturalWidth > 0`,
+      `document.querySelector('${organization} img')?.src !== ${JSON.stringify(previousIcon)} && document.querySelector('${organization} img')?.naturalWidth > 0`,
     );
+    await openSwitcher(workspace);
+    assert.equal(
+      await run(
+        `document.querySelector(':popover-open [aria-current="true"]').textContent`,
+      ),
+      'General',
+    );
+    assert.equal(
+      await run(
+        `document.querySelector(':popover-open').textContent.includes('Customer Care')`,
+      ),
+      false,
+    );
+    await choose('Escalations');
+    await activeWorkspace('Escalations');
+    await openSwitcher(organization);
+    await choose('Harbor');
+    await activeWorkspace('Customer Care');
+    await openSwitcher(workspace);
+    await choose('Personal');
+    await activeWorkspace('Personal');
+    await openSwitcher(organization);
+    await choose('Acme');
+    await activeWorkspace('Escalations');
+    await openSwitcher(organization);
+    await choose('Setup not finished');
+    await wait(`window.billingTest.billingTarget() === 'setup'`);
+    await activeWorkspace('Escalations');
+    await window.webContents.reload();
+    await wait('!!window.billingTest');
+    await reset('icon-switcher');
+    await openSwitcher(organization);
+    await choose('Acme');
+    await activeWorkspace('Escalations');
+
     // An account with an organization can still start another one.
     await reset('owner');
-    await wait(
-      `!!document.querySelector('button[aria-label="New organization"]')`,
-    );
-    await run(
-      `document.querySelector('button[aria-label="New organization"]').click()`,
-    );
+    await openSwitcher(organization);
+    await choose('New organization');
     await wait(has('Set up another organization'));
     await click('Start 14-day free trial');
     await wait(has('Create organization and start trial'));
@@ -145,12 +197,12 @@ app.whenReady().then(async () => {
         ),
       );
     console.log(
-      'Billing UI smoke passed: access states, org creation, review, cancellation, early trial end, incomplete subscription and confirmed return.',
+      'Billing UI smoke passed: workspace and organization switching, remembered workspace after reload, access states, org creation, review, cancellation, early trial end, incomplete subscription and confirmed return.',
     );
     app.exit(0);
   } catch (error) {
     console.error(error);
-    if (window)
+    if (window && !window.isDestroyed())
       console.log(
         await window.webContents.executeJavaScript('document.body.innerText'),
       );
@@ -160,4 +212,4 @@ app.whenReady().then(async () => {
 setTimeout(() => {
   console.error('Billing smoke timed out');
   app.exit(1);
-}, 30000).unref();
+}, 60000).unref();

@@ -149,10 +149,6 @@ app.whenReady().then(async () => {
     const evaluate = (expression) =>
       window.webContents.executeJavaScript(expression);
     await waitFor(() => evaluate('!!window.supahelp').catch(() => false));
-    assert.equal(
-      window.webContents.getURL().startsWith(development ? 'http:' : 'file:'),
-      true,
-    );
     assert.equal(await evaluate('typeof window.require'), 'undefined');
     assert.equal(await evaluate('typeof window.process'), 'undefined');
     const preferences = window.webContents.getLastWebPreferences();
@@ -164,8 +160,49 @@ app.whenReady().then(async () => {
         '[...document.querySelectorAll("button")].some(button=>button.textContent.includes("Ask first"))',
       ),
     );
+    const rendererUrl = window.webContents.getURL();
+    assert.ok(
+      rendererUrl.startsWith(development ? 'http:' : 'file:'),
+      `Unexpected renderer URL: ${rendererUrl}`,
+    );
     const toolbar = 'header[aria-label="Window toolbar"]';
     const bell = 'button[aria-label^="Notifications"]';
+    const workspaceTrigger = 'button[title="Switch workspace"]';
+    const accountTrigger = 'button[title="Account"]';
+    const hideChatSidebar =
+      'section[aria-label="Chats"] button[aria-label^="Hide sidebar"]';
+    const showSidebar = 'button[aria-label^="Show sidebar"]';
+    assert.ok(
+      await evaluate(
+        `!!document.querySelector('${hideChatSidebar}') &&
+          !document.querySelector('nav[aria-label="Workspace"] button[aria-label*=" sidebar"]')`,
+      ),
+      'the collapse button is inside the chat sidebar',
+    );
+    assert.ok(
+      await evaluate(`(() => {
+        const bar = document.querySelector('${toolbar}');
+        const workspace = bar.querySelector('${workspaceTrigger}');
+        const account = bar.querySelector('${accountTrigger}');
+        const bell = bar.querySelector('${bell}');
+        return workspace?.textContent.includes('Personal') &&
+          !bar.querySelector('img, button[aria-label*=" sidebar"]') &&
+          workspace.getBoundingClientRect().right < bell.getBoundingClientRect().left &&
+          bell.getBoundingClientRect().right <= account.getBoundingClientRect().left &&
+          !document.querySelector('nav ${workspaceTrigger}, nav ${accountTrigger}');
+      })()`),
+      'workspace and account controls sit on opposite ends of the toolbar',
+    );
+    await evaluate(`document.querySelector('${workspaceTrigger}').click()`);
+    await waitFor(() =>
+      evaluate(
+        `document.querySelector(':popover-open [aria-current="true"]')?.textContent.includes('Personal')`,
+      ),
+    );
+    await evaluate(
+      `document.querySelector(':popover-open [aria-current="true"]').click()`,
+    );
+    await waitFor(() => evaluate(`!document.querySelector(':popover-open')`));
     const rail = (name) =>
       evaluate(
         `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find((button) => button.textContent.startsWith(${JSON.stringify(name)})).click()`,
@@ -195,16 +232,12 @@ app.whenReady().then(async () => {
       homeBell.outsideCaption,
       'the bell leaves the native caption area clear',
     );
-    await evaluate(
-      `document.querySelector('button[aria-label^="Hide sidebar"]').click()`,
-    );
+    await evaluate(`document.querySelector('${hideChatSidebar}').click()`);
     await waitFor(() =>
       evaluate(`!document.querySelector('section[aria-label="Chats"]')`),
     );
     assert.deepEqual(await bellPosition(), homeBell);
-    await evaluate(
-      `document.querySelector('button[aria-label^="Show sidebar"]').click()`,
-    );
+    await evaluate(`document.querySelector('${showSidebar}').click()`);
     for (const page of ['Cases', 'Insights', 'Settings', 'Home']) {
       await rail(page);
       await waitFor(() =>
@@ -217,6 +250,35 @@ app.whenReady().then(async () => {
         homeBell,
         `bell position on ${page}`,
       );
+      assert.doesNotMatch(
+        await evaluate(`document.querySelector('${toolbar}').innerText`),
+        /Supahelp|Home|Cases|Insights|Settings/,
+        `toolbar contains controls only on ${page}`,
+      );
+      if (page === 'Cases') {
+        const filters = 'aside[aria-label="Filter by status"]';
+        const hideCaseSidebar = `${filters} button[aria-label^="Hide sidebar"]`;
+        await waitFor(() =>
+          evaluate(`!!document.querySelector('${hideCaseSidebar}')`),
+        );
+        await evaluate(`document.querySelector('${hideCaseSidebar}').click()`);
+        await waitFor(() => evaluate(`!document.querySelector('${filters}')`));
+        await evaluate(`document.querySelector('${showSidebar}').click()`);
+        await waitFor(() =>
+          evaluate(`!!document.querySelector('${hideCaseSidebar}')`),
+        );
+      }
+      if (page === 'Settings') {
+        assert.ok(
+          await evaluate(`(() => {
+            const nav = document.querySelector('nav[aria-label="Settings"]');
+            const search = nav.querySelector('input[placeholder="Search settings"]');
+            return search.closest('label').getBoundingClientRect().top -
+              nav.getBoundingClientRect().top >= 8;
+          })()`),
+          'the Settings navigation has space above its search field',
+        );
+      }
     }
     await evaluate(`document.querySelector('${bell}').click()`);
     await waitFor(() =>
