@@ -51,7 +51,7 @@ const sharedUnavailable =
 
 type Mailbox = { address: string; path: string; shared: boolean };
 type Identity = { id: string; address: string };
-type Recipient = { emailAddress?: { address?: unknown } };
+type Recipient = { emailAddress?: { address?: unknown; name?: unknown } };
 type Message = {
   id?: string;
   subject?: string;
@@ -404,6 +404,22 @@ export class OutlookConnection {
     )
       throw Error('Microsoft returned an invalid message link.');
     return url.toString();
+  }
+
+  async mailSender(target: MailTarget, id: string, signal: AbortSignal) {
+    if (!isMailId(id)) throw Error('Invalid Outlook message.');
+    const mailbox = this.intakeMailbox(target);
+    const message = await this.readMessage(
+      mailbox,
+      this.reference(mailbox, id),
+      'id,from',
+      signal,
+    );
+    if (message.id !== id) return;
+    const sender = message.from?.emailAddress;
+    return [sender?.name, sender?.address].find(
+      (value): value is string => typeof value === 'string' && !!value.trim(),
+    );
   }
 
   async listTools(): Promise<Tool[]> {

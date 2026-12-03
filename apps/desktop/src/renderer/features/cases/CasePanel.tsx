@@ -480,11 +480,10 @@ export function CasePanel({
           />
         </Field>
         <Field label="Customer">
-          {record?.workspaceId === 'personal' ? (
+          {record ? (
             <CaseCustomer
-              key={snapshot.context.generation}
+              key={`${snapshot.context.generation}:${record.id}:${record.requestKey ?? ''}`}
               caseId={record.id}
-              fromSource={!!record.fromSource}
               fallback={{ name: d.customer.name, reference: d.customer.id }}
               confirmed={d.customer.confirmed && <ConfirmedCustomer />}
             />

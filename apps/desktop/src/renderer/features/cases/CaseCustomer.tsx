@@ -11,6 +11,13 @@ import { useCustomers } from './useCustomers';
 
 type Value = { name: string; reference?: string };
 
+const requesterSources = {
+  zendesk: { provider: 'Zendesk', label: 'Zendesk requester' },
+  slack: { provider: 'Slack', label: 'Slack author' },
+  gmail: { provider: 'Gmail', label: 'Gmail sender' },
+  outlook: { provider: 'Outlook', label: 'Outlook sender' },
+};
+
 export function CustomerValue({ customer }: { customer: Value }) {
   return (
     <>
@@ -31,12 +38,10 @@ export function CustomerValue({ customer }: { customer: Value }) {
 
 export function CaseCustomer({
   caseId,
-  fromSource,
   fallback,
   confirmed,
 }: {
   caseId: string;
-  fromSource: boolean;
   fallback: Value;
   confirmed?: React.ReactNode;
 }) {
@@ -44,7 +49,8 @@ export function CaseCustomer({
     snapshot: { context },
     isCurrent,
   } = useAccount();
-  const { directory, error, retry } = useCustomers(true);
+  const personal = context.context.kind === 'personal';
+  const { directory, error, retry } = useCustomers(personal);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [reference, setReference] = useState('');
@@ -65,7 +71,7 @@ export function CaseCustomer({
   );
 
   useEffect(() => {
-    if (!fromSource || context.context.kind !== 'personal') return;
+    if (!window.supahelp) return;
     let active = true;
     const generation = context.generation;
     void window.supahelp.getCaseRequester(caseId, context).then(
@@ -84,7 +90,7 @@ export function CaseCustomer({
     return () => {
       active = false;
     };
-  }, [caseId, fromSource, context, isCurrent, lookup]);
+  }, [caseId, context, isCurrent, lookup]);
 
   async function save(selection: CaseCustomerSelection) {
     setSaving(true);
@@ -129,102 +135,124 @@ export function CaseCustomer({
     setSaveError(undefined);
   }
 
-  const source =
-    currentRequester?.value?.source === 'zendesk' ? 'Zendesk' : 'Slack';
+  const source = currentRequester?.value
+    ? requesterSources[currentRequester.value.source]
+    : undefined;
   const requesterName = currentRequester?.value?.name;
   const profileAvailable = currentRequester?.value?.profileAvailable;
+  const useRequester = !customer && !fallback.name && !fallback.reference;
+  const value = (
+    <CustomerValue
+      customer={
+        customer ??
+        (useRequester && requesterName ? { name: requesterName } : fallback)
+      }
+    />
+  );
   return (
     <>
-      <CaseLookup
-        property="Customer"
-        value={<CustomerValue customer={customer ?? fallback} />}
-        items={directory.customers.map((item) => ({
-          id: item.id,
-          search: [item.name, item.reference].filter(Boolean).join(' '),
-          content: (
-            <>
-              <CustomerValue customer={item} />
-              {item.id === customer?.id && (
-                <span className="ml-auto text-meta text-ink-3">Linked</span>
-              )}
-            </>
-          ),
-          select:
-            saving || item.id === customer?.id
+      {personal ? (
+        <CaseLookup
+          property="Customer"
+          value={value}
+          items={directory.customers.map((item) => ({
+            id: item.id,
+            search: [item.name, item.reference].filter(Boolean).join(' '),
+            content: (
+              <>
+                <CustomerValue customer={item} />
+                {item.id === customer?.id && (
+                  <span className="ml-auto text-meta text-ink-3">Linked</span>
+                )}
+              </>
+            ),
+            select:
+              saving || item.id === customer?.id
+                ? undefined
+                : () => void save({ customerId: item.id }),
+          }))}
+          empty="No saved customers."
+          onCreate={
+            saving
               ? undefined
-              : () => void save({ customerId: item.id }),
-        }))}
-        empty="No saved customers."
-        onCreate={
-          saving
-            ? undefined
-            : (query) => {
-                setName(
-                  /^[\p{L}][\p{L}\p{M} .,'’-]*$/u.test(query)
-                    ? query.slice(0, 120)
-                    : '',
-                );
-                setReference('');
-                setSaveError(undefined);
-                setCreating(true);
-              }
-        }
-        onClose={() => {
-          if (creating) returnToSearch();
-        }}
-        form={
-          creating && (
-            <form
-              aria-label="Create customer"
-              className="flex flex-col gap-3 p-2"
-              onClick={(event) => event.stopPropagation()}
-              onSubmit={async (event) => {
-                event.preventDefault();
-                const form = event.currentTarget;
-                if (!saving && name.trim() && (await save({ name, reference })))
-                  form.closest<HTMLElement>('[popover]')?.hidePopover();
-              }}
-            >
-              <p className="m-0 font-medium">Create customer</p>
-              <label className="grid gap-1 text-meta text-ink-2">
-                Name
-                <input
-                  aria-label="Customer name"
-                  autoFocus
-                  className="h-8 rounded-item bg-field px-2 text-ink outline-none focus:ring-1 focus:ring-busy"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  maxLength={120}
-                  required
-                />
-              </label>
-              <label className="grid gap-1 text-meta text-ink-2">
-                Reference (optional)
-                <input
-                  aria-label="Customer reference (optional)"
-                  className="h-8 rounded-item bg-field px-2 text-ink outline-none focus:ring-1 focus:ring-busy"
-                  value={reference}
-                  onChange={(event) => setReference(event.target.value)}
-                  maxLength={120}
-                />
-              </label>
-              {saveError && (
-                <p role="alert" className="m-0 text-meta text-bad">
-                  {saveError}
-                </p>
-              )}
-              <div className="flex items-center justify-between gap-2">
-                <Button kind="ghost" disabled={saving} onClick={returnToSearch}>
-                  Back
-                </Button>
-                <Button type="submit" disabled={saving || !name.trim()}>
-                  {saving ? 'Creating…' : 'Create and link'}
-                </Button>
-              </div>
-            </form>
-          )
-        }
-      />
+              : (query) => {
+                  setName(
+                    /^[\p{L}][\p{L}\p{M} .,'’-]*$/u.test(query)
+                      ? query.slice(0, 120)
+                      : '',
+                  );
+                  setReference('');
+                  setSaveError(undefined);
+                  setCreating(true);
+                }
+          }
+          onClose={() => {
+            if (creating) returnToSearch();
+          }}
+          form={
+            creating && (
+              <form
+                aria-label="Create customer"
+                className="flex flex-col gap-3 p-2"
+                onClick={(event) => event.stopPropagation()}
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const form = event.currentTarget;
+                  if (
+                    !saving &&
+                    name.trim() &&
+                    (await save({ name, reference }))
+                  )
+                    form.closest<HTMLElement>('[popover]')?.hidePopover();
+                }}
+              >
+                <p className="m-0 font-medium">Create customer</p>
+                <label className="grid gap-1 text-meta text-ink-2">
+                  Name
+                  <input
+                    aria-label="Customer name"
+                    autoFocus
+                    className="h-8 rounded-item bg-field px-2 text-ink outline-none focus:ring-1 focus:ring-busy"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    maxLength={120}
+                    required
+                  />
+                </label>
+                <label className="grid gap-1 text-meta text-ink-2">
+                  Reference (optional)
+                  <input
+                    aria-label="Customer reference (optional)"
+                    className="h-8 rounded-item bg-field px-2 text-ink outline-none focus:ring-1 focus:ring-busy"
+                    value={reference}
+                    onChange={(event) => setReference(event.target.value)}
+                    maxLength={120}
+                  />
+                </label>
+                {saveError && (
+                  <p role="alert" className="m-0 text-meta text-bad">
+                    {saveError}
+                  </p>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <Button
+                    kind="ghost"
+                    disabled={saving}
+                    onClick={returnToSearch}
+                  >
+                    Back
+                  </Button>
+                  <Button type="submit" disabled={saving || !name.trim()}>
+                    {saving ? 'Creating…' : 'Create and link'}
+                  </Button>
+                </div>
+              </form>
+            )
+          }
+        />
+      ) : (
+        value
+      )}
       {!customer && confirmed}
       {saving && !creating && (
         <span role="status" className="text-meta text-ink-3">
@@ -241,11 +269,11 @@ export function CaseCustomer({
           )}
         </span>
       )}
-      {(requesterName || profileAvailable) && (
+      {source && (requesterName || profileAvailable) && (
         <span className="flex basis-full flex-wrap items-center gap-x-1.5 text-meta text-ink-2">
           <span>
-            {source === 'Slack' ? 'Slack author' : 'Zendesk requester'}
-            {requesterName && ` · ${requesterName}`}
+            {source.label}
+            {requesterName && !useRequester && ` · ${requesterName}`}
           </span>
           {profileAvailable && (
             <button
@@ -264,7 +292,8 @@ export function CaseCustomer({
         !profileAvailable &&
         (currentRequester?.value || currentRequester?.error) && (
           <span className="basis-full text-meta text-ink-3">
-            {currentRequester.error ?? `Requester unavailable from ${source}.`}{' '}
+            {currentRequester.error ??
+              `Requester unavailable from ${source?.provider}.`}{' '}
             <button
               type="button"
               className="underline"

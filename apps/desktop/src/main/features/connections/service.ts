@@ -53,6 +53,7 @@ type Remote = Omit<
   mailFolders?: ApiConnection['mailFolders'];
   mailPage?: ApiConnection['mailPage'];
   mailLink?: ApiConnection['mailLink'];
+  mailSender?: ApiConnection['mailSender'];
   notice?: string;
   verificationCode?: string;
 };
@@ -864,6 +865,23 @@ export class Connections {
       if (!remote.mailLink) throw Error('The original message is unavailable.');
       return remote.mailLink(this.requireMailTarget(provider, key), id, signal);
     });
+  }
+
+  mailSender(
+    provider: MailProvider,
+    key: string,
+    id: string,
+    signal: AbortSignal,
+  ) {
+    return this.withMail(
+      provider,
+      (remote) =>
+        remote.mailSender?.(
+          this.requireMailTarget(provider, key),
+          id,
+          signal,
+        ) ?? Promise.resolve(undefined),
+    );
   }
 
   async decide(

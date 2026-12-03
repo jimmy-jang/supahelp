@@ -66,6 +66,23 @@ test('Gmail lists labels and reads incoming messages from the selected label onl
       });
     }
     const id = url.pathname.split('/').at(-1);
+    if (url.searchParams.get('metadataHeaders') === 'From')
+      return json({
+        id,
+        payload: {
+          headers: [
+            {
+              name: 'From',
+              value:
+                id === 'incoming'
+                  ? '"Example, Pat" <pat@example.test>'
+                  : id === 'encoded'
+                    ? '=?UTF-8?Q?Jos=C3=A9?= =?UTF-8?B?IEV4YW1wbGU=?= <jose@example.test>'
+                    : 'sender@example.test',
+            },
+          ],
+        },
+      });
     if (url.searchParams.get('format') === 'metadata')
       return json({ threadId: 'thread' });
     return json({
@@ -112,6 +129,19 @@ test('Gmail lists labels and reads incoming messages from the selected label onl
   assert.match(
     await raw.mailLink(target, 'incoming', signal),
     /^https:\/\/mail\.google\.com\/mail\/\?authuser=.*#all\/thread$/,
+  );
+  assert.equal(
+    await raw.mailSender(target, 'incoming', signal),
+    'Example, Pat',
+  );
+  assert.equal(await raw.mailSender(target, 'encoded', signal), 'José Example');
+  assert.equal(
+    await raw.mailSender(target, 'address', signal),
+    'sender@example.test',
+  );
+  await assert.rejects(
+    raw.mailSender({ ...target, key: 'different' }, 'incoming', signal),
+    /Invalid Gmail message/,
   );
   await assert.rejects(
     raw.mailPage({ ...target, key: 'different' }, 'Label_1', window, signal),
@@ -170,6 +200,13 @@ test('Outlook lists nested shared folders and keeps pagination and original link
       });
     }
     assert.equal(url.pathname, shared + '/messages/incoming');
+    if (url.searchParams.get('$select') === 'id,from')
+      return json({
+        id: 'incoming',
+        from: {
+          emailAddress: { name: 'Pat Example', address: 'pat@example.test' },
+        },
+      });
     return url.searchParams.get('$select') === 'body'
       ? json({ body: { contentType: 'text', content: 'Could you help?' } })
       : json({ webLink: 'https://outlook.office.com/mail/inbox/id/incoming' });
@@ -221,4 +258,5 @@ test('Outlook lists nested shared folders and keeps pagination and original link
     await raw.mailLink(target, 'incoming', signal),
     'https://outlook.office.com/mail/inbox/id/incoming',
   );
+  assert.equal(await raw.mailSender(target, 'incoming', signal), 'Pat Example');
 });

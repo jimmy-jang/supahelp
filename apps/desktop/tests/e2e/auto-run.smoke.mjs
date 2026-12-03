@@ -318,9 +318,10 @@ app
       `document.querySelector('button[title="Look up status"]')?.innerText === 'Handed off'`,
     );
     await see('!!document.querySelector("main textarea:not([disabled])")');
+    const customerField = `document.querySelector('button[title="Look up customer"]')`;
     await see(
-      `document.querySelector('aside[aria-label^="Case"] dl')?.textContent.includes('Zendesk requester · Fixture Requester')`,
-      'Zendesk requester in the case properties',
+      `${customerField}?.textContent.trim() === 'Fixture Requester'`,
+      'Zendesk requester in the Customer field',
     );
     await press(labelled('Open requester in Zendesk'));
     await waitFor(() => openedProfiles.length, 'Zendesk requester to open');
@@ -330,6 +331,19 @@ app
     assert.equal(
       (await caseTitled('Closed before investigation')).customer.confirmed,
       false,
+    );
+    await press(customerField);
+    const search = ':popover-open input[aria-label="Search customer"]';
+    await evaluate(`(() => {
+      const field = document.querySelector(${JSON.stringify(search)});
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Manual Customer');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await press(button('Create customer'));
+    await press(button('Create and link'));
+    await see(
+      `${customerField}?.textContent.trim() === 'Manual Customer'`,
+      'a manually linked customer takes precedence',
     );
     const ticketLookup =
       'document.querySelector(\'button[title="Look up ticket"]\')';

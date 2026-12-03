@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { formatRequestKey } from '@supahelp/contracts/auto-run';
 import { caseAgent } from '../../../src/main/features/cases/agent.ts';
+import { lookupRequester } from '../../../src/main/features/cases/requester.ts';
 import { CaseService } from '../../../src/main/features/cases/service.ts';
 import { CaseStore } from '../../../src/main/features/cases/store.ts';
 import {
@@ -203,9 +205,81 @@ test('an existing imported case resolves its requester and can reopen offline', 
   assert.deepEqual(await cases.customers(op), { customers: [], links: [] });
 });
 
+test('a case created from chat looks up its linked Zendesk ticket requester', async (t) => {
+  const { environment } = caseEnvironment();
+  environment.zendeskSubdomain = () => 'test';
+  environment.lookupRequester = (ref) => {
+    assert.deepEqual(ref, { kind: 'zendesk', subdomain: 'test', ticketId: 42 });
+    return { name: 'Ticket requester' };
+  };
+  const cases = new CaseService(
+    new CaseStore(':memory:'),
+    () => {},
+    environment,
+  );
+  t.after(() => cases.close());
+  const op = caseOperation();
+  const caseId = await cases.create(
+    {
+      id: 'chat',
+      title: 'A ticket',
+      messages: [{ role: 'user', text: 'Zendesk ticket #42' }],
+    },
+    op,
+  );
+  assert.deepEqual(await cases.requester(caseId, op), {
+    source: 'zendesk',
+    name: 'Ticket requester',
+  });
+});
+
+for (const kind of ['gmail', 'outlook']) {
+  test(`an imported ${kind} case resolves only its exact mailbox and message`, async (t) => {
+    const { environment } = caseEnvironment();
+    const mailbox = 'a'.repeat(64);
+    const messageId = 'fixture-message';
+    environment.lookupRequester = (ref, signal) =>
+      lookupRequester(
+        ref,
+        signal,
+        {},
+        {
+          async mailSender(provider, key, id, readSignal) {
+            assert.deepEqual(
+              [provider, key, id, readSignal],
+              [kind, mailbox, messageId, signal],
+            );
+            return '  Mail   sender  ';
+          },
+        },
+      );
+    const cases = new CaseService(
+      new CaseStore(':memory:'),
+      () => {},
+      environment,
+    );
+    t.after(() => cases.close());
+    const op = caseOperation();
+    const { caseId } = await cases.intake(
+      {
+        requestKey: formatRequestKey({ kind, mailbox, messageId }),
+        title: 'Mail request',
+        ticket: kind,
+        text: 'Please help',
+        receivedAt: '2026-12-02T00:00:00.000Z',
+      },
+      op,
+    );
+    assert.deepEqual(await cases.requester(caseId, op), {
+      source: kind,
+      name: 'Mail sender',
+    });
+    assert.equal(cases.read(caseId, op).customer.confirmed, false);
+    assert.deepEqual(await cases.customers(op), { customers: [], links: [] });
+  });
+}
+
 test('Slack uses only the saved source workspace, channel, and exact message author', async () => {
-  const { lookupRequester } =
-    await import('../../../src/main/features/cases/requester.ts');
   const calls = [];
   const ref = {
     kind: 'slack',

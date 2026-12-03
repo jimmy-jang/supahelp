@@ -60,6 +60,44 @@ type MessagePart = {
   parts?: MessagePart[];
 };
 
+export function gmailSender(value: unknown) {
+  if (typeof value !== 'string') return;
+  const from = value.trim();
+  const mailbox = /^(?:"((?:[^"\\]|\\.)*)"|([^<>,"]*))\s*<([^<>]+)>$/.exec(
+    from,
+  );
+  const address = mailbox?.[3]?.trim() ?? from;
+  if (!/^[^\s<>@,;]+@[^\s<>@,;]+$/.test(address)) return;
+  const name = (mailbox?.[1]?.replace(/\\(.)/g, '$1') ?? mailbox?.[2])?.trim();
+  if (!name) return address;
+  try {
+    return (
+      name
+        .replace(/(\?=)\s+(?==\?)/g, '$1')
+        .replace(
+          /=\?([^?\s]+)\?([bq])\?([^?]*)\?=/gi,
+          (_, charset: string, encoding: string, word: string) => {
+            const bytes =
+              encoding.toLowerCase() === 'b'
+                ? Buffer.from(word, 'base64')
+                : Buffer.from(
+                    word
+                      .replaceAll('_', ' ')
+                      .replace(/=([\da-f]{2})/gi, (_, hex) =>
+                        String.fromCharCode(parseInt(hex, 16)),
+                      ),
+                    'latin1',
+                  );
+            return new TextDecoder(charset, { fatal: true }).decode(bytes);
+          },
+        )
+        .trim() || address
+    );
+  } catch {
+    return address;
+  }
+}
+
 function messageBodies(
   part: MessagePart,
 ): { mimeType?: string; data: string }[] {

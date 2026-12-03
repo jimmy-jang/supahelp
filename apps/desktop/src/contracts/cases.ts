@@ -114,7 +114,7 @@ export type CaseCustomerSelection =
   | { customerId: string }
   | { name: string; reference?: string };
 export type CaseRequester = {
-  source: 'zendesk' | 'slack';
+  source: 'zendesk' | 'slack' | 'gmail' | 'outlook';
   name?: string;
   profileAvailable?: true;
 };

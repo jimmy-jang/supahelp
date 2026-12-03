@@ -6,10 +6,23 @@ export async function lookupRequester(
   request: RequestRef,
   signal: AbortSignal,
   zendesk: Pick<ZendeskConnector, 'requester'>,
-  connections: Pick<Connections, 'readForIntake' | 'slackSource'>,
+  connections: Pick<
+    Connections,
+    'readForIntake' | 'slackSource' | 'mailSender'
+  >,
 ) {
   if (request.kind === 'zendesk')
     return zendesk.requester(request.subdomain, request.ticketId, signal);
+
+  if (request.kind === 'gmail' || request.kind === 'outlook') {
+    const name = await connections.mailSender(
+      request.kind,
+      request.mailbox,
+      request.messageId,
+      signal,
+    );
+    return name ? { name } : undefined;
+  }
 
   if (request.kind !== 'slack') return;
 

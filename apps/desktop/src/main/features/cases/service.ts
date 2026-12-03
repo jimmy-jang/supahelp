@@ -1454,31 +1454,32 @@ export class CaseService {
 
   async requesterProfile(caseId: string, op: CaseOperation) {
     const details = await this.requesterDetails(caseId, op);
-    this.authorize(caseId, op);
     if (details?.ref.kind !== 'zendesk' || !details.zendeskUserId)
       throw Error('requester-profile-unavailable');
     return `https://${details.ref.subdomain}.zendesk.com/agent/users/${details.zendeskUserId}`;
   }
 
   private async requesterDetails(caseId: string, op: CaseOperation) {
-    if (op.context.context.kind !== 'personal')
-      throw Error('customer-personal-only');
-    await this.prepare(op);
-    this.authorize(caseId, op);
-    if (!this.store.case(caseId)?.fromSource) return;
-    const ref = parseRequestKey(this.store.requestKey(caseId));
-    if (ref?.kind !== 'zendesk' && ref?.kind !== 'slack') return;
+    const personal = op.context.context.kind === 'personal';
+    if (personal) await this.prepare(op);
+    const key = this.requestKey(caseId, op);
+    const ref = parseRequestKey(key);
+    if (!ref) return;
+    const checkSource = () => {
+      if (this.requestKey(caseId, op) !== key) throw Error('case-changed');
+    };
 
-    const cached = this.store
-      .customerDb()
-      .prepare('SELECT encrypted FROM case_requesters WHERE case_id = ?')
+    // Team identities are read using the viewer's connection on each open.
+    const db = personal ? this.store.customerDb() : undefined;
+    const cached = db
+      ?.prepare('SELECT encrypted FROM case_requesters WHERE case_id = ?')
       .get(caseId);
     let legacyName: string | undefined;
     if (cached) {
       const value = await this.environment.encryption.decryptString(
         Buffer.from(cached.encrypted as Uint8Array),
       );
-      this.authorize(caseId, op);
+      checkSource();
       // Legacy rows contain a single line with just the requester's name.
       if (value.startsWith('\n')) {
         const details = JSON.parse(value) as RequesterDetails;
@@ -1494,7 +1495,7 @@ export class CaseService {
     } catch {
       // A disconnected source or a deleted request stays eligible for retry.
     }
-    this.authorize(caseId, op);
+    checkSource();
     const name = result?.name?.replace(/\s+/g, ' ').trim().slice(0, 120);
     const userId = result?.zendeskUserId;
     const zendeskUserId =
@@ -1506,17 +1507,18 @@ export class CaseService {
         : undefined;
     if (!name && !zendeskUserId) return { ref, name: legacyName };
     const details = { name: name || legacyName, zendeskUserId };
-    const encrypted = await this.encryptCustomerValue(
-      `\n${JSON.stringify(details)}`,
-    );
-    this.authorize(caseId, op);
-    this.store
-      .customerDb()
-      .prepare(`
+    if (db && (await this.environment.encryption.isEncryptionAvailable())) {
+      checkSource();
+      const encrypted = await this.environment.encryption.encryptString(
+        `\n${JSON.stringify(details)}`,
+      );
+      checkSource();
+      db.prepare(`
         INSERT INTO case_requesters (case_id, encrypted) VALUES (?, ?)
         ON CONFLICT (case_id) DO UPDATE SET encrypted = excluded.encrypted
-      `)
-      .run(caseId, encrypted);
+      `).run(caseId, encrypted);
+    }
+    checkSource();
     return { ...details, ref };
   }
 

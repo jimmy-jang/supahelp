@@ -1,5 +1,5 @@
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
-import { gmailThread } from './connection-api/gmail.ts';
+import { gmailSender, gmailThread } from './connection-api/gmail.ts';
 import {
   isMailId,
   mailTarget,
@@ -385,6 +385,31 @@ export class ApiConnection {
     )) as { threadId?: unknown };
     if (!isMailId(threadId)) throw Error('Gmail returned no thread.');
     return `https://mail.google.com/mail/?authuser=${encodeURIComponent(target.address)}#all/${encodeURIComponent(threadId)}`;
+  }
+
+  async mailSender(target: MailTarget, id: string, signal: AbortSignal) {
+    if (target.key !== this.gmail?.key || !isMailId(id))
+      throw Error('Invalid Gmail message.');
+    const query = new URLSearchParams({
+      format: 'metadata',
+      metadataHeaders: 'From',
+      fields: 'id,payload(headers)',
+    });
+    const message = (await this.request(
+      'GET',
+      `/messages/${encodeURIComponent(id)}?${query}`,
+      undefined,
+      signal,
+    )) as {
+      id?: string;
+      payload?: { headers?: { name: string; value: string }[] };
+    };
+    if (message.id !== id) return;
+    return gmailSender(
+      message.payload?.headers?.find(
+        ({ name }) => name.toLowerCase() === 'from',
+      )?.value,
+    );
   }
 
   async callTool(
