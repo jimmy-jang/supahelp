@@ -8,8 +8,9 @@ import {
 } from '../../fixtures/connections';
 import { useAccount } from '../accounts/AccountProvider';
 import { pickedTools } from '../onboarding/options';
+import { toolOf } from './autoRunModel';
 import { LinearConnection } from './LinearConnection';
-import type { OpenSettingsPage } from './pages';
+import type { OpenSettingsPage, SourceSetup } from './pages';
 import { Card, More, Note, PageHeader, Pill, Tag, ToolTile } from './parts';
 import { ServiceConnection } from './ServiceConnection';
 import { useConnections } from './useConnections';
@@ -23,11 +24,11 @@ const SHOW_FIRST = 6;
 // Settings › Connections: your tools first; the full catalog opens from Add connection.
 export function Connections({
   adding = false,
-  connectionQuery,
+  sourceSetup,
   onPage,
 }: {
   adding?: boolean;
-  connectionQuery?: string;
+  sourceSetup?: SourceSetup;
   onPage: OpenSettingsPage;
 }) {
   const linear = useLinear().snapshot?.state;
@@ -80,6 +81,23 @@ export function Connections({
   const open = [...connectionCatalog, ...own].find(
     (tool) => tool.id === openId,
   );
+  const sourceTool = sourceSetup ? toolOf(sourceSetup) : undefined;
+  const setupStatus =
+    sourceTool && openId === sourceTool.id ? live[sourceTool.id] : undefined;
+  const previousSetupStatus = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const previous = previousSetupStatus.current;
+    previousSetupStatus.current = setupStatus;
+    // Opening an already-connected tool to troubleshoot must leave it open.
+    if (
+      sourceSetup &&
+      previous &&
+      previous !== 'connected' &&
+      setupStatus === 'connected'
+    )
+      onPage('auto-run', sourceSetup);
+  }, [onPage, setupStatus, sourceSetup]);
+
   return open ? (
     <ConnectionDetail
       tool={open}
@@ -94,8 +112,12 @@ export function Connections({
       blocked={blocked}
       onOpen={setOpenId}
       adding={adding}
-      initialQuery={connectionQuery}
-      setAdding={(next) => onPage(next ? 'add-connection' : 'connections')}
+      sourceToolName={sourceTool?.name}
+      setAdding={(next) => {
+        if (next) onPage('add-connection');
+        else if (sourceSetup) onPage('auto-run', null);
+        else onPage('connections');
+      }}
     />
   );
 }
@@ -106,7 +128,7 @@ function ConnectionBrowser({
   blocked,
   onOpen,
   adding,
-  initialQuery = '',
+  sourceToolName,
   setAdding,
 }: {
   own: CatalogTool[];
@@ -114,10 +136,10 @@ function ConnectionBrowser({
   blocked: (id: string) => string | undefined;
   onOpen: (id: string) => void;
   adding: boolean;
-  initialQuery?: string;
+  sourceToolName?: string;
   setAdding: (adding: boolean) => void;
 }) {
-  const [query, setQuery] = useState(initialQuery);
+  const [query, setQuery] = useState(sourceToolName ?? '');
   const [group, setGroup] = useState<string>('all');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const q = query.trim().toLowerCase();
@@ -175,11 +197,15 @@ function ConnectionBrowser({
     <>
       <PageHeader
         title={adding ? 'Add connection' : 'Connections'}
-        description="Manage your connections. Only you can use them, in any workspace."
+        description={
+          sourceToolName
+            ? `Connect ${sourceToolName} to continue adding your Auto run source.`
+            : 'Manage your connections. Only you can use them, in any workspace.'
+        }
         action={
           adding ? (
             <Button kind="secondary" onClick={() => setAdding(false)}>
-              Done
+              {sourceToolName ? 'Back to Add source' : 'Done'}
             </Button>
           ) : (
             !browsing && (

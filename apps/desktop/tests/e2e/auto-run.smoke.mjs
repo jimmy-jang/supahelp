@@ -21,6 +21,7 @@ import { app, BrowserWindow, nativeTheme } from 'electron';
 
 const require = createRequire(import.meta.url);
 process.env.SUPAHELP_DISABLE_SUBSCRIPTIONS = '1';
+process.env.SUPAHELP_OUTLOOK_CLIENT_ID = 'fixture-outlook-desktop';
 
 // Never the user's profile: this branch migrates the case database.
 const profile = realpathSync(mkdtempSync(join(tmpdir(), 'supahelp-auto-run-')));
@@ -48,11 +49,17 @@ const { zendeskFixture } = await import('../support/zendesk-server.mjs');
 const zendesk = await zendeskFixture();
 const openedTickets = [];
 const openedProfiles = [];
+const outlookConsents = [];
 // Before the app code: the only remote host it can reach is the stub.
 const guard = require('../support/offline-guard.cjs')({
   codex,
   origins: { 'https://acme.zendesk.com': zendesk.origin },
   openExternal: async (url) => {
+    const address = new URL(url);
+    if (address.hostname === 'login.microsoftonline.com') {
+      outlookConsents.push(address);
+      return;
+    }
     if (url.startsWith('https://acme.zendesk.com/agent/users/')) {
       openedProfiles.push(url);
       return;
@@ -67,6 +74,32 @@ const guard = require('../support/offline-guard.cjs')({
     await zendesk.authorize(url);
   },
 });
+const guardedFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : input);
+  if (
+    url.hostname === 'login.microsoftonline.com' &&
+    url.pathname.endsWith('/token')
+  )
+    return Response.json({
+      access_token: 'outlook-fixture-token',
+      scope: outlookConsents.at(-1).searchParams.get('scope'),
+    });
+  if (url.origin === 'https://graph.microsoft.com') {
+    if (url.pathname === '/v1.0/me')
+      return Response.json({
+        id: 'fixture-user',
+        mail: 'support@example.test',
+      });
+    if (url.pathname === '/v1.0/me/mailFolders/inbox')
+      return Response.json({ id: 'inbox-fixture' });
+    if (url.pathname === '/v1.0/me/mailFolders')
+      return Response.json({
+        value: [{ id: 'inbox-fixture', displayName: 'Support inbox' }],
+      });
+  }
+  return guardedFetch(input, init);
+};
 // Intake polls Zendesk every 60 s; this smoke does not wait that long.
 const timeout = globalThis.setTimeout;
 globalThis.setTimeout = (run, ms, ...rest) =>
@@ -87,8 +120,8 @@ app.on('quit', () => {
 });
 
 const entry = join(
-  root,
-  `out/Supahelp-darwin-${process.arch}/Supahelp.app/Contents/Resources/app.asar/.vite/build/main.cjs`,
+  process.env.SUPAHELP_TEST_PACKAGE_DIR ?? join(root, 'out'),
+  `Supahelp-darwin-${process.arch}/Supahelp.app/Contents/Resources/app.asar/.vite/build/main.cjs`,
 );
 assert.ok(existsSync(entry), 'package the app first');
 require(entry);
@@ -172,14 +205,47 @@ app
     await call(
       "window.supahelp.setProviderApiKey('chatgpt', 'controlled-fixture-api-key-only')",
     );
-    // Write access, so the run is offered a write tool and the read-only gate
-    // is what refuses it.
-    const connected = await call(
-      "window.supahelp.connectZendesk({ site: 'acme', access: 'write' })",
+    // Connect from Auto run, then choose a view in the resumed source setup.
+    const sourceTool = (name) =>
+      `[...document.querySelectorAll('${settings} button')].find((b) => [...b.querySelectorAll('span')].some((s) => s.textContent === ${JSON.stringify(name)}))`;
+    await openSettings('Auto run');
+    await press(button('Add source'));
+    await heading('Add source');
+    await press(sourceTool('Zendesk'));
+    await heading('Add connection');
+    await press('document.querySelector(\'button[data-tool="zendesk"]\')');
+    const workspace = 'input[aria-label="Zendesk workspace"]';
+    await see(`!!document.querySelector(${JSON.stringify(workspace)})`);
+    await evaluate(`(() => {
+      const field = document.querySelector(${JSON.stringify(workspace)});
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'acme');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      const access = document.querySelector('select[aria-label="Zendesk access"]');
+      access.value = 'Read + changes';
+      access.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await press(button('Connect Zendesk'));
+    await see(
+      'window.supahelp.getZendesk().then((r) => r.value?.state === "connected")',
+      'Zendesk connected',
     );
+    const connected = await call('window.supahelp.getZendesk()');
     assert.equal(connected.state, 'connected', connected.message);
     assert.ok(connected.scopes.includes('ticket_views:read'));
     assert.equal(connected.access, 'write');
+    const viewOption = `[...document.querySelectorAll('${settings} label')].find((l) => l.textContent.includes('Escalations'))?.querySelector('input')`;
+    await see(`!!(${viewOption})`, 'Zendesk view picker after connection');
+    assert.deepEqual((await autoRun()).settings.sources, []);
+    await press(button('Add source'));
+    await heading('Add source');
+    await press(sourceTool('Zendesk'));
+    await press(viewOption);
+    await press(button('Add 1 view'));
+    await heading('Auto run');
+    assert.deepEqual((await autoRun()).settings.sources, [
+      { kind: 'zendesk-view', site: 'acme', id: 11, name: 'Escalations' },
+    ]);
+    await shot('sources');
 
     // An existing connection keeps the catalog behind Add connection.
     for (const [id, name] of [
@@ -190,35 +256,50 @@ app
       await openSettings('Auto run');
       await press(button('Add source'));
       await heading('Add source');
-      await press(
-        `[...document.querySelectorAll('${settings} button')].find((b) => [...b.querySelectorAll('span')].some((s) => s.textContent === ${JSON.stringify(name)}))`,
-      );
+      await press(sourceTool(name));
       await heading('Add connection');
       await see(
         `document.querySelector('input[aria-label="Search connections"]')?.value === ${JSON.stringify(name)} && !!document.querySelector('button[data-tool="${id}"]')`,
         `${name} in Add connection`,
       );
+      await press(button('Back to Add source'));
+      await heading('Add source');
       await press(button('Done'));
-      await heading('Connections');
-      await see(`!!(${button('Add connection')})`);
+      await heading('Auto run');
     }
 
-    // Add a source: Settings → Auto run → Add source → Zendesk → the view.
+    await openSettings('Connections');
+    await press(button('Add connection'));
+    await heading('Add connection');
+    await press(button('Done'));
+    await heading('Connections');
+
+    // Catalog connections also resume setup, including after canceled sign-in.
     await openSettings('Auto run');
     await press(button('Add source'));
+    await press(sourceTool('Outlook'));
+    await heading('Add connection');
+    await press('document.querySelector(\'button[data-tool="outlook"]\')');
+    await press(button('Sign in with Microsoft'));
+    await waitFor(() => outlookConsents.length === 1, 'first Outlook sign-in');
+    await press(button('Cancel sign-in'));
+    await press(button('Sign in with Microsoft'));
+    await waitFor(() => outlookConsents.length === 2, 'second Outlook sign-in');
+    const consent = outlookConsents.at(-1);
+    const callback = new URL(consent.searchParams.get('redirect_uri'));
+    assert.ok(['localhost', '127.0.0.1'].includes(callback.hostname));
+    callback.searchParams.set('state', consent.searchParams.get('state'));
+    callback.searchParams.set('code', 'outlook-fixture-code');
+    const callbackReply = await guardedFetch(callback);
+    assert.equal(callbackReply.status, 200);
+    await callbackReply.text();
+    await see(
+      `[...document.querySelectorAll('${settings} label')].some((label) => label.textContent.includes('Support inbox') && label.querySelector('input[type="checkbox"]'))`,
+      'Outlook folder picker after connection',
+    );
+    assert.equal((await autoRun()).settings.sources.length, 1);
+    await press(button('Cancel'));
     await heading('Add source');
-    await press(
-      `[...document.querySelectorAll('${settings} button')].find((b) => b.textContent.includes('New tickets in the chosen views'))`,
-    );
-    await press(
-      `[...document.querySelectorAll('${settings} label')].find((l) => l.textContent.includes('Escalations'))?.querySelector('input')`,
-    );
-    await press(button('Add 1 view'));
-    await heading('Auto run');
-    assert.deepEqual((await autoRun()).settings.sources, [
-      { kind: 'zendesk-view', site: 'acme', id: 11, name: 'Escalations' },
-    ]);
-    await shot('sources');
 
     // The first read only records what the view already holds; a second read
     // means the first is stored. Then two tickets arrive.

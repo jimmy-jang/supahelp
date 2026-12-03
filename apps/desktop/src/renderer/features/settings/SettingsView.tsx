@@ -6,20 +6,21 @@ import {
   SETTINGS_PAGES,
   type OpenSettingsPage,
   type SettingsPage,
+  type SourceSetup,
 } from './pages';
 
 // Settings in the main area: its own nav column and a scrolling content panel.
 export function SettingsView({
   page,
   billingFor,
-  connectionQuery,
+  sourceSetup,
   autoRun,
   onPage,
   onOpenWorkspace,
 }: {
   page: SettingsPage;
   billingFor?: { id: string };
-  connectionQuery?: string;
+  sourceSetup?: SourceSetup;
   // Auto run is available in this workspace.
   autoRun: boolean;
   onPage: OpenSettingsPage;
@@ -105,7 +106,7 @@ export function SettingsView({
           <Page
             onOpenWorkspace={onOpenWorkspace}
             billingFor={billingFor}
-            connectionQuery={connectionQuery}
+            sourceSetup={sourceSetup}
             onPage={onPage}
           />
         </div>

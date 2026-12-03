@@ -79,7 +79,7 @@ export function SourceBrowser({
   notice: ReactNode;
   onBack: () => void;
   onTool: (kind: SourceKind) => void;
-  onAddConnection: (name: string) => void;
+  onAddConnection: (kind: SourceKind) => void;
 }) {
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('all');
@@ -163,7 +163,7 @@ export function SourceBrowser({
                   type="button"
                   disabled={!tool.kind}
                   onClick={() =>
-                    ready ? onTool(tool.kind!) : onAddConnection(tool.name)
+                    ready ? onTool(tool.kind!) : onAddConnection(tool.kind!)
                   }
                   className={cardClass}
                 >

@@ -9,7 +9,7 @@ import type { CaseFilter } from '../features/cases/casesModel';
 import type { Case } from '../features/cases/types';
 import type { Chat } from '../features/chat/types';
 import type { Playbook } from '../features/playbooks/types';
-import type { SettingsPage } from '../features/settings/pages';
+import type { SettingsPage, SourceSetup } from '../features/settings/pages';
 import { useUpdateState } from '../features/settings/useUpdateState';
 import { SidebarSearch } from './SidebarSearch';
 
@@ -24,7 +24,7 @@ type View =
       kind: 'settings';
       page: SettingsPage;
       billingFor?: { id: string };
-      connectionQuery?: string;
+      sourceSetup?: SourceSetup;
     };
 
 const RECENT_CHATS = 4;

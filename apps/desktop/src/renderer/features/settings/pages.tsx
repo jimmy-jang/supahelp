@@ -12,6 +12,7 @@ import {
 } from '../accounts/AccountWorkspace';
 import { Button } from '../../components/Button';
 import { AutoRun } from './AutoRun';
+import type { SourceKind } from './autoRunModel';
 import { Connections } from './Connections';
 import { Models } from './Models';
 import { NotificationSettings } from './Notifications';
@@ -33,9 +34,12 @@ export type SettingsPage =
   // Not in the nav: Plan & billing opened on the new-organization offer.
   | 'new-organization';
 
+// A provider in the source setup flow. null opens the Add source catalog.
+export type SourceSetup = SourceKind | null;
+
 export type OpenSettingsPage = (
   page: SettingsPage,
-  connectionQuery?: string,
+  sourceSetup?: SourceSetup,
 ) => void;
 
 // Settings navigation. `badge` counts things that need attention.
@@ -231,7 +235,7 @@ export const SETTINGS_PAGES: Record<
     onOpenWorkspace: () => void;
     billingFor?: { id: string };
     onPage: OpenSettingsPage;
-    connectionQuery?: string;
+    sourceSetup?: SourceSetup;
   }) => ReactNode
 > = {
   general: General,
