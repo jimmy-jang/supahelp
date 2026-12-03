@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -28,10 +28,11 @@ test('validates provider and model selections at the IPC boundary', () => {
   );
 });
 
-test('persists the default and pins provider and model per chat', async (t) => {
+test('migrates and saves independent provider defaults while existing chats keep their model', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'supahelp-models-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const opened = [];
+  let claudeReady = true;
   const session = (provider, model) => ({
     provider,
     async *reply() {
@@ -42,7 +43,10 @@ test('persists the default and pins provider and model per chat', async (t) => {
   });
   const claude = {
     async status() {
-      return { state: 'ready', message: 'Connected', model: 'haiku' };
+      return {
+        state: claudeReady ? 'ready' : 'disconnected',
+        model: 'default',
+      };
     },
     open(model) {
       opened.push(['claude', model]);
@@ -62,7 +66,11 @@ test('persists the default and pins provider and model per chat', async (t) => {
       return { id: 'chatgpt', state: 'ready', message: 'Connected' };
     },
     async models() {
-      return [{ model: 'gpt-test', displayName: 'GPT Test' }];
+      return [
+        { model: 'gpt-other', displayName: 'GPT Other' },
+        { model: 'gpt-test', displayName: 'GPT Test', isDefault: true },
+        { model: 'gpt-luna', displayName: 'GPT Luna' },
+      ];
     },
     open(model) {
       opened.push(['chatgpt', model]);
@@ -72,31 +80,42 @@ test('persists the default and pins provider and model per chat', async (t) => {
     useExecutable() {},
   };
   const file = join(home, 'models.json');
+  const oldDefault = { provider: 'chatgpt', model: 'gpt-luna' };
+  await writeFile(file, JSON.stringify({ selected: oldDefault }));
   const models = new ChatModels(file, claude, codex);
-  assert.deepEqual((await models.settings()).selected, {
-    provider: 'claude',
-    model: 'haiku',
+  assert.deepEqual((await models.settings()).defaults, {
+    claude: { provider: 'claude', model: 'sonnet' },
+    chatgpt: oldDefault,
   });
-  await models.select({ provider: 'claude', model: 'opus' });
   const chat = models.open();
   for await (const _ of chat.reply('hello', new AbortController().signal)) {
   }
-  await models.select({ provider: 'chatgpt', model: 'gpt-test' });
+  const defaults = {
+    claude: { provider: 'claude', model: 'opus' },
+    chatgpt: { provider: 'chatgpt', model: 'gpt-other' },
+  };
+  await Promise.all(
+    Object.values(defaults).map((model) => models.select(model)),
+  );
   for await (const _ of chat.reply('follow up', new AbortController().signal)) {
   }
-  const next = models.open();
+  const reloaded = new ChatModels(file, claude, codex);
+  assert.deepEqual((await reloaded.settings()).defaults, defaults);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { defaults });
+  assert.deepEqual((await reloaded.settings()).selected, defaults.claude);
+  claudeReady = false;
+  const next = reloaded.open();
   for await (const _ of next.reply('new', new AbortController().signal)) {
   }
   assert.deepEqual(opened, [
-    ['claude', 'opus'],
-    ['chatgpt', 'gpt-test'],
+    ['claude', 'sonnet'],
+    ['chatgpt', 'gpt-other'],
   ]);
-  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).selected, {
-    provider: 'chatgpt',
-    model: 'gpt-test',
-  });
+  claudeReady = true;
+  assert.deepEqual((await reloaded.settings()).selected, defaults.claude);
   assert.deepEqual(
-    (await new ChatModels(file, claude, codex).settings()).selected,
+    (await new ChatModels(join(home, 'new.json'), claude, codex).settings())
+      .defaults.chatgpt,
     { provider: 'chatgpt', model: 'gpt-test' },
   );
   await assert.rejects(

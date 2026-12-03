@@ -66,6 +66,7 @@ export type ProviderStatus = {
 export type ModelsSettings = {
   providers: ProviderStatus[];
   models: (ModelSelection & { label: string; efforts?: Effort[] })[];
+  defaults: Partial<Record<ProviderId, ModelSelection>>;
   selected: ModelSelection;
 };
 

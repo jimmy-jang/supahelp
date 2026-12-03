@@ -21,6 +21,7 @@ import {
   isModelSelection,
   readModelPreferences,
   writeModelPreferences,
+  type ModelPreferences,
 } from '../../platform/model-settings.ts';
 import { caseAgent } from '../cases/agent.ts';
 import type { ResolveService } from '../cases/resolve';
@@ -37,8 +38,8 @@ export class ChatModels {
   private file: string;
   readonly claude: ClaudeCode;
   readonly codex: Codex;
-  private selected?: ModelSelection;
-  private codexExecutable?: string;
+  private preferences: ModelPreferences = { defaults: {} };
+  private saving = Promise.resolve();
   private loaded: Promise<void>;
   private credentials?: ModelCredentials;
   private changingAuthentication = false;
@@ -139,20 +140,25 @@ export class ChatModels {
   }
 
   private async load() {
-    const value = await readModelPreferences(this.file);
-    this.selected = value.selected;
-    this.codexExecutable = value.codexExecutable;
-    if (this.codexExecutable) this.codex.useExecutable(this.codexExecutable);
+    this.preferences = await readModelPreferences(this.file);
+    if (this.preferences.codexExecutable)
+      this.codex.useExecutable(this.preferences.codexExecutable);
   }
 
-  private async save() {
-    await writeModelPreferences(this.file, {
-      selected: this.selected,
-      codexExecutable: this.codexExecutable,
+  private save(update: (current: ModelPreferences) => ModelPreferences) {
+    const saving = this.saving.then(async () => {
+      const next = update(this.preferences);
+      await writeModelPreferences(this.file, next);
+      this.preferences = next;
     });
+    this.saving = saving.catch(() => {});
+    return saving;
   }
 
-  async settings(background = false): Promise<ModelsSettings> {
+  async settings(
+    background = false,
+    canUseReadyProvider?: (provider: ProviderId) => Promise<boolean>,
+  ): Promise<ModelsSettings> {
     await this.loaded;
     const [claude, chatgpt] = await Promise.all([
       this.claude.status(),
@@ -181,12 +187,14 @@ export class ChatModels {
             label: `Claude ${model[0].toUpperCase()}${model.slice(1)}`,
           });
     }
+    let codexDefault: string | undefined;
     if (chatgpt.state === 'ready') {
       for (const model of await this.codex.models().catch(() => []))
         if (
           model.model !== 'default' &&
           isModelSelection({ provider: 'chatgpt', model: model.model })
-        )
+        ) {
+          if (model.isDefault) codexDefault = model.model;
           models.push({
             provider: 'chatgpt',
             model: model.model,
@@ -197,28 +205,34 @@ export class ChatModels {
                 ['low', 'medium', 'high', 'xhigh', 'max'].includes(value),
               ),
           });
+        }
     }
     // Masking and drafting run with this selection, so prefer a provider the
     // current account may use; the saved choice can belong to another account.
-    const usable: ModelsSettings['models'] = [];
-    for (const model of models)
-      if (
-        !this.accountContext ||
-        (await this.canUse(`model:${model.provider}`, background))
-      )
-        usable.push(model);
-    const saved =
-      this.selected?.model !== 'default' && this.selected
-        ? this.selected
-        : undefined;
-    const selected = (saved && usable.some((m) => m.provider === saved.provider)
-      ? saved
-      : undefined) ??
-      usable.find(
-        (model) => model.provider === 'claude' && model.model === claude.model,
-      ) ??
-      usable[0] ??
-      saved ?? { provider: 'claude' as const, model: 'sonnet' };
+    const defaults: ModelsSettings['defaults'] = {};
+    for (const provider of ['claude', 'chatgpt'] as const) {
+      const candidates = models.filter((model) => model.provider === provider);
+      if (!candidates.length) continue;
+      const allowed = canUseReadyProvider
+        ? await canUseReadyProvider(provider)
+        : await this.canUse(`model:${provider}`, background);
+      if (!allowed) continue;
+      const saved = this.preferences.defaults[provider];
+      const preferred = provider === 'claude' ? claude.model : codexDefault;
+      const chosen =
+        candidates.find((model) => model.model === saved?.model) ??
+        candidates.find((model) => model.model === preferred) ??
+        (provider === 'claude'
+          ? (candidates.find((model) => model.model === 'sonnet') ??
+            candidates.find((model) =>
+              model.model.startsWith('claude-sonnet-'),
+            ))
+          : undefined) ??
+        candidates[0];
+      defaults[provider] = { provider, model: chosen.model };
+    }
+    const selected = defaults.claude ??
+      defaults.chatgpt ?? { provider: 'claude', model: 'sonnet' };
     return {
       providers: [
         {
@@ -232,7 +246,8 @@ export class ChatModels {
         },
       ],
       models,
-      selected: { provider: selected.provider, model: selected.model },
+      defaults,
+      selected,
     };
   }
 
@@ -255,15 +270,13 @@ export class ChatModels {
       )
     )
       throw Error('invalid-model');
-    guard?.();
-    const previous = this.selected;
-    this.selected = selection;
-    try {
-      await this.save();
-    } catch (error) {
-      this.selected = previous;
-      throw error;
-    }
+    await this.save((current) => {
+      guard?.();
+      return {
+        ...current,
+        defaults: { ...current.defaults, [selection.provider]: selection },
+      };
+    });
   }
 
   async connect(
@@ -328,14 +341,10 @@ export class ChatModels {
     await this.loaded;
     if (provider === 'claude') await this.claude.configure({ executable });
     else {
-      const previous = this.codexExecutable;
-      this.codexExecutable = executable;
-      try {
-        await this.save();
-      } catch (error) {
-        this.codexExecutable = previous;
-        throw error;
-      }
+      await this.save((current) => ({
+        ...current,
+        codexExecutable: executable,
+      }));
       this.codex.useExecutable(executable);
     }
   }

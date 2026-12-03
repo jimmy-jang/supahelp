@@ -105,17 +105,23 @@ function MenuAction({
 }
 
 // The selected model, then every model of a ready provider.
-function modelChoices(catalog?: ModelsSettings, value?: ModelSelection) {
+function modelChoices(
+  catalog?: ModelsSettings,
+  value?: ModelSelection,
+  providerId?: ProviderId,
+) {
   const selected = catalog?.models.find(
     (model) =>
       model.provider === value?.provider && model.model === value.model,
   );
   const choices =
-    catalog?.models.filter((model) =>
-      catalog.providers.some(
-        (provider) =>
-          provider.id === model.provider && provider.state === 'ready',
-      ),
+    catalog?.models.filter(
+      (model) =>
+        (!providerId || model.provider === providerId) &&
+        catalog.providers.some(
+          (provider) =>
+            provider.id === model.provider && provider.state === 'ready',
+        ),
     ) ?? [];
   if (selected && !choices.includes(selected)) choices.unshift(selected);
   return { selected, choices };
@@ -125,17 +131,19 @@ function modelChoices(catalog?: ModelsSettings, value?: ModelSelection) {
 export function ModelPicker({
   label,
   catalog,
+  provider,
   value,
   disabled,
   onChange,
 }: {
   label: string;
   catalog?: ModelsSettings;
+  provider?: ProviderId;
   value?: ModelSelection;
   disabled?: boolean;
   onChange: (model: ModelSelection) => void;
 }) {
-  const { selected, choices } = modelChoices(catalog, value);
+  const { selected, choices } = modelChoices(catalog, value, provider);
   // A saved model that isn't listed (for example, its provider is signed out)
   // must still be the one shown: a select without its value would show the first
   // option instead. Its ID is the label then.
@@ -243,7 +251,9 @@ export function Models() {
       state: 'signed-out',
       message: 'Checking connection…',
     }));
-  const { choices } = modelChoices(settings, settings?.selected);
+  const defaults = providers.filter(
+    (provider) => settings?.defaults?.[provider.id],
+  );
   const detail = providers.find((provider) => provider.id === details);
 
   return (
@@ -357,23 +367,27 @@ export function Models() {
           </ProviderMenu>
         </Card>
       </Group>
-      {choices.length > 0 && (
-        <Group label="Task models">
+      {defaults.length > 0 && (
+        <Group label="Default models">
           <Card>
-            <Row
-              title="Default model"
-              description="Used for new chats. Existing chats keep their model."
-            >
-              <ModelPicker
-                label="Model for new chats"
-                catalog={settings}
-                value={settings?.selected}
-                disabled={busy}
-                onChange={(model) =>
-                  void act(() => window.supahelp.setDefaultModel(model))
-                }
-              />
-            </Row>
+            {defaults.map(({ id }) => (
+              <Row
+                key={id}
+                title={names[id]}
+                description="Default for this provider"
+              >
+                <ModelPicker
+                  label={`Default ${names[id]} model`}
+                  catalog={settings}
+                  provider={id}
+                  value={settings?.defaults[id]}
+                  disabled={busy}
+                  onChange={(model) =>
+                    void act(() => window.supahelp.setDefaultModel(model))
+                  }
+                />
+              </Row>
+            ))}
           </Card>
         </Group>
       )}

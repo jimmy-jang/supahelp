@@ -2,7 +2,10 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { ModelSelection, ProviderId } from '../../contracts/chat';
 
-type ModelPreferences = { selected?: ModelSelection; codexExecutable?: string };
+export type ModelPreferences = {
+  defaults: Partial<Record<ProviderId, ModelSelection>>;
+  codexExecutable?: string;
+};
 
 export function isProvider(value: unknown): value is ProviderId {
   return value === 'claude' || value === 'chatgpt';
@@ -23,14 +26,27 @@ export async function readModelPreferences(
 ): Promise<ModelPreferences> {
   try {
     const value = JSON.parse(await readFile(file, 'utf8'));
+    const defaults: ModelPreferences['defaults'] = {};
+    const legacy = value.selected;
+    if (isModelSelection(legacy) && legacy.model !== 'default')
+      defaults[legacy.provider] = legacy;
+    for (const provider of ['claude', 'chatgpt'] as const) {
+      const selection = value.defaults?.[provider];
+      if (
+        isModelSelection(selection) &&
+        selection.provider === provider &&
+        selection.model !== 'default'
+      )
+        defaults[provider] = selection;
+    }
     return {
-      ...(isModelSelection(value.selected) ? { selected: value.selected } : {}),
+      defaults,
       ...(typeof value.codexExecutable === 'string'
         ? { codexExecutable: value.codexExecutable }
         : {}),
     };
   } catch {
-    return {};
+    return { defaults: {} };
   }
 }
 

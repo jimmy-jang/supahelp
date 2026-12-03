@@ -21,6 +21,7 @@ export type CodexModel = {
   model: string;
   displayName: string;
   hidden: boolean;
+  isDefault?: boolean;
   supportedReasoningEfforts?: { reasoningEffort: string }[];
 };
 

@@ -629,7 +629,7 @@ app.whenReady().then(async () => {
     );
     assert.equal(
       await evaluate(
-        `!!document.querySelector('select[aria-label="Model for new chats"]')`,
+        `!!document.querySelector('select[aria-label="Default Claude model"], select[aria-label="Default ChatGPT model"]')`,
       ),
       false,
     );
@@ -869,6 +869,10 @@ app.whenReady().then(async () => {
             efforts: ['medium', 'high'],
           },
         ],
+        defaults: {
+          claude: { provider: 'claude', model: 'sonnet' },
+          chatgpt: { provider: 'chatgpt', model: 'gpt-test' },
+        },
         selected: { provider: 'claude', model: 'sonnet' },
       },
     }));
