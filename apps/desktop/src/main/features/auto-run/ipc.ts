@@ -50,7 +50,6 @@ type Deps = {
     context: ContextStamp,
     from: string,
     to: string,
-    signal: AbortSignal,
   ) => Promise<TeamInsights>;
   openExternal: (url: string) => Promise<void>;
   // Milliseconds of Slack name lookups before the rest show as IDs (tests).
@@ -309,12 +308,11 @@ function handlersFor(deps: Deps) {
       if (!timestamp(from) || !timestamp(to)) throw Error('invalid-input');
       const span = Date.parse(to) - Date.parse(from);
       if (span < 0 || span > MAX_RANGE) throw Error('invalid-input');
-      const signal = deps.cases.operationSignal();
       if (context.context.kind === 'team')
-        return await deps.teamInsights(context, from, to, signal).catch(() => {
+        return await deps.teamInsights(context, from, to).catch(() => {
           throw Error('insights-unavailable');
         });
-      const op = { context, signal };
+      const op = { context, signal: deps.cases.operationSignal() };
       return insights(await deps.cases.insightEvents(op), from, to);
     },
     get: () => snapshot(),

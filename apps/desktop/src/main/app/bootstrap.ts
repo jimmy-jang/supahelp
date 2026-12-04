@@ -1027,11 +1027,12 @@ export async function startApplication() {
               guard: () => accounts.assertCurrentContext(context),
             }),
         },
-        teamInsights: async (_context, from, to, signal) => {
+        teamInsights: async (context, from, to) => {
           const sync = await foregroundSync(context);
+          // Activating sync can invalidate local case operations during this read.
           return sync.onlineFor(context, (t, w, s) => {
             if (!t.insights) throw Error('sync-disabled');
-            return t.insights(w, from, to, AbortSignal.any([s, signal]));
+            return t.insights(w, from, to, s);
           });
         },
         openExternal: (url) => shell.openExternal(url),
