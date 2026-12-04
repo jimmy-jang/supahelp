@@ -195,6 +195,30 @@ test('search uses current accessible saved content, survives restart and recheck
     new Set(choiceResult.matches.map(({ id }) => id)),
     new Set([p.id, duplicate.id]),
   );
+  const offers = [];
+  const picking = playbookAgent(
+    books,
+    [],
+    op,
+    undefined,
+    false,
+    (kind, records) => offers.push({ kind, records }),
+  );
+  await picking.call('lookup_saved_work', {
+    kind: 'playbook_title',
+    query: 'Invoice retry',
+  });
+  assert.equal(offers.length, 0);
+  await picking.call('lookup_saved_work', {
+    kind: 'playbook_title',
+    query: 'Invoice retry',
+    choose: true,
+  });
+  assert.equal(offers.length, 1);
+  assert.deepEqual(
+    new Set(offers[0].records.map(({ id }) => id)),
+    new Set([p.id, duplicate.id]),
+  );
   books.remove(duplicate.id, books.read(duplicate.id, op).version, op);
   const response = await agent.call('search_saved_work', { query: 'invoice' });
   assert.equal(response.isError, undefined);

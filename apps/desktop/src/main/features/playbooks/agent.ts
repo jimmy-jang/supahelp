@@ -12,16 +12,21 @@ export function playbookAgent(
   chat?: Parameters<typeof playbookChatTools>[2],
   // An Auto run keeps going when the window closes (cancelPending).
   background = false,
+  offerRecords?: (
+    kind: string,
+    matches: { id: string; title: string; number?: number }[],
+  ) => void,
 ): AgentTools | undefined {
   const management = chat && playbookChatTools(books, op, chat);
   const tools: AgentTools['tools'] = [
     {
       name: 'lookup_saved_work',
       description:
-        'Look up an exact Supahelp case number (including open cases), external ticket reference with its provider, or published Playbook title in this workspace. Pass only the number, reference, or full title. If several match or overflow is true, show the candidates and ask the user to choose. This never attaches, reads in full, or changes a record.',
+        'Look up an exact Supahelp case number (including open cases), external ticket reference with its provider, or published Playbook title in this workspace. Pass only the number, reference, or full title. For a task that needs one record, pass choose=true to offer matching records when ambiguous. For a list request, omit choose. If results overflow, ask the user to refine. This never attaches, reads in full, or changes a record.',
       inputSchema: {
         type: 'object',
         properties: {
+          choose: { type: 'boolean' },
           kind: { type: 'string', enum: [...LOOKUP_KINDS] },
           query: { type: 'string', maxLength: 2000 },
         },
@@ -81,7 +86,11 @@ export function playbookAgent(
           const kind = LOOKUP_KINDS.find((item) => item === args.kind);
           if (
             Object.keys(args).sort().join(',') !==
-              (lookup ? 'kind,query' : 'query') ||
+              (lookup
+                ? typeof args.choose === 'boolean'
+                  ? 'choose,kind,query'
+                  : 'kind,query'
+                : 'query') ||
             typeof args.query !== 'string' ||
             (lookup && !kind)
           )
@@ -93,6 +102,26 @@ export function playbookAgent(
           const ambiguous =
             'matches' in matches &&
             (matches.matches.length > 1 || matches.overflow);
+          if (
+            args.choose === true &&
+            kind &&
+            'matches' in matches &&
+            matches.matches.length > 1 &&
+            !matches.overflow &&
+            offerRecords
+          ) {
+            current.signal.throwIfAborted();
+            current.guard?.();
+            offerRecords(kind, matches.matches);
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: 'A record picker is shown in chat. Wait for the user’s selection.',
+                },
+              ],
+            };
+          }
           return {
             content: [
               {
