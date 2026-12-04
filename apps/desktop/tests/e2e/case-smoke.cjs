@@ -41,8 +41,8 @@ app.whenReady().then(async () => {
     running = await require(join(tmpdir(), 'supahelp-case-e2e/app.cjs')).boot(
       profile,
       join(
-        root,
-        `out/Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar`,
+        process.env.SUPAHELP_TEST_PACKAGE_DIR ?? join(root, 'out'),
+        `Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar`,
       ),
       executable,
     );
@@ -116,7 +116,51 @@ app.whenReady().then(async () => {
       evaluate('!!window.supahelp && !!document.querySelector("textarea")'),
     );
     await waitFor(async () => !(await state()).maskingRequired);
-    if (restart) {
+    if (process.argv.includes('--customer-lookup')) {
+      const title = 'Customer lookup fixture';
+      const op = {
+        context: running.accounts.snapshot().context,
+        signal: running.cases.operationSignal(),
+      };
+      const caseId = await running.cases.create(
+        { id: 'customer-lookup-fixture', title, messages: [] },
+        op,
+      );
+      await running.cases.setCustomer(caseId, { name: 'Fixture customer' }, op);
+      await openCase(title);
+      const trigger = `document.querySelector('button[title="Look up customer"]')`;
+      await waitFor(() =>
+        evaluate(`${trigger}?.textContent.includes('Fixture customer')`),
+      );
+      assert.equal(running.customerLookup.summaryReads, 1);
+      assert.equal(running.customerLookup.directoryReads, 0);
+
+      running.customerLookup.failNext = true;
+      await evaluate(`${trigger}.click()`);
+      await waitFor(() =>
+        evaluate(
+          `document.querySelector(':popover-open [role="alert"]')?.textContent.includes('Customers could not load.')`,
+        ),
+      );
+      assert.equal(running.customerLookup.directoryReads, 1);
+      assert.equal(
+        await evaluate(`${trigger}.textContent.includes('Fixture customer')`),
+        true,
+      );
+      await evaluate(
+        `document.querySelector(':popover-open [role="alert"] button').click()`,
+      );
+      await waitFor(() =>
+        evaluate(
+          `document.querySelector(':popover-open').textContent.includes('Linked')`,
+        ),
+      );
+      assert.equal(running.customerLookup.directoryReads, 2);
+      assert.equal(running.customerLookup.summaryReads, 1);
+      console.log(
+        'PASS: case opens without reading the directory, and picker Retry preserves the linked customer.',
+      );
+    } else if (restart) {
       const saved = (await state()).cases;
       assert.equal(saved.length, 1);
       assert.equal(saved[0].ownerId, 'local');
@@ -193,7 +237,7 @@ app.whenReady().then(async () => {
         },
       );
       await openCase(slackTitle);
-      assert.equal(await displayedTicket(), slackTitle);
+      assert.equal(await displayedTicket(), '#support');
       assert.equal(
         await evaluate(
           `[...document.querySelectorAll('aside[aria-label^=Case] dt')].some(label => label.textContent.trim() === 'Run')`,
@@ -301,7 +345,7 @@ app.whenReady().then(async () => {
           'document.querySelector(\'button[aria-label="Rename case title"]\')?.textContent.trim()==="Double invoice investigation"',
         ),
       );
-      assert.equal(await displayedTicket(), 'Double invoice investigation');
+      assert.equal(await displayedTicket(), 'ZD #123');
       await showCases('Double invoice investigation');
       await itemAction('Double invoice investigation', 'Remove');
       await waitFor(() => evaluate('!!document.querySelector("dialog[open]")'));
@@ -463,6 +507,13 @@ app.whenReady().then(async () => {
       await waitFor(async () => (await state()).cases[0].entries.length === 1);
       saved = (await state()).cases[0];
       assert.equal(saved.changes.length, 4);
+      assert.equal(
+        await evaluate(
+          'document.querySelector("#case-sec-findings [aria-label^=Edit]")?.parentElement.firstElementChild.textContent',
+        ),
+        'James Lee',
+      );
+
       assert.equal(saved.changes.filter((change) => change.undoneAt).length, 2);
 
       // Capture the clipboard transport to avoid overwriting the user's actual clipboard.
@@ -506,13 +557,20 @@ app.whenReady().then(async () => {
         'document.querySelector("button[aria-label=\\\"Add entry to Summary\\\"]").click()',
       );
       await waitFor(() => evaluate('!!document.querySelector("dialog[open]")'));
-      const fillEntry = (text) =>
+      const fillEntry = (text, label = 'Entry text') =>
         evaluate(
-          `(()=>{const el=document.querySelector('textarea[aria-label="Entry text"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(text)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+          `(()=>{const el=document.querySelector('textarea[aria-label="${label}"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(text)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
         );
       await fillEntry('Alex Example human summary');
-      await evaluate(
-        `(()=>{const el=document.querySelector('input[aria-label="Entry detail"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'Checked supporting context');el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+      assert.equal(
+        await evaluate(
+          'document.querySelector("dialog textarea").getAttribute("aria-label")',
+        ),
+        'Entry text',
+      );
+      assert.equal(
+        await evaluate('document.querySelectorAll("dialog textarea").length'),
+        1,
       );
       await click('Cancel');
       await waitFor(() =>
@@ -607,7 +665,7 @@ app.whenReady().then(async () => {
         (e) => e.section === 'summary',
       );
       assert.equal(humanEntry.onBehalfOf, undefined);
-      assert.equal(humanEntry.detail, 'Checked supporting context');
+      assert.equal(humanEntry.detail, undefined);
       await evaluate(
         `document.querySelector('aside[aria-label^="Case #"] button[title="More"]').click()`,
       );
@@ -619,7 +677,7 @@ app.whenReady().then(async () => {
       await click('Copy as Markdown');
       await waitFor(() =>
         evaluate(
-          'window.__caseMarkdown.includes("Checked supporting context")',
+          'window.__caseMarkdown.includes("Alex Example human summary")',
         ),
       );
       await evaluate(
@@ -756,6 +814,11 @@ app.whenReady().then(async () => {
         true,
       );
       await openLookup('customer');
+      await waitFor(() =>
+        evaluate(
+          `[...document.querySelectorAll(':popover-open button')].some(b=>b.textContent.trim()==='Create customer')`,
+        ),
+      );
       assert.equal(
         await evaluate(
           `!!document.querySelector(':popover-open input[aria-label="Customer name"]')`,
@@ -789,18 +852,86 @@ app.whenReady().then(async () => {
         ),
       );
       await click('Create customer');
+      const customerEmail = ':popover-open input[aria-label="Customer email"]';
+      const setCustomerField = (selector, value) =>
+        evaluate(`(() => {
+          const field = document.querySelector(${JSON.stringify(selector)});
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+      await setCustomerField(customerEmail, 'fixture-customer@example.test');
+      await setCustomerField(
+        ':popover-open input[aria-label="Customer username"]',
+        '@fixture-customer',
+      );
+      const usernameScope =
+        ':popover-open input[placeholder="Your product or Slack / Acme"]';
+      await waitFor(() =>
+        evaluate(`!!document.querySelector(${JSON.stringify(usernameScope)})`),
+      );
+      await setCustomerField(usernameScope, 'Fixture Product');
       await click('Create and link');
       await waitFor(() =>
         evaluate(
           `document.querySelector('button[title="Look up customer"]').textContent.includes('Fixture customer')`,
         ),
       );
+      await openLookup('customer');
+      await waitFor(() =>
+        evaluate(
+          `[...document.querySelectorAll(':popover-open button')].some(b=>b.textContent.trim()==='Create customer')`,
+        ),
+      );
+      await evaluate(`(() => {
+        const field = document.querySelector(${JSON.stringify(customerSearch)});
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Fixture customer');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await click('Create customer');
+      await setCustomerField(customerEmail, 'FIXTURE-CUSTOMER@example.test');
+      await click('Create and link');
+      await waitFor(() =>
+        evaluate(
+          `document.querySelector(':popover-open')?.textContent.includes('Existing customer found')`,
+        ),
+      );
+      await click('Link existing customer');
       const savedCustomers = await evaluate(
         'window.supahelp.getAccount().then(r => window.supahelp.getCustomers(r.value.context))',
       );
+      assert.equal(savedCustomers.value.customers.length, 1);
       assert.equal(savedCustomers.value.customers[0].name, 'Fixture customer');
+      assert.equal(
+        savedCustomers.value.customers[0].username,
+        'fixture-customer',
+      );
+      assert.equal(
+        savedCustomers.value.customers[0].usernameScope,
+        'Fixture Product',
+      );
       assert.equal(savedCustomers.value.links[0].caseId, saved.id);
       assert.equal((await state()).cases[0].customer.confirmed, false);
+      await send('Rename this case to Invoice retry');
+      await waitFor(
+        async () => (await state()).cases[0].title === 'Invoice retry',
+      );
+      await send('Rename this case to Double invoice investigation');
+      await waitFor(
+        async () =>
+          (await state()).cases[0].title === 'Double invoice investigation',
+      );
+      await send('Create and link Chat customer');
+      await waitFor(() =>
+        evaluate(
+          `document.querySelector('button[title="Look up customer"]')?.textContent.includes('Chat customer')`,
+        ),
+      );
+      await send('Link Fixture customer');
+      await waitFor(() =>
+        evaluate(
+          `document.querySelector('button[title="Look up customer"]')?.textContent.includes('Fixture customer')`,
+        ),
+      );
       const caseEdit = (command) =>
         evaluate(
           `window.supahelp.getAccount().then(r=>window.supahelp.editCaseEntry({...${JSON.stringify(command)},caseId:${JSON.stringify(saved.id)},requestId:crypto.randomUUID(),context:r.value.context}))`,
@@ -822,14 +953,34 @@ app.whenReady().then(async () => {
       await evaluate(
         `document.querySelector('button[aria-label="Edit entry ${rows[1]}"]').click()`,
       );
-      await fillEntry('Corrected second row');
+      assert.equal(
+        await evaluate(
+          `document.querySelector('dialog [aria-label="Problem summary"]').value`,
+        ),
+        'Observed: Second row',
+      );
+      assert.equal(
+        await evaluate(
+          `!!document.querySelector('dialog [aria-label="Entry label"]')`,
+        ),
+        false,
+      );
+      await fillEntry('', 'Problem summary');
+      await fillEntry('Corrected second row', 'Problem detail');
       await click('Save entry');
       await waitFor(() => evaluate('!document.querySelector("dialog[open]")'));
       const rowState = (await state()).cases[0].entries;
       assert.equal(rowState.find((e) => e.id === rows[0]).text, 'First row');
+      assert.equal(rowState.find((e) => e.id === rows[1]).text, '');
       assert.equal(
-        rowState.find((e) => e.id === rows[1]).text,
+        rowState.find((e) => e.id === rows[1]).detail,
         'Corrected second row',
+      );
+      assert.equal(
+        await evaluate(
+          `document.querySelector('[aria-label="Edit entry ${rows[1]}"]').parentElement.firstElementChild.textContent`,
+        ),
+        'James Lee',
       );
       for (const entryId of rows) {
         const row = rowState.find((e) => e.id === entryId);

@@ -1,6 +1,6 @@
 // Pure case-document helpers: section order, undoable edits and Markdown.
 // Type-only imports (and .ts paths) so Node's test runner can load this file directly.
-import type { CaseRecord } from '../../../contracts/cases';
+import type { CaseRecord } from '../../../contracts/cases.ts';
 import { shownStatus } from './casesModel.ts';
 import type {
   Case,
@@ -13,7 +13,7 @@ import type {
 
 export const SECTIONS: [SectionKey, string][] = [
   ['summary', 'Summary'],
-  ['customer', 'Customer'],
+  ['customer', 'Customer information'],
   ['problem', 'Problem'],
   ['reproduction', 'Steps to reproduce'],
   ['findings', 'What we know'],
@@ -191,8 +191,12 @@ export function caseMarkdown(
       'Playbook',
       `${extra.playbook} (${d.playbook?.state ?? 'suggested'})`,
     );
-  rows(s.customer);
   field('Updated', d.updated);
+  if (s.customer) {
+    heading('### Customer information');
+    if (s.customer.text) out.push(line(s.customer.text));
+    rows(s.customer);
+  }
 
   if (d.similar.length) {
     heading('## Similar cases');
@@ -231,7 +235,9 @@ export function toCase(
   const sections: CaseDoc['sections'] = {};
   for (const e of r.entries) {
     const s = (sections[e.section] ??= {});
-    const by = e.onBehalfOf ? 'AI' : (e.authorName ?? who(e.authorId));
+    const by = e.onBehalfOf
+      ? who(e.onBehalfOf)
+      : (e.authorName ?? who(e.authorId));
     if (e.kind === 'text') s.text = s.text ? `${s.text}\n${e.text}` : e.text;
     else if (e.kind === 'row') (s.rows ??= []).push([e.label ?? '', e.text]);
     else
@@ -269,7 +275,7 @@ export function toCase(
       },
       issue: r.issue,
       playbook: r.playbookId ? { id: r.playbookId, state: 'used' } : undefined,
-      updated: `${time(r.updatedAt)} · ${r.changes.some((change) => change.undoneAt === r.updatedAt) ? localName : last?.onBehalfOf ? 'AI' : who(last?.by ?? r.ownerId)}`,
+      updated: `${time(r.updatedAt)} · ${r.changes.some((change) => change.undoneAt === r.updatedAt) ? localName : who(last?.onBehalfOf ?? last?.by ?? r.ownerId)}`,
       sync:
         r.workspaceId === 'personal'
           ? 'On this computer'
@@ -293,7 +299,7 @@ export function toCase(
           return {
             changeId: c.id,
             time: time(c.at),
-            text: `${c.onBehalfOf ? 'AI' : (c.byName ?? who(c.by))} · ${v ? sectionTitle(v.section) : ''}: ${did}${v ? ` · ${v.label ? `${v.label}: ` : ''}${v.text}` : ''}`,
+            text: `${c.onBehalfOf ? who(c.onBehalfOf) : (c.byName ?? who(c.by))} · ${v ? sectionTitle(v.section) : ''}: ${did}${v ? ` · ${v.label ? `${v.label}: ` : ''}${v.text || v.detail || ''}` : ''}`,
           };
         }),
       ],

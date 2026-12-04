@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import { CaseStore } from '../src/main/features/cases/store.ts';
 import { CaseService } from '../src/main/features/cases/service.ts';
 import { caseAgent } from '../src/main/features/cases/agent.ts';
+import { ResolveService } from '../src/main/features/cases/resolve.ts';
+import { PlaybookService } from '../src/main/features/playbooks/service.ts';
 import { connectedInstructions } from '../src/main/integrations/connector-agent.ts';
 import { caseEnvironment, caseOperation } from './support/case-environment.mjs';
 
@@ -48,6 +50,48 @@ async function setup(t) {
 }
 const data = (result) => JSON.parse(result.content[0].text);
 
+test('chat lets the user choose the Playbook used for Resolution and reopen a case', async (t) => {
+  const { cases, a, op } = await setup(t);
+  const books = new PlaybookService(cases, cases.store.books, () => {});
+  const book = await books.save(
+    undefined,
+    0,
+    { title: 'Retry', markdown: 'Check retries.' },
+    op(),
+  );
+  const resolve = new ResolveService(cases, books, () => false);
+  let offer;
+  const agent = caseAgent(cases, 'chat-a', op(), {
+    resolve,
+    offer: (draft) => {
+      offer = draft;
+    },
+  });
+  cases.setStatus(a, 'inv', op());
+  await agent.call('read_case', {});
+  const value = {
+    text: 'Added a retry guard.',
+    version: 0,
+    playbookId: book.id,
+  };
+  assert.equal(
+    (await agent.call('save_resolution_draft', value)).isError,
+    true,
+  );
+  assert.equal(offer, undefined);
+  books.publish(book.id, book.version, op());
+  const draft = data(await agent.call('save_resolution_draft', value));
+  assert.equal(draft.playbookId, book.id);
+  assert.equal(cases.read(a, op()).status, 'inv');
+  assert.deepEqual(offer, { id: draft.id, version: draft.version });
+  await resolve.confirm(offer.id, offer.version, op());
+  assert.equal(cases.read(a, op()).playbookId, book.id);
+  assert.deepEqual(data(await agent.call('reopen_case', {})), {
+    reopened: true,
+  });
+  assert.equal(cases.read(a, op()).status, 'inv');
+});
+
 test('case tools target only the main-owned attachment and return committed IDs and versions', async (t) => {
   const s = await setup(t);
   assert.ok(caseAgent(s.cases, 'no-case', s.op()));
@@ -63,6 +107,10 @@ test('case tools target only the main-owned attachment and return committed IDs 
       'add_entry',
       'update_entry',
       'remove_entry',
+      'rename_case',
+      'find_case_customers',
+      'set_case_customer',
+      'undo_case_change',
     ],
   );
   const status = s.agent.tools.find((tool) => tool.name === 'set_case_status');
@@ -97,6 +145,121 @@ test('case tools target only the main-owned attachment and return committed IDs 
   assert.equal(s.updates.length, 3);
   assert.deepEqual(s.cases.read(s.b, s.op()).entries, []);
   assert.deepEqual(s.cases.read(s.a, s.op()).entries, []);
+});
+
+test('chat tools rename the attached case and set its Customer property', async (t) => {
+  const { agent, cases, a, b, op } = await setup(t);
+  const renamed = await agent.call('rename_case', {
+    title: 'Invoice retry for alex@example.test',
+    expectedTitle: 'A',
+  });
+  assert.deepEqual(data(renamed), {
+    title: 'Invoice retry for [EMAIL]',
+    pendingSync: false,
+  });
+  assert.equal(cases.read(a, op()).title, 'Invoice retry for [EMAIL]');
+  assert.equal(
+    (await agent.call('rename_case', { title: 'Stale', expectedTitle: 'A' }))
+      .isError,
+    true,
+  );
+
+  const revision = cases.snapshot().customerRevision;
+  assert.deepEqual(
+    data(
+      await agent.call('set_case_customer', {
+        name: 'Alex',
+        email: 'alex@example.test',
+        username: 'alex',
+        usernameScope: 'Support',
+      }),
+    ),
+    { linked: true },
+  );
+  assert.equal(cases.snapshot().customerRevision, revision + 1);
+  const current = data(
+    await agent.call('find_case_customers', { query: 'alex@example.test' }),
+  );
+  assert.equal(current.linked.name, 'Alex');
+  assert.deepEqual(current.matches, [current.linked]);
+  const match = data(
+    await agent.call('set_case_customer', {
+      name: 'Duplicate',
+      email: 'ALEX@example.test',
+    }),
+  );
+  assert.equal(match.match.id, current.linked.id);
+  assert.equal(cases.snapshot().customerRevision, revision + 1);
+  assert.equal(
+    (
+      await agent.call('set_case_customer', {
+        caseId: b,
+        customerId: current.linked.id,
+      })
+    ).isError,
+    true,
+  );
+  assert.deepEqual(
+    data(
+      await agent.call('set_case_customer', { customerId: current.linked.id }),
+    ),
+    { linked: true },
+  );
+  assert.deepEqual((await cases.customers(op())).links, [
+    { caseId: a, customerId: current.linked.id },
+  ]);
+  assert.equal(cases.read(a, op()).customer.confirmed, false);
+  assert.equal(cases.read(b, op()).title, 'B');
+});
+
+test('chat edits every case note section and can undo a removal', async (t) => {
+  const { agent, a, cases, op } = await setup(t);
+  for (const [section, kind, pill] of [
+    ['summary', 'text'],
+    ['customer', 'text'],
+    ['problem', 'text'],
+    ['reproduction', 'text'],
+    ['findings', 'item', 'Guess'],
+    ['actions', 'item', 'Proposed'],
+    ['questions', 'item', 'Open'],
+    ['next', 'text'],
+  ]) {
+    const value = {
+      section,
+      kind,
+      text: 'Initial text',
+      ...(pill && { pill }),
+    };
+    const added = data(await agent.call('add_entry', value));
+    const edited = data(
+      await agent.call('update_entry', {
+        entryId: added.entryId,
+        version: added.version,
+        value: { ...value, text: 'Revised text' },
+      }),
+    );
+    assert.equal(edited.version, 2);
+    assert.equal(
+      cases.read(a, op()).entries.find((e) => e.id === added.entryId).text,
+      'Revised text',
+    );
+  }
+  const current = data(await agent.call('read_case', {}));
+  const summary = current.entries.find((entry) => entry.section === 'summary');
+  const removed = data(
+    await agent.call('remove_entry', {
+      entryId: summary.id,
+      version: summary.version,
+    }),
+  );
+  assert.deepEqual(
+    data(await agent.call('undo_case_change', { changeId: removed.changeId })),
+    { undone: true, pendingSync: false },
+  );
+  assert.equal(
+    cases.read(a, op()).entries.find((e) => e.id === summary.id).text,
+    'Revised text',
+  );
 });
 
 test('arbitrary targets, actor metadata, system authority and malformed operation keys are rejected', async (t) => {

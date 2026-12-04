@@ -1,3 +1,4 @@
+import type { RequestRef } from '@supahelp/contracts/auto-run';
 import type {
   CaseRecord as StoredCaseRecord,
   EntryValue,
@@ -11,9 +12,45 @@ export type {
   SectionKey,
 } from '@supahelp/contracts/cases';
 
+export const caseEntryKind: Record<SectionKey, EntryValue['kind']> = {
+  summary: 'text',
+  customer: 'text',
+  problem: 'text',
+  reproduction: 'text',
+  findings: 'item',
+  actions: 'item',
+  questions: 'item',
+  next: 'text',
+  resolution: 'row',
+};
+
+export const caseEntryTextOnly = (section: SectionKey) =>
+  section === 'questions' ||
+  (section !== 'problem' && caseEntryKind[section] === 'text');
+
+// A legacy text-only entry can contain a 120-character label and 2,000-character detail.
+export const caseEntryTextLimit = (section: SectionKey) =>
+  caseEntryTextOnly(section) ? 6200 : section === 'problem' ? 4200 : 4000;
+
+export function caseEntryContent(entry: EntryValue): string {
+  const label =
+    entry.section === 'problem' && entry.label === 'Reported'
+      ? undefined
+      : entry.label;
+  const text = label ? `${label}: ${entry.text}` : entry.text;
+  return caseEntryTextOnly(entry.section) && entry.detail
+    ? `${text}\n${entry.detail}`
+    : text;
+}
+
+export const isCaseEntryKind = (section: SectionKey, kind: unknown) =>
+  Object.hasOwn(caseEntryKind, section) &&
+  (kind === caseEntryKind[section] ||
+    (kind === 'row' &&
+      ['customer', 'problem', 'reproduction'].includes(section)));
+
 export type CaseRecord = StoredCaseRecord & {
-  zendeskTicketAvailable?: true;
-  mailSource?: 'gmail' | 'outlook';
+  requestSource?: RequestRef['kind'];
 };
 
 const INVESTIGATING =
@@ -76,6 +113,7 @@ export function latestRunChat(
 
 export type CaseSnapshot = {
   revision: number;
+  customerRevision?: number;
   cases: (CaseRecord & { workflowStatus?: CaseRecord['status'] })[];
   maskingRequired?: boolean;
 };
@@ -109,16 +147,14 @@ export type CaseAssignment = {
   context: import('./accounts.ts').ContextStamp;
 };
 
-export type Customer = { id: string; name: string; reference?: string };
-export type CaseCustomerSelection =
-  | { customerId: string }
-  | { name: string; reference?: string };
+export type {
+  CaseCustomerSelection,
+  Customer,
+  CustomerDirectory,
+  CustomerSave,
+} from '@supahelp/contracts/cases';
 export type CaseRequester = {
   source: 'zendesk' | 'slack' | 'gmail' | 'outlook';
   name?: string;
   profileAvailable?: true;
-};
-export type CustomerDirectory = {
-  customers: Customer[];
-  links: { caseId: string; customerId: string }[];
 };

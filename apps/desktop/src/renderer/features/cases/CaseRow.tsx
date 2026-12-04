@@ -1,8 +1,10 @@
+import { useEffect, useState } from 'react';
 import type { CaseRecord } from '../../../contracts/cases';
 import { Avatar } from '../../components/Avatar';
 import { ConnectionLogo } from '../../components/ConnectionLogo';
 import { Icon } from '../../components/Icon';
 import { SidebarItem, type useItemActions } from '../../layout/Sidebar';
+import { useAccount } from '../accounts/AccountProvider';
 import { bucketOf, caseLine, shownStatus, sourceName } from './casesModel';
 import { StatusPill } from './StatusPill';
 import type { Case } from './types';
@@ -22,7 +24,6 @@ export function CaseRow({
   busy,
   onOpen,
   onAct,
-  onConnectModel,
 }: {
   record: CaseRecord;
   kase?: Case;
@@ -38,39 +39,62 @@ export function CaseRow({
   busy?: boolean;
   onOpen: () => void;
   onAct?: (action: 'run' | 'resume') => void;
-  onConnectModel?: () => void;
 }) {
   const bucket = bucketOf(record);
-  const line = caseLine(record, step);
+  const { snapshot, isCurrent } = useAccount();
+  const { context } = snapshot;
+  const showRequester =
+    context.context.kind === 'personal' &&
+    (bucket === 'new' || bucket === 'queued');
+  const [requester, setRequester] = useState<{
+    context: typeof context;
+    caseId: string;
+    name: string;
+  }>();
+  useEffect(() => {
+    if (!showRequester) return;
+    let active = true;
+    void window.supahelp.getCaseRequester(record.id, context, true).then(
+      (reply) => {
+        if (active && isCurrent(context) && reply.ok && reply.value?.name)
+          setRequester({ context, caseId: record.id, name: reply.value.name });
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [showRequester, record.id, context, isCurrent]);
+  const requesterName =
+    requester?.context === context && requester.caseId === record.id
+      ? requester.name
+      : undefined;
+  const line = caseLine(record, step, requesterName);
   const stop = (action: 'run' | 'resume') => (e: React.MouseEvent) => {
     e.stopPropagation();
     onAct?.(action);
-  };
-  const connect = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    onConnectModel?.();
   };
   const act =
     onAct && bucket === 'new' ? (
       <button
         type="button"
-        aria-label={`${onConnectModel ? 'Connect AI model for' : 'Run'} ${record.title}`}
+        aria-label={`Run ${record.title}`}
         disabled={busy}
         className={`${small} bg-ink text-on-ink`}
-        onClick={onConnectModel ? connect : stop('run')}
+        onClick={stop('run')}
       >
-        {!onConnectModel && <Icon name="bolt" size={14} />}
-        {onConnectModel ? 'Connect AI model' : 'Run'}
+        <Icon name="bolt" size={14} />
+        Run
       </button>
     ) : onAct && bucket === 'resume' ? (
       <button
         type="button"
-        aria-label={`${onConnectModel ? 'Connect AI model for' : 'Resume'} ${record.title}`}
+        aria-label={`Resume ${record.title}`}
         disabled={busy}
         className={`${small} bg-surface text-ink shadow-1`}
-        onClick={onConnectModel ? connect : stop('resume')}
+        onClick={stop('resume')}
       >
-        {onConnectModel ? 'Connect AI model' : 'Resume'}
+        Resume
       </button>
     ) : undefined;
   return (
@@ -100,7 +124,10 @@ export function CaseRow({
               {record.title}
             </button>
             <span className="flex-none text-meta whitespace-nowrap text-ink-3">
-              {[record.customer.name, record.ticket]
+              {[
+                bucket !== 'new' && bucket !== 'queued' && record.customer.name,
+                record.ticket,
+              ]
                 .filter(Boolean)
                 .join(' · ')}
             </span>
@@ -123,9 +150,7 @@ export function CaseRow({
           )}
         </div>
         <div className="flex min-w-0 items-center gap-1.5 text-meta text-ink-2">
-          {bucket === 'new' ? (
-            <span className="text-ink-3">—</span>
-          ) : (
+          {record.ownerId && bucket !== 'new' && (
             <>
               <Avatar name={owner} />
               <span className="truncate">{owner}</span>

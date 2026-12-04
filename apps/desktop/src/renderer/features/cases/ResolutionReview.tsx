@@ -1,4 +1,4 @@
-import type { Conversation } from '../../../contracts/chat';
+import { useState } from 'react';
 import type { ResolutionDraft } from '../../../contracts/playbooks';
 import { Button } from '../../components/Button';
 import type { usePlaybooks } from '../playbooks/usePlaybooks';
@@ -7,48 +7,74 @@ import type { Case } from './types';
 export function ResolutionReview({
   kase,
   draft,
-  chat,
+  chatId,
+  offered,
+  canConfirm,
   documents,
 }: {
   kase: Case;
   draft: ResolutionDraft;
-  chat: Conversation;
+  chatId: string;
+  offered: boolean;
+  canConfirm: boolean;
   documents: ReturnType<typeof usePlaybooks>;
 }) {
-  const busy = documents.busy || chat.status !== 'idle';
-  const answer = (cancel: boolean) =>
+  const [reviewing, setReviewing] = useState(false);
+  const expanded = offered || reviewing;
+  const busy = documents.busy;
+  const playbook = documents.playbooks.find(
+    (book) => book.id === draft.playbookId,
+  )?.published;
+  const answer = (cancel: boolean) => {
+    if (busy) return;
     void documents.run('confirmResolve', {
       id: draft.id,
       version: draft.version,
-      chatId: chat.id,
+      chatId,
       cancel,
     });
+  };
   return (
     <section
-      aria-label="Review resolution"
+      aria-label="Resolution draft"
       className="flex flex-col gap-2.5 rounded-card bg-surface px-3.5 py-3 shadow-1"
     >
-      <b>
-        Resolution draft · #{kase.number} {kase.title}
-      </b>
-      <p className="m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words">
-        {draft.text}
-      </p>
+      <h2 className="m-0 text-body font-semibold">Resolution draft</h2>
       <p className="m-0 text-meta text-ink-2">
-        Confirming marks this Supahelp case resolved.
+        Case #{kase.number} · {kase.title}
       </p>
-      {documents.error && (
-        <p role="alert" className="m-0 text-bad">
-          {documents.error}
-        </p>
+      {expanded && (
+        <>
+          <p className="m-0 whitespace-pre-wrap break-words select-text">
+            {draft.text}
+          </p>
+          {playbook && (
+            <p className="m-0 text-meta text-ink-2">
+              Playbook used <strong>{playbook.title}</strong>
+            </p>
+          )}
+          <p className="m-0 text-meta text-ink-2">
+            Confirming saves the resolution to the case and marks it resolved.
+          </p>
+        </>
       )}
-      <div className="flex gap-2">
-        <Button disabled={busy} onClick={() => answer(false)}>
-          Confirm Resolve
+      <div className="flex flex-wrap gap-2">
+        <Button
+          kind={expanded ? 'ghost' : 'secondary'}
+          aria-expanded={expanded}
+          disabled={busy && expanded}
+          onClick={() => {
+            setReviewing(!expanded);
+            if (offered) answer(true);
+          }}
+        >
+          {expanded ? 'Decide later' : 'Review draft'}
         </Button>
-        <Button kind="secondary" disabled={busy} onClick={() => answer(true)}>
-          Cancel
-        </Button>
+        {expanded && (
+          <Button disabled={busy || !canConfirm} onClick={() => answer(false)}>
+            Confirm Resolve
+          </Button>
+        )}
       </div>
     </section>
   );

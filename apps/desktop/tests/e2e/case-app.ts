@@ -64,6 +64,7 @@ export async function boot(
   });
 
   const accounts = new AccountService({
+    deviceName: 'James Lee',
     access: new LocalAccess(join(profile, 'local-access.enc'), encryption),
     changed: (snapshot) =>
       window.webContents.send('accounts:changed', snapshot),
@@ -181,13 +182,28 @@ export async function boot(
   models.configurePlaybooks(books, chats);
   models.configureResolution(resolve, chats);
   const channels: string[] = [];
+  const customerLookup = {
+    summaryReads: 0,
+    directoryReads: 0,
+    failNext: false,
+  };
   const tracked = {
     handle: (
       channel: string,
       listener: Parameters<typeof ipcMain.handle>[1],
     ) => {
       channels.push(channel);
-      ipcMain.handle(channel, listener);
+      ipcMain.handle(channel, (event, ...args) => {
+        if (channel === 'cases:customers:linked') customerLookup.summaryReads++;
+        if (channel === 'cases:customers:list') {
+          customerLookup.directoryReads++;
+          if (customerLookup.failNext) {
+            customerLookup.failNext = false;
+            return { ok: false, error: 'Fixture directory failure' };
+          }
+        }
+        return listener(event, ...args);
+      });
     },
   };
   registerAccountsIpc(
@@ -286,6 +302,7 @@ export async function boot(
   await window.loadURL(location);
   return {
     window,
+    customerLookup,
     cases,
     chats,
     accounts,

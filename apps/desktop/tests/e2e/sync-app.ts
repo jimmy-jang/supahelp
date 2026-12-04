@@ -4,7 +4,7 @@ import { NotificationDelivery } from '../../src/main/features/notifications/serv
 // Controlled composition of production services + the packaged preload/renderer.
 import { BrowserWindow, ipcMain, nativeImage } from 'electron';
 import { join } from 'node:path';
-import { mkdir } from 'node:fs/promises';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { AccountService } from '../../src/main/features/accounts/service';
 import { AccountApi } from '../../src/main/integrations/account-api';
@@ -24,8 +24,13 @@ import { SyncService } from '../../src/main/features/sync/service';
 import { TeamDocuments } from '../../src/main/features/sync/documents';
 import { registerSyncIpc } from '../../src/main/features/sync/ipc';
 import { teamApi } from '../../src/main/integrations/team-api';
-import type { ChatService } from '../../src/main/features/chat/service';
-import type { ChatModels } from '../../src/main/features/chat/models';
+import { ChatService } from '../../src/main/features/chat/service';
+import { ChatModels } from '../../src/main/features/chat/models';
+import { registerChatIpc } from '../../src/main/features/chat/ipc';
+import { ChatResources } from '../../src/main/platform/chat-resources';
+import { ModelCredentials } from '../../src/main/platform/model-credentials';
+import type { ClaudeCode } from '../../src/main/integrations/claude-code';
+import { Codex } from '../../src/main/integrations/codex';
 export async function boot(
   profile: string,
   packaged: string,
@@ -33,6 +38,7 @@ export async function boot(
   token: string,
   workspaceId: string,
   organizationId: string,
+  executable: string,
 ) {
   await mkdir(profile, { recursive: true });
   const location = pathToFileURL(
@@ -132,24 +138,45 @@ export async function boot(
     read: (b, id) => sync.image(b, id),
     save: (b, id, data) => sync.saveImage(b, id, data),
   };
-  const selection = async () => ({
-    provider: 'claude' as const,
-    model: 'sonnet' as const,
-  });
-  const models = {
-    settings: async () => ({ selected: await selection() }),
-    draftDocument: async (kind: string) => {
-      if (kind !== 'resolution')
-        throw Error('Unexpected controlled draft request.');
-      return { resolution: 'Corrected the duplicate retry.' };
-    },
-    cancelMasking: () => {},
-  } as unknown as ChatModels;
-  const chats = {
-    snapshot: () => ({ chats: [] }),
-    refreshTools: () => {},
-    caseUndone: () => {},
-  } as unknown as ChatService;
+  await chmod(executable, 0o700);
+  const preferences = join(profile, 'models.json');
+  await writeFile(
+    preferences,
+    JSON.stringify({
+      selected: { provider: 'chatgpt', model: 'fixture-model' },
+    }),
+  );
+  const credentials = new ModelCredentials(
+    join(profile, 'model-credentials'),
+    encryption,
+    () => accounts.principal(),
+  );
+  const claude = {
+    status: async () => ({ state: 'missing', model: 'sonnet' }),
+    models: async () => [],
+  } as unknown as ClaudeCode;
+  const models = new ChatModels(
+    preferences,
+    claude,
+    new Codex(join(profile, 'codex'), executable, credentials),
+    undefined,
+    undefined,
+    undefined,
+    accounts,
+    cases,
+    (id, update) => chats.caseUpdated(id, update),
+    credentials,
+  );
+  const chats = new ChatService(models, (s) => publish('chat:changed', s));
+  cases.teamChats = {
+    get: (chatId) => chats.teamCase(chatId),
+    link: (chatId, caseId) => chats.linkTeamCase(chatId, caseId),
+    chats: (caseId) => chats.teamCaseChats(caseId),
+  };
+  const resolve = new ResolveService(cases, books, () => false);
+  models.configurePlaybooks(books, chats);
+  models.configureResolution(resolve, chats);
+  const selection = async () => (await models.settings()).selected;
   const channels: string[] = [];
   const ipc = {
     handle: (name: string, fn: Parameters<typeof ipcMain.handle>[1]) => {
@@ -163,7 +190,7 @@ export async function boot(
     () => window,
     location,
     accounts,
-    async () => 'claude',
+    async () => (await selection()).provider,
     new Set(),
   );
   registerCasesIpc(scoped, () => window, location, cases, chats, selection);
@@ -173,7 +200,7 @@ export async function boot(
     location,
     cases,
     books,
-    new ResolveService(cases, books, () => false),
+    resolve,
     models,
     chats,
     screenshots,
@@ -195,18 +222,29 @@ export async function boot(
     notifications,
   );
   registerSyncIpc(scoped, cases, sync, selection);
-  scoped.handle('chat:list', async () => ({
-    ok: true,
-    value: { revision: 1, chats: [] },
-  }));
-  scoped.handle('chat:projects', async () => ({ ok: true, value: [] }));
-  scoped.handle('chat:discard-attachments', async () => ({ ok: true }));
-  scoped.handle('models:settings', async () => ({
-    ok: true,
-    value: { providers: [], models: [], selected: await selection() },
-  }));
+  registerChatIpc({
+    ipcMain: scoped,
+    getWindow: () => window,
+    location,
+    provider: claude,
+    chats,
+    models,
+    resources: new ChatResources(join(profile, 'projects.json')),
+    choosePaths: async () => [],
+    chooseExecutable: async () => undefined,
+    openInstall: async () => {},
+    openExternal: async () => {},
+  });
   await accounts.refresh();
   await accounts.select({ kind: 'team', workspaceId, organizationId });
+  const modelConnection = await accounts.beginConnection('model:chatgpt');
+  await credentials.set(
+    'chatgpt',
+    'api-key',
+    'controlled-fixture-api-key-only',
+  );
+  accounts.finishConnection('model:chatgpt', modelConnection, true);
+  await accounts.canUseModel('chatgpt', true);
   await window.loadURL(location);
   return {
     window,
@@ -219,6 +257,7 @@ export async function boot(
     screenshots,
     async close() {
       window.destroy();
+      await chats.close();
       await sync.deactivate();
       await accounts.close();
       cases.close();

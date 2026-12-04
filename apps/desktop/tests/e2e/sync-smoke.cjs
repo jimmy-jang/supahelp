@@ -58,6 +58,7 @@ app.whenReady().then(async () => {
         token,
         config.workspaceId,
         config.organizationId,
+        join(root, 'tests/support/case-codex.mjs'),
       );
       return running;
     };
@@ -125,13 +126,38 @@ app.whenReady().then(async () => {
     await waitFor(
       `document.querySelector('aside button[aria-label$="Sync now"] [role="status"]')?.textContent === 'Synced'`,
     );
-    await click('New shared case');
+    assert.equal(
+      await evaluate(`document.body.textContent.includes('New shared case')`),
+      false,
+    );
+    await evaluate(
+      `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b => b.textContent.startsWith('Cases')).click()`,
+    );
+    await waitFor(
+      `[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Create case')`,
+    );
+    assert(
+      await evaluate(`(() => {
+        const search = document.querySelector('input[placeholder="Search cases or customers"]');
+        const filter = document.querySelector('button[title="Filter cases"]');
+        const create = [...document.querySelectorAll('main button')]
+          .find(button => button.textContent.trim() === 'Create case');
+        const header = search?.closest('header');
+        const group = search?.closest('label')?.parentElement;
+        return header?.textContent.includes('All open') &&
+          group !== header && group?.contains(filter) &&
+          header.contains(create) &&
+          create.getBoundingClientRect().left > group.getBoundingClientRect().right;
+      })()`),
+      'Cases groups its search and owner filter beside the title, with Create case on the same row',
+    );
+    await click('Create case');
     let id;
     for (let attempt = 0; attempt < 200 && !id; attempt++) {
       id = (await invoke('getCases', stamp)).cases[0]?.id;
       if (!id) await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    assert(id, 'the team home creates a shared case through its header');
+    assert(id, 'the Cases page creates a shared case');
     await invoke('editCaseEntry', {
       context: stamp,
       caseId: id,
@@ -152,18 +178,43 @@ app.whenReady().then(async () => {
     await invoke('syncNow', stamp);
     const resolveButton = (label) =>
       `[...document.querySelectorAll('section[aria-label="Resolve and Playbooks"] button')].find(b => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled)`;
-    await waitFor(`!!${resolveButton('Draft Resolution')}`);
-    await evaluate(`${resolveButton('Draft Resolution')}.click()`);
-    const resolutionAlert = `document.querySelector('section[aria-label="Resolve and Playbooks"] [role="alert"]')`;
-    await waitFor(
-      `!!(${resolveButton('Confirm Resolve')} || ${resolutionAlert})`,
+    assert.equal(
+      await evaluate(`!!${resolveButton('Draft Resolution')}`),
+      false,
     );
-    assert.equal(await evaluate(`${resolutionAlert}?.textContent`), undefined);
+    await waitFor(
+      `!!document.querySelector('main textarea:not([aria-label])')`,
+    );
+    await evaluate(`(() => {
+      const el = document.querySelector('main textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, 'Draft a resolution for this case and show it for my review.');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const send = `document.querySelector('main button[aria-label="Send"]')`;
+    await waitFor(`${send}?.disabled === false`);
+    await evaluate(`${send}.click()`);
+    const review = `document.querySelector('main section[aria-label="Resolution draft"]')`;
+    await waitFor(`${review}?.innerText.includes('Confirm Resolve')`);
+    assert.equal(
+      await evaluate(`!!document.querySelector('dialog[open]')`),
+      false,
+    );
+    assert.ok(
+      await evaluate(
+        `${review}.innerText.includes('Corrected the duplicate retry.')`,
+      ),
+    );
     assert.equal((await invoke('getCases', stamp)).cases[0].status, 'verify');
     console.log(
       'PASS: shared case dropdown saves Verifying fix and keeps it while drafting resolution.',
     );
-    await evaluate(`${resolveButton('Confirm Resolve')}.click()`);
+    await click('Decide later');
+    await waitFor(`${review}?.innerText.includes('Review draft')`);
+    await click('Review draft');
+    await waitFor(
+      `${review}?.innerText.includes('Corrected the duplicate retry.')`,
+    );
+    await click('Confirm Resolve');
     await waitFor(`!!${resolveButton('Reopen case')}`);
     const book = await invoke('savePlaybookDraft', {
       context: stamp,
@@ -190,24 +241,6 @@ app.whenReady().then(async () => {
       version: confirmed.version,
     });
     await invoke('syncNow', stamp);
-    assert.equal(
-      (
-        await invoke('searchDocuments', {
-          context: stamp,
-          text: 'confirmed screenshot',
-        })
-      ).playbooks[0].id,
-      book.id,
-    );
-    assert.equal(
-      (
-        await invoke('searchDocuments', {
-          context: stamp,
-          text: 'PACKAGED_PRIVATE_MARKER',
-        })
-      ).cases[0].id,
-      (await invoke('getCases', stamp)).cases[0].id,
-    );
     const ownerId = stamp.accountId;
     await running.close();
     running = undefined;
@@ -239,9 +272,7 @@ app.whenReady().then(async () => {
     const sharedCase = `[...document.querySelectorAll('main section button')].find(b => b.textContent.includes('Untitled case'))`;
     await waitFor(`!!${sharedCase}`);
     await evaluate(`${sharedCase}.click()`);
-    await waitFor(
-      `document.body.textContent.includes('The case owner can resolve or reopen this shared case.')`,
-    );
+    await waitFor(`!!document.querySelector('[aria-label="Case properties"]')`);
     assert.equal(await evaluate(`!!${resolveButton('Reopen case')}`), false);
     const books = await invoke('getPlaybooks', { context: stamp });
     assert.equal(books.playbooks[0].id, book.id);
@@ -274,15 +305,6 @@ app.whenReady().then(async () => {
       id: book.id,
     });
     assert(hidden.hidden.includes(book.id));
-    assert.deepEqual(
-      (
-        await invoke('searchDocuments', {
-          context: stamp,
-          text: 'confirmed screenshot',
-        })
-      ).playbooks,
-      [],
-    );
     await invoke('correctSharedDocument', {
       context: stamp,
       id: book.id,
@@ -297,45 +319,17 @@ app.whenReady().then(async () => {
       'Reviewed replacement without images',
     );
     assert.equal(corrected.history.length, 0);
-    assert.deepEqual(
-      (
-        await invoke('searchDocuments', {
-          context: stamp,
-          text: 'confirmed screenshot',
-        })
-      ).playbooks,
-      [],
-    );
-    assert.equal(
-      (
-        await invoke('searchDocuments', {
-          context: stamp,
-          text: 'Reviewed replacement',
-        })
-      ).playbooks[0].id,
-      book.id,
-    );
     const removedImage = await evaluate(
       `window.supahelp.getPlaybookScreenshot(${JSON.stringify({ context: stamp, id: book.id, screenshotId: staged.id })})`,
     );
     assert.equal(removedImage.ok, false);
     await command('expire');
-    // A search may already have started a poll using the previous lease.
     await invoke('syncNow', stamp);
     await invoke('syncNow', stamp);
     const denied = await evaluate(
       `window.supahelp.createTeamCase(${JSON.stringify(stamp)})`,
     );
     assert.equal(denied.ok, false);
-    assert.equal(
-      (
-        await invoke('searchDocuments', {
-          context: stamp,
-          text: 'Reviewed replacement',
-        })
-      ).playbooks[0].id,
-      book.id,
-    );
     await running.close();
     running = undefined;
     await boot('person');

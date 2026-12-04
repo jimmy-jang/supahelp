@@ -1,3 +1,7 @@
+import {
+  caseEntryTextLimit,
+  isCaseEntryKind,
+} from '../../../contracts/cases.ts';
 import { normalizeLookup } from '../playbooks/search-index.ts';
 import { randomUUID } from 'node:crypto';
 import {
@@ -17,18 +21,25 @@ import type {
   Customer,
   CaseRequester,
   CustomerDirectory,
+  CustomerSave,
   EntryValue,
   SectionKey,
 } from '../../../contracts/cases';
 import type { ModelSelection } from '../../../contracts/chat';
-import { checkedTitle } from '../../../contracts/titles.ts';
+import { checkedTitle, type TitleEdit } from '../../../contracts/titles.ts';
 import type { Encryption } from '../../platform/auth-store';
 import {
   maskCasePatterns,
   maskForTeam,
   type CaseMaskingField,
 } from './masking.ts';
-import { isManualCaseStatus } from '@supahelp/contracts/cases';
+import {
+  checkedCustomerSelection,
+  customerEmailKey,
+  customerUsernameKey,
+  isManualCaseStatus,
+  type CustomerInput,
+} from '@supahelp/contracts/cases';
 import { liveStatus, type LiveInputs } from './status.ts';
 import { PERSONAL, type CaseRows, type CaseStore } from './store.ts';
 
@@ -37,17 +48,6 @@ export const LOCAL_PERSON = 'local';
 export const CHANGED_SINCE = 'Changed since. Edit it instead.';
 // A source item the server would not store as it was.
 const UNSTORED = 'This request could not be stored. Open it in the source.';
-const KIND: Record<SectionKey, EntryValue['kind']> = {
-  summary: 'text',
-  customer: 'row',
-  problem: 'row',
-  reproduction: 'row',
-  findings: 'item',
-  actions: 'item',
-  questions: 'item',
-  next: 'text',
-  resolution: 'row',
-};
 const PILLS = {
   findings: ['Confirmed', 'Ruled out', 'Guess'],
   actions: ['Proposed'],
@@ -62,10 +62,38 @@ export type CaseOperation = {
   signal: AbortSignal;
   guard?: () => void;
   committed?: (update: CaseUpdate) => void;
+  undone?: (caseId: string, changeId: string) => void;
   // A team Auto run's writes: the owner revision the run started with (T20).
   runOwnerRevision?: number;
 };
-type RequesterDetails = { name?: string; zendeskUserId?: number };
+type RequesterDetails = {
+  name?: string;
+  email?: string;
+  zendeskUserId?: number;
+  slackUserId?: string;
+};
+
+function sourceCustomer(
+  ref: RequestRef,
+  requester: RequesterDetails | undefined,
+): CustomerInput | undefined {
+  const name = requester?.name;
+  if (!name) return;
+  if (ref.kind === 'zendesk' && requester.zendeskUserId)
+    return {
+      name,
+      username: String(requester.zendeskUserId),
+      usernameScope: `Zendesk / ${ref.subdomain}`,
+    };
+  if (ref.kind === 'slack' && requester.slackUserId)
+    return {
+      name,
+      username: requester.slackUserId,
+      usernameScope: `Slack / ${ref.team}`,
+    };
+  if ((ref.kind === 'gmail' || ref.kind === 'outlook') && requester.email)
+    return { name, email: requester.email };
+}
 
 export type CaseEnvironment = {
   context(): ContextStamp;
@@ -112,6 +140,12 @@ function maskedHandoff(value: Handoff, masking = maskCasePatterns): Handoff {
   };
 }
 
+type RunUpdate = {
+  handoff?: Handoff;
+  log?: RunLogItem[];
+  titleEdit?: TitleEdit;
+};
+
 export function checkedCaseEntry(input: unknown): EntryValue {
   if (
     !input ||
@@ -122,8 +156,7 @@ export function checkedCaseEntry(input: unknown): EntryValue {
     throw Error('invalid-entry');
   const v = input as Record<string, unknown>,
     section = v.section as SectionKey;
-  if (!Object.hasOwn(KIND, section) || v.kind !== KIND[section])
-    throw Error('invalid-entry');
+  if (!isCaseEntryKind(section, v.kind)) throw Error('invalid-entry');
   const text = (key: string, max: number, required = false) => {
     const value = v[key];
     if (value === undefined && !required) return undefined;
@@ -135,14 +168,23 @@ export function checkedCaseEntry(input: unknown): EntryValue {
       throw Error('invalid-entry');
     return value;
   };
+  const kind = v.kind as EntryValue['kind'];
+  const problem = section === 'problem' && kind === 'text';
+  const detail = text('detail', 2000);
+  const summary = text('text', caseEntryTextLimit(section), !problem) ?? '';
   const value: EntryValue = {
     section,
-    kind: KIND[section],
-    label: text('label', 120, KIND[section] === 'row'),
-    text: text('text', 4000, true)!,
-    detail: text('detail', 2000),
-    pill: text('pill', 40, KIND[section] === 'item'),
+    kind,
+    label: text('label', 120, kind === 'row'),
+    text: problem && !summary.trim() ? '' : summary,
+    detail: problem && !detail?.trim() ? undefined : detail,
+    pill:
+      section === 'questions'
+        ? (text('pill', 40) ?? 'Open')
+        : text('pill', 40, kind === 'item'),
   };
+  if (problem && (value.label !== undefined || (!value.text && !value.detail)))
+    throw Error('invalid-entry');
   if (value.kind !== 'item' && value.pill !== undefined)
     throw Error('invalid-entry');
   if (
@@ -250,6 +292,8 @@ export class CaseService {
   private preparation: { current?: Promise<void> } = {};
   private lifetime = new AbortController();
   private pending = new AbortController();
+  private customerWrites: Promise<unknown> = Promise.resolve();
+  private customerRevision = 0;
 
   constructor(
     store: CaseStore,
@@ -335,16 +379,18 @@ export class CaseService {
     if (this.context().context.kind === 'team')
       return {
         revision: this.revision,
+        customerRevision: this.customerRevision,
         cases: (this.team?.sync.cases() ?? []).map((c) => {
-          const ref = parseRequestKey(c.requestKey);
-          const record = this.withChats(c);
-          if (ref?.kind === 'gmail' || ref?.kind === 'outlook')
-            record.mailSource = ref.kind;
-          return shown(record);
+          const source = parseRequestKey(c.requestKey)?.kind;
+          return shown({
+            ...this.withChats(c),
+            ...(source ? { requestSource: source } : {}),
+          });
         }),
       };
     return {
       revision: this.revision,
+      customerRevision: this.customerRevision,
       cases: this.store
         .cases()
         .filter(
@@ -439,9 +485,11 @@ export class CaseService {
     op: CaseOperation,
   ): Promise<{ caseId?: string; created: boolean }> {
     const { requestKey } = request;
-    if (!parseRequestKey(requestKey)) throw Error('invalid-entry');
+    const ref = parseRequestKey(requestKey);
+    if (!ref) throw Error('invalid-entry');
     const at = new Date(request.receivedAt).toISOString();
-    if (op.context.context.kind === 'team') return this.teamIntake(request, op);
+    if (op.context.context.kind === 'team')
+      return this.teamIntake(request, ref, op);
     await this.prepare(op);
     const [title, ticket, text] = await this.mask(
       [
@@ -452,24 +500,67 @@ export class CaseService {
       op,
     );
     this.guard(op);
-    const id = randomUUID();
-    const created = this.store.insertRequestCase({
-      id,
-      // Cut after masking, so no half of a private value is kept.
-      title:
-        title.text.replace(/\s+/g, ' ').trim().slice(0, 120) || 'Untitled case',
-      ticket: ticket.text,
-      requestKey,
-      text: text.text.slice(0, 4000),
-      at,
+    const existing = this.store.caseIdForRequest(requestKey);
+    if (existing) return { caseId: existing, created: false };
+    const requester = await this.readRequester(ref, op);
+    const customer = sourceCustomer(ref, requester);
+    const result = await this.serializeCustomerWrite(async () => {
+      this.guard(op);
+      const existing = this.store.caseIdForRequest(requestKey);
+      if (existing) return { caseId: existing, created: false };
+      const caseId = randomUUID();
+      let linked: { id: string; encrypted?: Buffer } | undefined;
+      let cachedRequester: Buffer | undefined;
+      if (requester) {
+        try {
+          if (customer) linked = await this.prepareCustomer(customer, op);
+          cachedRequester = await this.encryptCustomerValue(
+            `\n${JSON.stringify(requester)}`,
+          );
+        } catch (error) {
+          if (
+            !(error instanceof Error) ||
+            ![
+              'customer-storage-unavailable',
+              'customer-identity-conflict',
+            ].includes(error.message)
+          )
+            throw error;
+        }
+      }
+      this.guard(op);
+      const inserted = this.store.transaction(() => {
+        const created = this.store.insertRequestCase({
+          id: caseId,
+          // Cut after masking, so no half of a private value is kept.
+          title:
+            title.text.replace(/\s+/g, ' ').trim().slice(0, 120) ||
+            'Untitled case',
+          ticket: ticket.text,
+          requestKey,
+          text: text.text.slice(0, 4000),
+          at,
+        });
+        if (!created)
+          return {
+            caseId: this.store.caseIdForRequest(requestKey)!,
+            created: false,
+          };
+        if (linked) this.writeCustomerLink(caseId, linked);
+        if (cachedRequester)
+          this.store
+            .customerDb()
+            .prepare(
+              'INSERT INTO case_requesters (case_id, encrypted) VALUES (?, ?)',
+            )
+            .run(caseId, cachedRequester);
+        return { caseId, created: true };
+      });
+      if (inserted.created && linked) this.customerRevision++;
+      return inserted;
     });
-    if (!created)
-      return {
-        caseId: this.store.caseIdForRequest(requestKey)!,
-        created: false,
-      };
-    this.emit();
-    return { caseId: id, created: true };
+    if (result.created) this.emit();
+    return result;
   }
 
   /**
@@ -485,6 +576,7 @@ export class CaseService {
       text: string;
       receivedAt: string;
     },
+    ref: RequestRef,
     op: CaseOperation,
   ) {
     this.guard(op);
@@ -498,11 +590,17 @@ export class CaseService {
       ],
       op,
     );
-    const send = (fields: {
-      title: string;
-      ticket: string;
-      requestText: string;
-    }) => {
+    const customer = sourceCustomer(ref, await this.readRequester(ref, op));
+    if (customer)
+      customer.name = maskForTeam(customer.name).slice(0, 120).toWellFormed();
+    const send = (
+      fields: {
+        title: string;
+        ticket: string;
+        requestText: string;
+      },
+      sourceCustomer?: CustomerInput,
+    ) => {
       team.guard(op, true);
       return team.sync.sendNow(op.context, 'create-case', randomUUID(), {
         requestKey: request.requestKey,
@@ -517,13 +615,21 @@ export class CaseService {
         ticket: fields.ticket.slice(0, 200).toWellFormed(),
         requestText: fields.requestText.slice(0, 4000).toWellFormed(),
         receivedAt: new Date(request.receivedAt).toISOString(),
+        ...(sourceCustomer && { sourceCustomer }),
         base: 0,
         generation: 1,
       });
     };
+    const sendCompatible = (fields: Parameters<typeof send>[0]) =>
+      send(fields, customer).catch((error) => {
+        // Older servers may not accept a structured customer on intake yet.
+        if (!customer || (error as { code?: unknown }).code !== 'invalid-input')
+          throw error;
+        return send(fields);
+      });
     let receipt;
     try {
-      receipt = await send({
+      receipt = await sendCompatible({
         title: title.text,
         ticket: ticket.text,
         requestText: text.text,
@@ -531,7 +637,7 @@ export class CaseService {
     } catch (error) {
       if ((error as { code?: unknown }).code !== 'invalid-input') throw error;
       // Something masking missed; this placeholder keeps the source moving.
-      receipt = await send({
+      receipt = await sendCompatible({
         title: UNSTORED,
         ticket: UNSTORED,
         requestText: UNSTORED,
@@ -773,19 +879,20 @@ export class CaseService {
     caseId: string,
     status: 'running' | 'resume' | 'handoff' | 'queued',
     op: CaseOperation,
-    extra: { handoff?: Handoff; log?: RunLogItem[] } = {},
+    extra: RunUpdate = {},
   ): Promise<boolean> {
     if (op.context.context.kind === 'team')
       return this.teamRunStatus(caseId, status, op, extra);
     this.authorize(caseId, op);
-    const { handoff, log } = await this.cleanRun(extra, op, 200);
+    const { handoff, log, titleEdit } = await this.cleanRun(extra, op, 200);
     // Check again: masking yields, and a person may have acted meanwhile.
     this.authorize(caseId, op);
     // Migrate outside the transaction below.
     this.store.preparePlaybooks();
     const at = this.now();
     const applied = this.store.transaction(() => {
-      const current = this.store.case(caseId)!.status;
+      const record = this.store.case(caseId)!;
+      const current = record.status;
       if (
         status === 'queued'
           ? current !== 'resume'
@@ -794,6 +901,13 @@ export class CaseService {
             : current !== 'queued' && current !== 'running'
       )
         return false;
+      if (
+        status === 'handoff' &&
+        current === 'running' &&
+        titleEdit?.expectedTitle === record.title &&
+        titleEdit.title !== record.title
+      )
+        this.store.renameCase(caseId, record.title, titleEdit.title, at);
       this.store.setStatus(
         caseId,
         status,
@@ -822,7 +936,7 @@ export class CaseService {
 
   // Masked and cut back to the stored limits: masking can lengthen a string.
   private async cleanRun(
-    extra: { handoff?: Handoff; log?: RunLogItem[] },
+    extra: RunUpdate,
     op: CaseOperation,
     deviceMax: number,
   ) {
@@ -854,7 +968,12 @@ export class CaseService {
           ...(device ? { device: await clean(device, deviceMax) } : {}),
         })),
       ));
-    return { handoff, log };
+    const title = extra.titleEdit
+      ? (await clean(extra.titleEdit.title, 120)).trim()
+      : '';
+    const titleEdit =
+      title && extra.titleEdit ? { ...extra.titleEdit, title } : undefined;
+    return { handoff, log, titleEdit };
   }
 
   // Team runs on this install: the status this install last wrote, so a
@@ -872,7 +991,7 @@ export class CaseService {
     caseId: string,
     status: 'running' | 'resume' | 'handoff' | 'queued',
     op: CaseOperation,
-    extra: { handoff?: Handoff; log?: RunLogItem[] },
+    extra: RunUpdate,
   ) {
     const team = this.team!;
     const device = this.device;
@@ -924,11 +1043,20 @@ export class CaseService {
     }
     const expected = this.written.get(caseId) ?? c.status;
     if (expected !== 'queued' && expected !== 'running') return false;
-    const { handoff, log } = await this.cleanRun(extra, op, 120);
+    const { handoff, log, titleEdit } = await this.cleanRun(extra, op, 120);
     // Masking yields: a synced change of owner wins.
     const now = this.read(caseId, op);
     if (!here(now) || now.ownerRevision !== c.ownerRevision) return false;
     team.guard(op, true);
+    // The server checks the title operation against the current document version.
+    if (
+      status === 'handoff' &&
+      expected === 'running' &&
+      now.status === expected &&
+      titleEdit?.expectedTitle === now.title &&
+      titleEdit.title !== now.title
+    )
+      team.sync.queue('title', caseId, { title: titleEdit.title });
     team.sync.queue('run-status', caseId, {
       status,
       expectedStatus: expected,
@@ -1195,8 +1323,7 @@ export class CaseService {
           !value ||
           typeof value !== 'object' ||
           Object.keys(value).some((key) => !VALUE_KEYS.includes(key)) ||
-          !Object.hasOwn(KIND, value.section) ||
-          value.kind !== KIND[value.section] ||
+          !isCaseEntryKind(value.section, value.kind) ||
           typeof value.text !== 'string' ||
           ['label', 'detail', 'pill'].some(
             (key) =>
@@ -1355,23 +1482,52 @@ export class CaseService {
     return this.store.caseForChat(chatId);
   }
 
-  async customers(op: CaseOperation): Promise<CustomerDirectory> {
+  async customers(
+    op: CaseOperation,
+    caseId?: string,
+    linkedOnly = false,
+  ): Promise<CustomerDirectory> {
     this.guard(op);
-    if (op.context.context.kind !== 'personal')
-      throw Error('customer-personal-only');
+    if (op.context.context.kind === 'team') {
+      if (!caseId || !this.team) throw Error('team-customers-unavailable');
+      this.team.read(caseId, op);
+      return this.team.sync.onlineFor(
+        op.context,
+        (transport, workspace, signal) => {
+          this.guard(op);
+          if (!transport.customers) throw Error('team-customers-unavailable');
+          return transport.customers(
+            workspace,
+            caseId,
+            AbortSignal.any([signal, op.signal]),
+            linkedOnly,
+          );
+        },
+      );
+    }
+    if (linkedOnly && !caseId) throw Error('unknown-case');
+    await this.prepare(op);
+    this.guard(op);
     const db = this.store.customerDb();
-    const records = db.prepare('SELECT id, encrypted FROM customers').all();
     const links = db
       .prepare(
         `SELECT l.case_id AS caseId, l.customer_id AS customerId
          FROM case_customers l JOIN cases c ON c.id = l.case_id
-         WHERE c.workspace_id = ? AND c.owner_id = ? AND c.deleted_at IS NULL`,
+         WHERE c.workspace_id = ? AND c.owner_id = ? AND c.deleted_at IS NULL
+         ${linkedOnly ? 'AND l.case_id = ?' : ''}`,
       )
-      .all(PERSONAL, LOCAL_PERSON)
+      .all(PERSONAL, LOCAL_PERSON, ...(linkedOnly ? [caseId!] : []))
       .map((link) => ({
         caseId: String(link.caseId),
         customerId: String(link.customerId),
       }));
+    const records = linkedOnly
+      ? links.flatMap(({ customerId }) =>
+          db
+            .prepare('SELECT id, encrypted FROM customers WHERE id = ?')
+            .all(customerId),
+        )
+      : db.prepare('SELECT id, encrypted FROM customers ORDER BY rowid').all();
     const customers: Customer[] = [];
     for (const row of records) {
       const encrypted = Buffer.from(row.encrypted as Uint8Array);
@@ -1384,66 +1540,112 @@ export class CaseService {
     return { customers, links };
   }
 
-  async setCustomer(caseId: string, input: unknown, op: CaseOperation) {
-    if (op.context.context.kind !== 'personal')
-      throw Error('customer-personal-only');
-    if (!input || typeof input !== 'object' || Array.isArray(input))
-      throw Error('invalid-customer');
-    const { customerId, name, reference } = input as Record<string, unknown>;
-    const keys = Object.keys(input);
-    const selecting = keys.length === 1 && keys[0] === 'customerId';
-    let encrypted: Buffer | undefined;
-    let id: string;
-    await this.prepare(op);
-    this.authorize(caseId, op);
-    if (selecting) {
-      if (
-        typeof customerId !== 'string' ||
-        !/^[a-zA-Z0-9-]{1,100}$/.test(customerId)
-      )
-        throw Error('invalid-customer');
-      id = customerId;
+  async setCustomer(
+    caseId: string,
+    input: unknown,
+    op: CaseOperation,
+  ): Promise<CustomerSave> {
+    const selection = checkedCustomerSelection(input);
+    let saved: CustomerSave;
+    if (op.context.context.kind === 'team') {
+      if (!this.team) throw Error('team-customers-unavailable');
+      this.team.guard(op, true);
+      this.team.read(caseId, op);
+      saved = await this.team.sync.onlineFor(
+        op.context,
+        (transport, workspace, signal) => {
+          this.guard(op);
+          if (!transport.saveCustomer)
+            throw Error('team-customers-unavailable');
+          return transport.saveCustomer(
+            workspace,
+            caseId,
+            selection,
+            AbortSignal.any([signal, op.signal]),
+          );
+        },
+      );
     } else {
-      if (
-        keys.some((key) => key !== 'name' && key !== 'reference') ||
-        typeof name !== 'string' ||
-        !name.trim() ||
-        name.length > 120 ||
-        /[\r\n]/.test(name) ||
-        (reference !== undefined &&
-          (typeof reference !== 'string' ||
-            reference.length > 120 ||
-            /[\r\n]/.test(reference)))
-      )
-        throw Error('invalid-customer');
-      id = randomUUID();
-      encrypted = await this.encryptCustomerValue({
-        name: name.trim(),
-        reference: reference?.trim() || undefined,
+      await this.prepare(op);
+      saved = await this.serializeCustomerWrite(async () => {
+        this.authorize(caseId, op);
+        const customer =
+          'customerId' in selection
+            ? { id: selection.customerId }
+            : await this.prepareCustomer(selection, op);
+        this.authorize(caseId, op);
+        if (customer.match) return { match: customer.match };
+        this.store.transaction(() => this.writeCustomerLink(caseId, customer));
+        return { linked: true };
       });
     }
-    this.authorize(caseId, op);
+    if ('linked' in saved) {
+      this.customerRevision++;
+      this.emit();
+    }
+    return saved;
+  }
+
+  // Secure storage decrypts asynchronously, so serialize matching through the link write.
+  private serializeCustomerWrite<T>(write: () => Promise<T>): Promise<T> {
+    const saved = this.customerWrites.then(write);
+    this.customerWrites = saved.catch(() => {});
+    return saved;
+  }
+
+  private async prepareCustomer(
+    input: CustomerInput,
+    op: CaseOperation,
+  ): Promise<{ id: string; encrypted?: Buffer; match?: Customer }> {
+    const email = customerEmailKey(input.email ?? input.reference);
+    const username = customerUsernameKey(input);
+    if (email || username) {
+      const { customers } = await this.customers(op);
+      const matches = customers.filter(
+        (customer) =>
+          (email &&
+            customerEmailKey(customer.email ?? customer.reference) === email) ||
+          (username && customerUsernameKey(customer) === username),
+      );
+      // Legacy records could only store an email in Reference. Reuse the oldest
+      // exact match while keeping every existing association in place.
+      if (
+        matches.length > 1 &&
+        matches.some((customer) => customer.email || customer.username)
+      )
+        throw Error('customer-identity-conflict');
+      if (matches[0]) return { id: matches[0].id, match: matches[0] };
+    }
+    return {
+      id: randomUUID(),
+      encrypted: await this.encryptCustomerValue(input),
+    };
+  }
+
+  private writeCustomerLink(
+    caseId: string,
+    { id, encrypted }: { id: string; encrypted?: Buffer },
+  ) {
     const db = this.store.customerDb();
-    this.store.transaction(() => {
-      if (encrypted)
-        db.prepare('INSERT INTO customers (id, encrypted) VALUES (?, ?)').run(
-          id,
-          encrypted,
-        );
-      else if (!db.prepare('SELECT 1 FROM customers WHERE id = ?').get(id))
-        throw Error('unknown-customer');
-      db.prepare(`
-        INSERT INTO case_customers (case_id, customer_id) VALUES (?, ?)
-        ON CONFLICT (case_id) DO UPDATE SET customer_id = excluded.customer_id
-      `).run(caseId, id);
-    });
+    if (encrypted)
+      db.prepare('INSERT INTO customers (id, encrypted) VALUES (?, ?)').run(
+        id,
+        encrypted,
+      );
+    else if (!db.prepare('SELECT 1 FROM customers WHERE id = ?').get(id))
+      throw Error('unknown-customer');
+    db.prepare(`
+      INSERT INTO case_customers (case_id, customer_id) VALUES (?, ?)
+      ON CONFLICT (case_id) DO UPDATE SET customer_id = excluded.customer_id
+    `).run(caseId, id);
   }
 
   async requester(
     caseId: string,
     op: CaseOperation,
+    cachedOnly = false,
   ): Promise<CaseRequester | undefined> {
-    const details = await this.requesterDetails(caseId, op);
+    const details = await this.requesterDetails(caseId, op, cachedOnly);
     if (!details) return;
     return {
       source: details.ref.kind,
@@ -1459,8 +1661,13 @@ export class CaseService {
     return `https://${details.ref.subdomain}.zendesk.com/agent/users/${details.zendeskUserId}`;
   }
 
-  private async requesterDetails(caseId: string, op: CaseOperation) {
+  private async requesterDetails(
+    caseId: string,
+    op: CaseOperation,
+    cachedOnly = false,
+  ) {
     const personal = op.context.context.kind === 'personal';
+    if (cachedOnly && !personal) return;
     if (personal) await this.prepare(op);
     const key = this.requestKey(caseId, op);
     const ref = parseRequestKey(key);
@@ -1485,28 +1692,15 @@ export class CaseService {
         const details = JSON.parse(value) as RequesterDetails;
         return { ...details, ref };
       }
-      if (ref.kind === 'slack') return { ref, name: value };
+      if (cachedOnly || ref.kind === 'slack') return { ref, name: value };
       legacyName = value;
     }
+    if (cachedOnly) return;
 
-    let result: RequesterDetails | undefined;
-    try {
-      result = await this.environment.lookupRequester?.(ref, op.signal);
-    } catch {
-      // A disconnected source or a deleted request stays eligible for retry.
-    }
+    const result = await this.readRequester(ref, op);
     checkSource();
-    const name = result?.name?.replace(/\s+/g, ' ').trim().slice(0, 120);
-    const userId = result?.zendeskUserId;
-    const zendeskUserId =
-      ref.kind === 'zendesk' &&
-      userId &&
-      Number.isSafeInteger(userId) &&
-      userId > 0
-        ? userId
-        : undefined;
-    if (!name && !zendeskUserId) return { ref, name: legacyName };
-    const details = { name: name || legacyName, zendeskUserId };
+    if (!result) return { ref, name: legacyName };
+    const details = { ...result, name: result.name || legacyName };
     if (db && (await this.environment.encryption.isEncryptionAvailable())) {
       checkSource();
       const encrypted = await this.environment.encryption.encryptString(
@@ -1520,6 +1714,43 @@ export class CaseService {
     }
     checkSource();
     return { ...details, ref };
+  }
+
+  private async readRequester(
+    ref: RequestRef,
+    op: CaseOperation,
+  ): Promise<RequesterDetails | undefined> {
+    let result: RequesterDetails | undefined;
+    try {
+      result = await this.environment.lookupRequester?.(ref, op.signal);
+    } catch {
+      // The case can still be imported when the source can't resolve its requester.
+    }
+    this.guard(op);
+    if (!result) return;
+    const name = result.name
+      ?.replace(/[\s\p{Cc}]+/gu, ' ')
+      .trim()
+      .slice(0, 120)
+      .toWellFormed();
+    const id = result.zendeskUserId;
+    const zendeskUserId =
+      ref.kind === 'zendesk' && id && Number.isSafeInteger(id) && id > 0
+        ? id
+        : undefined;
+    const slackUserId =
+      ref.kind === 'slack' &&
+      /^[UW][A-Z0-9]{4,29}$/.test(result.slackUserId ?? '')
+        ? result.slackUserId
+        : undefined;
+    const address = result.email?.trim();
+    const email =
+      address && !/\p{Cc}/u.test(address) && customerEmailKey(address)
+        ? address.toWellFormed()
+        : undefined;
+    return name || zendeskUserId
+      ? { name, zendeskUserId, slackUserId, email }
+      : undefined;
   }
 
   private async encryptCustomerValue(value: string | Omit<Customer, 'id'>) {
@@ -1785,7 +2016,7 @@ export class CaseService {
       changeId,
       entryId: id,
       section: source.section,
-      text: `${!before ? '+1 · ' : value ? 'Edited · ' : 'Removed · '}${source.text.slice(0, 140)}`,
+      text: `${!before ? '+1 · ' : value ? 'Edited · ' : 'Removed · '}${(source.text || source.detail || '').slice(0, 140)}`,
     };
     op.committed?.(update);
     this.emit();

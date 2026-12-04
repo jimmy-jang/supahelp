@@ -888,12 +888,7 @@ export class CaseStore {
         status: c.status as CaseRecord['status'],
         // Absent, not undefined, on other cases and before schema 6.
         ...(c.from_source ? { fromSource: true as const } : {}),
-        ...(source === 'zendesk'
-          ? { zendeskTicketAvailable: true as const }
-          : {}),
-        ...(source === 'gmail' || source === 'outlook'
-          ? { mailSource: source }
-          : {}),
+        ...(source ? { requestSource: source } : {}),
         ...(c.run_started_at ? { runStartedAt: String(c.run_started_at) } : {}),
         ...(c.handoff
           ? { handoff: JSON.parse(String(c.handoff)) as Handoff }

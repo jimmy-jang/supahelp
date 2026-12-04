@@ -1,9 +1,11 @@
 import { localName } from '../accounts/snapshots';
 import { MANUAL_CASE_STATUSES } from '@supahelp/contracts/cases';
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { sharedCaseLink } from '../../../contracts/case-links';
 import {
   assignedNew,
+  caseEntryContent,
+  caseEntryTextOnly,
   type CaseEntry,
   type CaseRecord,
 } from '../../../contracts/cases';
@@ -34,8 +36,7 @@ import { caseLink, type Case, type Entry, type SectionKey } from './types';
 import type { useCases } from './useCases';
 import { CaseCustomer, CustomerValue } from './CaseCustomer';
 
-// The case document beside the chat. Nothing runs from here: approvals stay
-// in the chat's approval card (DESIGN.md Do's and Don'ts).
+// The case document beside the chat. Approvals are handled in chat.
 export function CasePanel({
   kase,
   playbookTitle,
@@ -53,8 +54,6 @@ export function CasePanel({
   onCopyMarkdown,
   record,
   actions,
-  seenBefore,
-  draftResolution,
   resolveControls,
   autoRun,
 }: {
@@ -74,9 +73,6 @@ export function CasePanel({
   onCopyMarkdown?: () => Promise<string | undefined>;
   record?: CaseRecord & { workflowStatus?: CaseRecord['status'] };
   actions?: ReturnType<typeof useCases>;
-  seenBefore?: ReactNode;
-  // Saved but unconfirmed Resolve draft; shown until Confirm Resolve writes it.
-  draftResolution?: string;
   resolveControls?: ReactNode;
   // Whether Auto run is on; undefined until main answers.
   autoRun?: boolean;
@@ -112,18 +108,16 @@ export function CasePanel({
       });
   };
   const { snapshot } = useAccount();
-  // D16: a source case never says "You"; its intake row is the customer's text.
   const myName =
     snapshot.view?.account.name ||
     (record?.fromSource ? localName(snapshot) : undefined);
-  const author = (e: CaseEntry, fallback: string) =>
-    e.onBehalfOf
-      ? 'AI'
-      : record?.fromSource && e.systemOwned && e.label === 'Reported'
-        ? 'Customer'
-        : e.authorId === 'local'
-          ? (record?.fromSource && myName) || 'You'
-          : fallback;
+  const author = (entry: CaseEntry) => {
+    const id = entry.onBehalfOf ?? entry.authorId;
+    if (id === 'local' || id === myId) return localName(snapshot);
+    return (
+      (id === entry.authorId ? entry.authorName : undefined) ?? person(id).name
+    );
+  };
   // The local person is stored as "You"; show the account name instead.
   const named = <T extends { id: string; name: string }>(p: T): T =>
     p.id === myId && myName ? { ...p, name: myName } : p;
@@ -165,11 +159,7 @@ export function CasePanel({
   const canStop = !!claim && claim.stopRun && !!canAssign && assignable;
   const [copied, setCopied] = useState<string>();
   const [ticketError, setTicketError] = useState<string>();
-  const ticketSource = record?.mailSource
-    ? sourceName(record)
-    : record?.zendeskTicketAvailable
-      ? 'Zendesk'
-      : undefined;
+  const ticketSource = record?.requestSource ? sourceName(record) : undefined;
   const openSource = async (caseId: string) => {
     setTicketError(undefined);
     const reply = await window.supahelp
@@ -177,10 +167,10 @@ export function CasePanel({
       .catch(() => undefined);
     if (!reply?.ok)
       setTicketError(
-        record?.mailSource
+        record?.requestSource === 'gmail' || record?.requestSource === 'outlook'
           ? (reply?.error ??
               `Could not open ${ticketSource} message. Try again.`)
-          : 'Could not open Zendesk ticket. Try again.',
+          : `Could not open the original request in ${ticketSource}. Try again.`,
       );
   };
   // Sections added with "+ Add section" (preview only; not saved).
@@ -257,12 +247,16 @@ export function CasePanel({
       })
     : '';
   const shown = (k: SectionKey) =>
-    !!d.sections[k] ||
-    added.includes(k) ||
-    k === focus?.section ||
-    (k === 'resolution' && !!draftResolution);
+    !!d.sections[k] || added.includes(k) || k === focus?.section;
   const empty = SECTIONS.filter(([k]) => !shown(k)).map(([k]) => k);
   const fresh = (id: string) => d.fresh.includes(id);
+  const showSummary = shown('summary');
+  const showNext = shown('next');
+  const notDone = record?.handoff?.notDone;
+  const intakeSource =
+    record?.fromSource && !showSummary && !showNext && !notDone?.length
+      ? sourceName(record)
+      : undefined;
 
   const metaStatus = (
     <>
@@ -311,6 +305,9 @@ export function CasePanel({
         <CaseCustomer
           key={`${snapshot.context.generation}:${record.id}:${record.requestKey ?? ''}`}
           caseId={record.id}
+          syncState={record.syncState}
+          customerRevision={actions?.customerRevision}
+          canEdit={canEdit}
           fallback={{ name: d.customer.name, reference: d.customer.id }}
           confirmed={d.customer.confirmed && <ConfirmedCustomer />}
         />
@@ -330,7 +327,7 @@ export function CasePanel({
         property="Ticket"
         value={
           kase.ticket || d.issue ? (
-            <span className="min-w-0 wrap-anywhere">{kase.title}</span>
+            <Mono>{[kase.ticket, d.issue].filter(Boolean).join(' · ')}</Mono>
           ) : (
             <span className="text-ink-3">None yet</span>
           )
@@ -355,13 +352,13 @@ export function CasePanel({
           })}
         empty="No ticket references in this workspace."
       />
-      {record && ticketSource && !shared && (
+      {record && ticketSource && (
         <button
           type="button"
           aria-label={
-            record.mailSource
-              ? `Open ${ticketSource} message`
-              : `Open Zendesk ticket ${kase.ticket.replace(/^ZD\s+/, '')}`
+            record.requestSource === 'zendesk'
+              ? `Open Zendesk ticket ${kase.ticket.replace(/^ZD\s+/, '')}`
+              : `Open ${ticketSource} message`
           }
           title={`Open in ${ticketSource}`}
           className="inline-flex size-6 shrink-0 items-center justify-center rounded-item text-ink-2 hover:bg-hover"
@@ -493,43 +490,51 @@ export function CasePanel({
                 key={e.id}
                 className={`mb-2 rounded-item p-2 ${fresh(e.id) || fresh(key) ? 'bg-sunk' : ''}`}
               >
-                {e.kind === 'item' ? (
-                  <EntryRow
-                    e={{
-                      id: e.id,
-                      text: e.text,
-                      detail: e.detail,
-                      pill:
-                        key === 'actions' &&
-                        !e.systemOwned &&
-                        e.pill !== 'Proposed'
-                          ? 'Unverified'
-                          : (e.pill ?? ''),
-                      by: author(e, e.authorName ?? person(e.authorId).name),
-                    }}
-                    mono={key === 'findings'}
-                    fresh={false}
-                  />
-                ) : e.kind === 'row' ? (
-                  <dl className="m-0 grid grid-cols-[96px_1fr] gap-x-3">
-                    <dt className="text-meta text-ink-3">{e.label}</dt>
-                    <dd className="m-0 whitespace-pre-wrap">{e.text}</dd>
-                  </dl>
-                ) : (
-                  <p className="m-0 whitespace-pre-wrap">{e.text}</p>
-                )}
-                {shared && key === 'questions' && collaboration && (
-                  <QuestionControls
-                    caseId={record.id}
-                    entry={e}
-                    collaboration={collaboration}
-                  />
-                )}
-                <div className="mt-1 flex items-center gap-2 text-meta text-ink-3">
-                  {e.kind !== 'item' && e.detail && <span>{e.detail}</span>}
-                  {e.kind !== 'item' && (
-                    <span>{author(e, e.authorName ?? e.authorId)}</span>
-                  )}
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    {e.kind === 'item' && key !== 'questions' ? (
+                      <EntryRow
+                        e={{
+                          id: e.id,
+                          text: e.text,
+                          detail: e.detail,
+                          pill:
+                            key === 'actions' &&
+                            !e.systemOwned &&
+                            e.pill !== 'Proposed'
+                              ? 'Unverified'
+                              : (e.pill ?? ''),
+                        }}
+                        mono={key === 'findings'}
+                        fresh={false}
+                      />
+                    ) : e.kind === 'row' &&
+                      key !== 'problem' &&
+                      !caseEntryTextOnly(key) ? (
+                      <dl className="m-0 grid grid-cols-[96px_1fr] gap-x-3">
+                        <dt className="text-meta text-ink-3">{e.label}</dt>
+                        <dd className="m-0 whitespace-pre-wrap">
+                          {e.text}
+                          {e.detail && (
+                            <div className="text-ink-2">{e.detail}</div>
+                          )}
+                        </dd>
+                      </dl>
+                    ) : (
+                      <div className="space-y-1">
+                        {caseEntryContent(e) && (
+                          <p className="m-0 whitespace-pre-wrap">
+                            {caseEntryContent(e)}
+                          </p>
+                        )}
+                        {key === 'problem' && e.detail && (
+                          <p className="m-0 whitespace-pre-wrap text-ink-2">
+                            {e.detail}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   {canEdit &&
                     !e.systemOwned &&
                     key !== 'resolution' &&
@@ -537,26 +542,29 @@ export function CasePanel({
                       <button
                         type="button"
                         aria-label={`Edit entry ${e.id}`}
-                        className="rounded-chip px-1 text-ink-2 hover:bg-hover"
+                        className="rounded-chip px-1 text-meta text-ink-2 hover:bg-hover"
                         onClick={() => setEditor({ section: key, entry: e })}
                       >
                         Edit
                       </button>
                     )}
-                  {e.systemOwned && key !== 'resolution' && (
-                    <span>Protected result</span>
-                  )}
+                </div>
+                {shared && key === 'questions' && collaboration && (
+                  <QuestionControls
+                    caseId={record.id}
+                    entry={e}
+                    collaboration={collaboration}
+                  />
+                )}
+                <div className="mt-2 flex items-center gap-2 text-label text-ink-3 empty:hidden">
+                  {!(
+                    record.fromSource &&
+                    e.systemOwned &&
+                    e.label === 'Reported'
+                  ) && <span>by {author(e)}</span>}
                 </div>
               </div>
             ))}
-            {key === 'resolution' && draftResolution && (
-              <div className="mb-2 rounded-item bg-sunk p-2">
-                <p className="m-0 whitespace-pre-wrap">{draftResolution}</p>
-                <div className="mt-1 text-meta text-ink-3">
-                  Draft · Confirm Resolve above to add it to the case.
-                </div>
-              </div>
-            )}
             {add && canEdit && key !== 'resolution' && (
               <button
                 type="button"
@@ -597,12 +605,23 @@ export function CasePanel({
               </dl>
             )}
             {pick(s?.entries ?? []).map((e) => (
-              <EntryRow
-                key={e.id}
-                e={e}
-                mono={key === 'findings'}
-                fresh={fresh(e.id) || fresh(key)}
-              />
+              <div key={e.id} className="mb-2">
+                {key === 'questions' ? (
+                  <p className="m-0 whitespace-pre-wrap">
+                    {e.text}
+                    {e.detail && `\n${e.detail}`}
+                  </p>
+                ) : (
+                  <EntryRow
+                    e={e}
+                    mono={key === 'findings'}
+                    fresh={fresh(e.id) || fresh(key)}
+                  />
+                )}
+                <div className="text-label text-ink-3">
+                  {e.by.replace(/^AI for /, '')}
+                </div>
+              </div>
             ))}
           </>
         )}
@@ -678,11 +697,12 @@ export function CasePanel({
           {collaboration.error}
         </p>
       )}
-      <h1 className="m-0 mt-1.5 mb-3 text-heading font-semibold tracking-[-0.01em]">
+      <h1 className="m-0 mt-1.5 mb-3 text-heading font-semibold wrap-anywhere tracking-[-0.01em]">
         {record && actions && canEdit ? (
           <InlineTitle
             label="Case title"
             value={record.title}
+            wrap
             onSave={(title, expectedTitle) =>
               actions.rename(record.id, title, expectedTitle)
             }
@@ -705,28 +725,37 @@ export function CasePanel({
         {[
           metaStatus,
           metaCustomer,
-          (kase.ticket || d.issue || ticketError) && metaTicket,
+          (kase.ticket || d.issue || ticketSource || ticketError) && metaTicket,
           // A personal case is always yours: no Owner (spec).
           (shared || !record) && metaOwner,
         ]
           .filter(Boolean)
           .map((node, i) => (
-            <Fragment key={i}>
+            <span
+              key={i}
+              className="inline-flex min-w-0 max-w-full items-center"
+            >
               {i > 0 && (
                 <span aria-hidden="true" className="px-px text-ink-3">
                   ·
                 </span>
               )}
-              <span className="inline-flex max-w-full shrink-0 flex-wrap items-center gap-1.5 px-1.5 [&>button]:ml-0">
+              <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 px-1.5 [&>button]:ml-0">
                 {node}
               </span>
-            </Fragment>
+            </span>
           ))}
       </div>
       <WhereItStands
-        summary={shown('summary') && sectionBody('summary')}
-        next={shown('next') && sectionBody('next')}
-        notDone={record?.handoff?.notDone}
+        summary={
+          showSummary
+            ? sectionBody('summary')
+            : intakeSource && (
+                <p className="m-0">Request received from {intakeSource}.</p>
+              )
+        }
+        next={showNext && sectionBody('next')}
+        notDone={notDone}
         notDoneAt={
           record?.runStartedAt
             ? new Date(record.runStartedAt).toLocaleTimeString([], {
@@ -736,8 +765,39 @@ export function CasePanel({
             : undefined
         }
       />
-      {!closed && resolveControls && (
-        <div className="mt-3">{resolveControls}</div>
+      {empty.filter((k) => !record || k !== 'resolution').length > 0 && (
+        <div className="pt-2">
+          <Popover
+            title="Add section"
+            area="bottom span-left"
+            className="w-[200px]"
+            buttonClass="-mx-2 inline-flex items-center gap-1 rounded-chip px-2 py-[3px] text-meta text-ink-2 hover:bg-hover"
+            label={
+              <>
+                <Icon name="plus" size={13} />
+                Add section
+              </>
+            }
+          >
+            {empty
+              .filter((k) => !record || k !== 'resolution')
+              .map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={menuRow}
+                  aria-label={`Add entry to ${sectionTitle(k)}`}
+                  onClick={() =>
+                    record
+                      ? setEditor({ section: k })
+                      : setAdded((a) => [...a, k])
+                  }
+                >
+                  {sectionTitle(k)}
+                </button>
+              ))}
+          </Popover>
+        </div>
       )}
 
       {BRIEF.map((block) => {
@@ -883,48 +943,19 @@ export function CasePanel({
           </Field>
         </dl>
         {shown('customer') && (
-          <div id="case-sec-customer" className="mt-2 scroll-mt-4">
+          <div id="case-sec-customer" className="mt-3 scroll-mt-4">
+            <h3 className="m-0 mb-1 text-label font-medium text-ink-3">
+              {sectionTitle('customer')}
+            </h3>
             {sectionBody('customer')}
           </div>
         )}
       </details>
 
-      {empty.filter((k) => !record || k !== 'resolution').length > 0 && (
-        <div className="pt-2">
-          <Popover
-            title="Add section"
-            area="bottom span-left"
-            className="w-[200px]"
-            buttonClass="-mx-2 inline-flex items-center gap-1 rounded-chip px-2 py-[3px] text-meta text-ink-2 hover:bg-hover"
-            label={
-              <>
-                <Icon name="plus" size={13} />
-                Add section
-              </>
-            }
-          >
-            {empty
-              .filter((k) => !record || k !== 'resolution')
-              .map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={menuRow}
-                  aria-label={`Add entry to ${sectionTitle(k)}`}
-                  onClick={() =>
-                    record
-                      ? setEditor({ section: k })
-                      : setAdded((a) => [...a, k])
-                  }
-                >
-                  {sectionTitle(k)}
-                </button>
-              ))}
-          </Popover>
-        </div>
+      {!closed && resolveControls && (
+        <div className="mt-3">{resolveControls}</div>
       )}
 
-      {seenBefore}
       {d.similar.length > 0 && (
         <DocSection title="Similar cases">
           <div className="flex flex-col gap-0.5">
@@ -1088,13 +1119,13 @@ function EntryRow({
   mono,
   fresh,
 }: {
-  e: Entry;
+  e: Omit<Entry, 'by'>;
   mono: boolean;
   fresh: boolean;
 }) {
   return (
     <div
-      className={`-mx-2 grid grid-cols-[86px_minmax(0,1fr)_auto] items-start gap-2.5 rounded-item px-2 py-[7px] ${fresh ? 'bg-sunk' : ''}`}
+      className={`-mx-2 grid grid-cols-[86px_minmax(0,1fr)] items-start gap-2.5 rounded-item px-2 py-[7px] ${fresh ? 'bg-sunk' : ''}`}
     >
       <span
         className={`inline-flex justify-center rounded-full px-2 py-px text-[11px] font-medium whitespace-nowrap ${PILL[e.pill] ?? 'bg-sunk text-ink-2'}`}
@@ -1111,7 +1142,6 @@ function EntryRow({
           </div>
         )}
       </div>
-      <span className="text-[11px] text-ink-3">{e.by}</span>
     </div>
   );
 }

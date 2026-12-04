@@ -4,6 +4,7 @@ import { sourceKey, type AutoRunSnapshot } from '../../../contracts/auto-run';
 import type { CaseRecord } from '../../../contracts/cases';
 import type { Conversation } from '../../../contracts/chat';
 import { ConnectionLogo } from '../../components/ConnectionLogo';
+import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { Popover, menuRow } from '../../components/Popover';
 import { hasCommandKey, shortcutLabel } from '../../components/shortcuts';
@@ -135,10 +136,6 @@ export function CasesSidebar({
 }) {
   const { snapshot } = useAccount();
   const scope = snapshot.context.context;
-  const workspace =
-    scope.kind === 'team'
-      ? snapshot.view?.workspaces.find((w) => w.id === scope.workspaceId)?.name
-      : 'Personal';
   const team = scope.kind === 'team';
   const n = countCases(
     records,
@@ -153,12 +150,6 @@ export function CasesSidebar({
     >
       <div className="flex items-center gap-2 pb-2 pl-2">
         <h2 className="m-0 mr-auto text-title font-semibold">Cases</h2>
-        <span
-          className="min-w-0 truncate text-meta text-ink-3"
-          title={workspace}
-        >
-          {workspace}
-        </span>
         <SidebarToggle expanded onClick={onCollapse} />
       </div>
       {(
@@ -229,17 +220,20 @@ export function CasesSidebar({
   );
 }
 
-// Search on the right of the content toolbar, then the owner filter.
 export function CasesToolbar({
   query,
   onQuery,
   owner,
   onOwner,
+  onCreateCase,
+  creatingCase,
 }: {
   query: string;
   onQuery: (query: string) => void;
   owner: OwnerFilter;
   onOwner: (owner: OwnerFilter) => void;
+  onCreateCase?: () => void;
+  creatingCase: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -254,45 +248,61 @@ export function CasesToolbar({
   }, []);
   return (
     <>
-      <label className="no-drag flex h-[30px] w-[280px] min-w-0 items-center gap-2 rounded-item bg-field px-2.5 text-ink-3">
-        <Icon name="search" size={14} />
-        <input
-          ref={input}
-          value={query}
-          onChange={(e) => onQuery(e.target.value)}
-          placeholder="Search cases or customers"
-          className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-3"
-        />
-        <kbd className="font-sans text-[11px]">{shortcutLabel('K')}</kbd>
-      </label>
-      <Popover
-        title="Filter cases"
-        buttonClass={`no-drag grid size-[30px] place-items-center rounded-item hover:bg-hover hover:text-ink ${owner === 'All cases' ? 'text-ink-2' : 'bg-hover text-ink'}`}
-        className="w-[190px]"
-        area="bottom span-left"
-        label={
-          <>
-            <Icon name="filter" />
-            <span className="sr-only">Filter cases: {owner}</span>
-          </>
-        }
-      >
-        {(['All cases', 'Mine', 'Contributing'] as const).map((option) => (
-          <button
-            key={option}
-            type="button"
-            aria-pressed={owner === option}
-            className={menuRow}
-            onClick={() => onOwner(option)}
+      <div className="no-drag ml-2 flex h-8 w-[318px] min-w-0 items-center rounded-item border border-line bg-surface focus-within:border-busy">
+        <label className="flex h-full min-w-0 flex-1 items-center gap-2 px-2.5 text-ink-2">
+          <Icon name="search" size={14} />
+          <input
+            ref={input}
+            value={query}
+            onChange={(e) => onQuery(e.target.value)}
+            aria-label="Search cases or customers"
+            placeholder="Search cases or customers"
+            className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-2"
+          />
+          <kbd className="font-sans text-[11px]" aria-hidden="true">
+            {shortcutLabel('K')}
+          </kbd>
+        </label>
+        <div className="shrink-0 border-l border-line px-1">
+          <Popover
+            title="Filter cases"
+            buttonClass={`grid h-6 w-[30px] place-items-center rounded-chip hover:bg-hover hover:text-ink ${owner === 'All cases' ? 'text-ink-2' : 'bg-hover text-ink'}`}
+            className="w-[190px]"
+            area="bottom span-left"
+            label={
+              <>
+                <Icon name="filter" />
+                <span className="sr-only">Filter cases: {owner}</span>
+              </>
+            }
           >
-            <span className="flex-1">{option}</span>
-            {owner === option && <Icon name="check" size={14} />}
-          </button>
-        ))}
-      </Popover>
+            {(['All cases', 'Mine', 'Contributing'] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={owner === option}
+                className={menuRow}
+                onClick={() => onOwner(option)}
+              >
+                <span className="flex-1">{option}</span>
+                {owner === option && <Icon name="check" size={14} />}
+              </button>
+            ))}
+          </Popover>
+        </div>
+      </div>
+      <span className="flex-1" />
+      {onCreateCase && (
+        <Button onClick={onCreateCase} disabled={creatingCase}>
+          <Icon name="plus" size={14} />
+          {creatingCase ? 'Creating case…' : 'Create case'}
+        </Button>
+      )}
     </>
   );
 }
+
+const CASES_PER_PAGE = 10;
 
 const HINTS: Partial<Record<string, string>> = {
   new: 'Run a request to investigate it in the background.',
@@ -336,6 +346,9 @@ export function CasesView({
   const { snapshot: account } = useAccount();
   const itemActions = useItemActions({ onRenameItem, onRemoveItem });
   const { busy, error, act } = useRunActions(onTaken);
+  const [visibleByStatus, setVisibleByStatus] = useState<
+    Partial<Record<string, number>>
+  >({});
   const personal = account.context.context.kind === 'personal';
   const personId = personal ? 'local' : account.context.accountId;
   // A team running row ages while the list stays open.
@@ -358,6 +371,21 @@ export function CasesView({
     '',
     personId ?? undefined,
   );
+  const controls = (r: CaseRecord) =>
+    claimControls(r, {
+      team: !personal,
+      available: autoRun,
+      canWrite,
+      me: personId ?? '',
+    });
+  const showModelSetup =
+    onConnectModel &&
+    groups.some((group) =>
+      group.cases.some((r) => {
+        const { run, resume } = controls(r);
+        return run || resume;
+      }),
+    );
   const step = (r: CaseRecord) => {
     const chat = chats.find(
       (c) => r.chatIds.includes(c.id) && c.status !== 'idle' && c.step,
@@ -367,74 +395,97 @@ export function CasesView({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[1080px] px-6 pb-20">
+        {showModelSetup && (
+          <div className="flex justify-end gap-2 pb-4">
+            <Button
+              kind={personal ? 'primary' : 'secondary'}
+              onClick={onConnectModel}
+            >
+              Connect AI model
+            </Button>
+          </div>
+        )}
         {error && (
           <p role="alert" className="m-0 px-1 pb-2 text-meta text-bad">
             {error}
           </p>
         )}
-        {groups.map((g, i) => (
-          <section key={g.status} aria-label={g.label}>
-            <h2
-              className={`m-0 flex items-baseline gap-2 px-1 pb-1.5 text-meta font-normal text-ink-3 ${i ? 'pt-4' : 'pt-1'}`}
-            >
-              <b
-                className={`font-semibold ${g.status === 'handoff' || g.status === 'resume' ? 'text-attn' : 'text-ink-2'}`}
+        {groups.map((g, i) => {
+          const visibleCount = visibleByStatus[g.status] ?? CASES_PER_PAGE;
+          return (
+            <section key={g.status} aria-label={g.label}>
+              <h2
+                className={`m-0 flex items-baseline gap-2 px-1 pb-1.5 text-meta font-normal text-ink-3 ${i ? 'pt-4' : 'pt-1'}`}
               >
-                {g.label}
-              </b>
-              <span>{g.cases.length}</span>
-              {(autoRun || g.status !== 'new') && HINTS[g.status] && (
-                <span>
-                  ·{' '}
-                  {g.status === 'new' && canWrite && onConnectModel
-                    ? 'Connect an AI model for Auto run to investigate a case.'
-                    : !personal && g.status === 'new'
-                      ? 'Whoever clicks Run owns the case, and it runs on their Mac.'
-                      : HINTS[g.status]}
-                </span>
+                <b
+                  className={`font-semibold ${g.status === 'handoff' || g.status === 'resume' ? 'text-attn' : 'text-ink-2'}`}
+                >
+                  {g.label}
+                </b>
+                <span>{g.cases.length}</span>
+                {(autoRun || g.status !== 'new') && HINTS[g.status] && (
+                  <span>
+                    ·{' '}
+                    {g.status === 'new' && canWrite && onConnectModel
+                      ? 'Connect an AI model for Auto run to investigate a case.'
+                      : !personal && g.status === 'new'
+                        ? 'Whoever clicks Run owns the case, and it runs on their Mac.'
+                        : HINTS[g.status]}
+                  </span>
+                )}
+              </h2>
+              <div className="flex flex-col divide-y divide-line overflow-hidden rounded-card bg-surface shadow-1">
+                {g.cases.slice(0, visibleCount).map((r) => {
+                  const kase = byId.get(r.id);
+                  const claim = controls(r);
+                  return (
+                    <CaseRow
+                      key={r.id}
+                      record={r}
+                      kase={kase}
+                      owner={
+                        r.ownerId === 'local'
+                          ? me
+                          : (kase?.doc.ownerName ?? 'Teammate')
+                      }
+                      step={step(r)}
+                      runner={
+                        !personal && r.status === 'running'
+                          ? runLine(r, now)
+                          : undefined
+                      }
+                      draft={draftCaseIds?.has(r.id)}
+                      actions={itemActions('case', r.id)}
+                      busy={busy.has(r.id)}
+                      onOpen={() => onOpenCase(r.id)}
+                      onAct={
+                        !onConnectModel && (claim.run || claim.resume)
+                          ? (action) => void act(r.id, action)
+                          : undefined
+                      }
+                    />
+                  );
+                })}
+              </div>
+              {g.cases.length > visibleCount && (
+                <button
+                  type="button"
+                  aria-label={`Show more cases in ${g.label}`}
+                  className="mt-1 rounded-item px-3 py-1.5 text-meta text-ink-2 hover:bg-hover hover:text-ink"
+                  onClick={() =>
+                    setVisibleByStatus((counts) => ({
+                      ...counts,
+                      [g.status]:
+                        (counts[g.status] ?? CASES_PER_PAGE) + CASES_PER_PAGE,
+                    }))
+                  }
+                >
+                  Show more
+                </button>
               )}
-            </h2>
-            <div className="flex flex-col divide-y divide-line overflow-hidden rounded-card bg-surface shadow-1">
-              {g.cases.map((r) => {
-                const kase = byId.get(r.id);
-                const claim = claimControls(r, {
-                  team: !personal,
-                  available: autoRun,
-                  canWrite,
-                  me: personId ?? '',
-                });
-                return (
-                  <CaseRow
-                    key={r.id}
-                    record={r}
-                    kase={kase}
-                    owner={
-                      r.ownerId === 'local'
-                        ? me
-                        : (kase?.doc.ownerName ?? 'Teammate')
-                    }
-                    step={step(r)}
-                    runner={
-                      !personal && r.status === 'running'
-                        ? runLine(r, now)
-                        : undefined
-                    }
-                    draft={draftCaseIds?.has(r.id)}
-                    actions={itemActions('case', r.id)}
-                    busy={busy.has(r.id)}
-                    onOpen={() => onOpenCase(r.id)}
-                    onConnectModel={onConnectModel}
-                    onAct={
-                      claim.run || claim.resume
-                        ? (action) => void act(r.id, action)
-                        : undefined
-                    }
-                  />
-                );
-              })}
-            </div>
-          </section>
-        ))}
+            </section>
+          );
+        })}
         {!groups.length && (
           <p className="m-0 p-10 text-center text-ink-3">
             {emptyCasesText(

@@ -5,6 +5,7 @@ import { Icon } from './Icon';
 export function InlineTitle({
   value,
   label,
+  wrap,
   disabled,
   onSave,
   onDraftChange,
@@ -12,6 +13,7 @@ export function InlineTitle({
 }: {
   value: string;
   label: string;
+  wrap?: boolean;
   disabled?: boolean;
   onSave(title: string, expectedTitle: string): Promise<string>;
   onDraftChange?(title: string | undefined): void;
@@ -155,7 +157,9 @@ export function InlineTitle({
           className="group inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-item text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-busy"
           onClick={() => setEdit({ title: value, before: value })}
         >
-          <span className="truncate">{value}</span>
+          <span className={wrap ? 'min-w-0 wrap-anywhere' : 'truncate'}>
+            {value}
+          </span>
           <span className="shrink-0 text-ink-3 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
             <Icon name="edit" size={13} />
           </span>

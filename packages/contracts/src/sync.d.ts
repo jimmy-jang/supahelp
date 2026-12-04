@@ -1,6 +1,7 @@
 import type {
   CaseRecord,
   CaseStatus,
+  CustomerInput,
   EntryValue,
   ManualCaseStatus,
 } from './cases.js';
@@ -71,6 +72,7 @@ export type SyncOperation = {
   requestKey?: RequestKey;
   ticket?: string;
   requestText?: string;
+  sourceCustomer?: CustomerInput;
   receivedAt?: string;
   // run and run-status: the Mac doing the run.
   device?: RunDevice;

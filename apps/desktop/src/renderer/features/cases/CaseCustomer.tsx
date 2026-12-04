@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { customerEmailKey } from '@supahelp/contracts/cases';
 import type {
   CaseCustomerSelection,
   CaseRequester,
+  Customer,
 } from '../../../contracts/cases';
-import { Button } from '../../components/Button';
+import { CreateCustomerForm, CustomerContact } from './CreateCustomerForm';
 import { Icon } from '../../components/Icon';
 import { useAccount } from '../accounts/AccountProvider';
 import { CaseLookup } from './CaseLookup';
@@ -12,10 +14,10 @@ import { useCustomers } from './useCustomers';
 type Value = { name: string; reference?: string };
 
 const requesterSources = {
-  zendesk: { provider: 'Zendesk', label: 'Zendesk requester' },
-  slack: { provider: 'Slack', label: 'Slack author' },
-  gmail: { provider: 'Gmail', label: 'Gmail sender' },
-  outlook: { provider: 'Outlook', label: 'Outlook sender' },
+  zendesk: 'Zendesk',
+  slack: 'Slack',
+  gmail: 'Gmail',
+  outlook: 'Outlook',
 };
 
 export function CustomerValue({ customer }: { customer: Value }) {
@@ -40,20 +42,42 @@ export function CaseCustomer({
   caseId,
   fallback,
   confirmed,
+  syncState,
+  customerRevision,
+  canEdit,
 }: {
   caseId: string;
   fallback: Value;
   confirmed?: React.ReactNode;
+  syncState?: string;
+  customerRevision?: number;
+  canEdit: boolean;
 }) {
   const {
     snapshot: { context },
     isCurrent,
   } = useAccount();
   const personal = context.context.kind === 'personal';
-  const { directory, error, retry } = useCustomers(personal);
-  const [creating, setCreating] = useState(false);
-  const [name, setName] = useState('');
-  const [reference, setReference] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const linked = useCustomers(
+    caseId,
+    'linked',
+    true,
+    syncState,
+    customerRevision,
+  );
+  const canOpen = personal || (canEdit && linked.directory.canWrite !== false);
+  const { directory, error, loading, retry } = useCustomers(
+    caseId,
+    'directory',
+    pickerOpen,
+    syncState,
+    customerRevision,
+  );
+  const [createQuery, setCreateQuery] = useState<string>();
+  const creating = createQuery !== undefined;
+  const canWrite =
+    canOpen && !loading && !error && (personal || directory.canWrite === true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const [profileError, setProfileError] = useState<string>();
@@ -65,8 +89,8 @@ export function CaseCustomer({
   const [lookup, setLookup] = useState(0);
   const currentRequester =
     requester?.generation === context.generation ? requester : undefined;
-  const link = directory.links.find((item) => item.caseId === caseId);
-  const customer = directory.customers.find(
+  const link = linked.directory.links.find((item) => item.caseId === caseId);
+  const customer = linked.directory.customers.find(
     (item) => item.id === link?.customerId,
   );
 
@@ -101,19 +125,16 @@ export function CaseCustomer({
         selection,
         context,
       );
-      if (!isCurrent(context)) return false;
+      if (!isCurrent(context)) return undefined;
       if (!reply.ok) {
         setSaveError(reply.error);
-        return false;
+        return undefined;
       }
-      setName('');
-      setReference('');
-      retry();
-      return true;
+      return reply.value;
     } catch {
       if (isCurrent(context))
         setSaveError('Could not save customer. Try again.');
-      return false;
+      return undefined;
     } finally {
       if (isCurrent(context)) setSaving(false);
     }
@@ -131,7 +152,7 @@ export function CaseCustomer({
   }
 
   function returnToSearch() {
-    setCreating(false);
+    setCreateQuery(undefined);
     setSaveError(undefined);
   }
 
@@ -149,104 +170,112 @@ export function CaseCustomer({
       }
     />
   );
+  // Older records may have stored email addresses in Reference. Show one row
+  // per exact legacy email and prefer the current case's link when present.
+  const items = new Map<string, { item: Customer; search: string }>();
+  const pickerLink = directory.links.find((item) => item.caseId === caseId);
+  const linkedItem = directory.customers.find(
+    (item) => item.id === pickerLink?.customerId,
+  );
+  for (const item of linkedItem
+    ? [
+        linkedItem,
+        ...directory.customers.filter((item) => item.id !== linkedItem.id),
+      ]
+    : directory.customers) {
+    const email =
+      personal && !item.email && !item.username
+        ? customerEmailKey(item.reference)
+        : undefined;
+    const key = email ? `legacy:${email}` : item.id;
+    const search = [
+      item.name,
+      item.reference,
+      item.email,
+      item.username && `@${item.username}`,
+      item.usernameScope,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const existing = items.get(key);
+    if (existing) existing.search += ` ${search}`;
+    else items.set(key, { item, search });
+  }
   return (
     <>
-      {personal ? (
+      {canOpen || pickerOpen ? (
         <CaseLookup
           property="Customer"
           value={value}
-          items={directory.customers.map((item) => ({
+          items={[...items.values()].map(({ item, search }) => ({
             id: item.id,
-            search: [item.name, item.reference].filter(Boolean).join(' '),
+            search,
             content: (
               <>
-                <CustomerValue customer={item} />
-                {item.id === customer?.id && (
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-x-1.5">
+                    <CustomerValue customer={item} />
+                  </div>
+                  <CustomerContact customer={item} />
+                </div>
+                {item.id === linkedItem?.id && (
                   <span className="ml-auto text-meta text-ink-3">Linked</span>
                 )}
               </>
             ),
             select:
-              saving || item.id === customer?.id
+              saving || !canWrite || item.id === linkedItem?.id
                 ? undefined
                 : () => void save({ customerId: item.id }),
           }))}
           empty="No saved customers."
+          status={
+            loading ? (
+              <p role="status" className="m-0 px-2 py-2 text-meta text-ink-3">
+                Loading customers…
+              </p>
+            ) : error ? (
+              <p role="alert" className="m-0 px-2 py-2 text-meta text-bad">
+                Customers could not load.{' '}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    retry();
+                  }}
+                >
+                  Retry
+                </button>
+              </p>
+            ) : undefined
+          }
           onCreate={
-            saving
+            saving || !canWrite
               ? undefined
               : (query) => {
-                  setName(
-                    /^[\p{L}][\p{L}\p{M} .,'’-]*$/u.test(query)
-                      ? query.slice(0, 120)
-                      : '',
-                  );
-                  setReference('');
                   setSaveError(undefined);
-                  setCreating(true);
+                  setCreateQuery(query);
                 }
           }
+          onOpen={() => {
+            if (linked.error) linked.retry();
+            retry();
+            setPickerOpen(true);
+          }}
           onClose={() => {
-            if (creating) returnToSearch();
+            setPickerOpen(false);
+            returnToSearch();
           }}
           form={
-            creating && (
-              <form
-                aria-label="Create customer"
-                className="flex flex-col gap-3 p-2"
-                onClick={(event) => event.stopPropagation()}
-                onSubmit={async (event) => {
-                  event.preventDefault();
-                  const form = event.currentTarget;
-                  if (
-                    !saving &&
-                    name.trim() &&
-                    (await save({ name, reference }))
-                  )
-                    form.closest<HTMLElement>('[popover]')?.hidePopover();
-                }}
-              >
-                <p className="m-0 font-medium">Create customer</p>
-                <label className="grid gap-1 text-meta text-ink-2">
-                  Name
-                  <input
-                    aria-label="Customer name"
-                    autoFocus
-                    className="h-8 rounded-item bg-field px-2 text-ink outline-none focus:ring-1 focus:ring-busy"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    maxLength={120}
-                    required
-                  />
-                </label>
-                <label className="grid gap-1 text-meta text-ink-2">
-                  Reference (optional)
-                  <input
-                    aria-label="Customer reference (optional)"
-                    className="h-8 rounded-item bg-field px-2 text-ink outline-none focus:ring-1 focus:ring-busy"
-                    value={reference}
-                    onChange={(event) => setReference(event.target.value)}
-                    maxLength={120}
-                  />
-                </label>
-                {saveError && (
-                  <p role="alert" className="m-0 text-meta text-bad">
-                    {saveError}
-                  </p>
-                )}
-                <div className="flex items-center justify-between gap-2">
-                  <Button
-                    kind="ghost"
-                    disabled={saving}
-                    onClick={returnToSearch}
-                  >
-                    Back
-                  </Button>
-                  <Button type="submit" disabled={saving || !name.trim()}>
-                    {saving ? 'Creating…' : 'Create and link'}
-                  </Button>
-                </div>
-              </form>
+            createQuery !== undefined && (
+              <CreateCustomerForm
+                query={createQuery}
+                saving={saving}
+                error={saveError}
+                onBack={returnToSearch}
+                onSave={save}
+              />
             )
           }
         />
@@ -259,41 +288,27 @@ export function CaseCustomer({
           Saving…
         </span>
       )}
-      {(error || (!creating && saveError) || profileError) && (
+      {((!creating && saveError) || profileError) && (
         <span role="alert" className="basis-full text-meta text-bad">
-          {(!creating && saveError) || error || profileError}{' '}
-          {error && (
-            <button type="button" className="underline" onClick={retry}>
-              Refresh customers
-            </button>
-          )}
+          {(!creating && saveError) || profileError}
         </span>
       )}
-      {source && (requesterName || profileAvailable) && (
-        <span className="flex basis-full flex-wrap items-center gap-x-1.5 text-meta text-ink-2">
-          <span>
-            {source.label}
-            {requesterName && !useRequester && ` · ${requesterName}`}
-          </span>
-          {profileAvailable && (
-            <button
-              type="button"
-              aria-label="Open requester in Zendesk"
-              title="Open requester in Zendesk"
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded-item hover:bg-hover"
-              onClick={() => void openProfile()}
-            >
-              <Icon name="ext" size={14} />
-            </button>
-          )}
-        </span>
+      {profileAvailable && (
+        <button
+          type="button"
+          aria-label="Open requester in Zendesk"
+          title="Open requester in Zendesk"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-item text-ink-2 hover:bg-hover"
+          onClick={() => void openProfile()}
+        >
+          <Icon name="ext" size={14} />
+        </button>
       )}
       {!requesterName &&
         !profileAvailable &&
         (currentRequester?.value || currentRequester?.error) && (
           <span className="basis-full text-meta text-ink-3">
-            {currentRequester.error ??
-              `Requester unavailable from ${source?.provider}.`}{' '}
+            {currentRequester.error ?? `Requester unavailable from ${source}.`}{' '}
             <button
               type="button"
               className="underline"

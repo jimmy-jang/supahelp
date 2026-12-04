@@ -4,6 +4,11 @@ import type {
   TeamAutoRun,
   TeamInsights,
 } from '@supahelp/contracts/auto-run';
+import type {
+  Customer,
+  CustomerSave,
+  TeamCustomerPage,
+} from '@supahelp/contracts/cases';
 import type { SyncLease, SyncPage, SyncReceipt } from '../../contracts/sync';
 import type { SyncTransport } from '../features/sync/service';
 import { AccountApiError } from './account-api.ts';
@@ -91,7 +96,64 @@ export function teamApi(
     if (!/^[a-f0-9-]{36}$/.test(workspace)) throw new AccountApiError();
     return `/v1/workspaces/${workspace}`;
   };
+  const customerPath = (workspace: string, caseId: string) => {
+    if (!/^[a-f0-9-]{36}$/i.test(caseId)) throw new AccountApiError();
+    return root(workspace) + `/cases/${caseId}/customers`;
+  };
   return {
+    customers: async (workspace, caseId, signal, linkedOnly) => {
+      const path = customerPath(workspace, caseId);
+      if (linkedOnly) {
+        const { customers, links, canWrite } = (await call(
+          path + '?scope=linked',
+          'GET',
+          undefined,
+          signal,
+        )) as TeamCustomerPage;
+        // Older servers ignore scope, but always include the linked customer.
+        return {
+          customers: customers.filter(({ id }) =>
+            links.some(({ customerId }) => id === customerId),
+          ),
+          links,
+          canWrite,
+        };
+      }
+      const customers = new Map<string, Customer>();
+      let after: string | undefined;
+      for (;;) {
+        const page = (await call(
+          path + (after ? `?after=${encodeURIComponent(after)}` : ''),
+          'GET',
+          undefined,
+          signal,
+        )) as TeamCustomerPage;
+        if (!page.canWrite)
+          return {
+            customers: page.customers,
+            links: page.links,
+            canWrite: false,
+          };
+        for (const customer of page.customers)
+          customers.set(customer.id, customer);
+        if (!page.next)
+          return {
+            customers: [...customers.values()],
+            links: page.links,
+            canWrite: true,
+          };
+        if (!/^[a-f0-9-]{36}$/.test(page.next) || (after && page.next <= after))
+          throw new AccountApiError();
+        after = page.next;
+      }
+    },
+    saveCustomer: async (workspace, caseId, selection, signal) =>
+      (await call(
+        customerPath(workspace, caseId),
+        'POST',
+        selection,
+        signal,
+      )) as CustomerSave,
     allNotifications: async (s) =>
       (await call('/v1/notifications', 'GET', undefined, s)) as {
         events: import('../../contracts/sync').CaseNotification[];

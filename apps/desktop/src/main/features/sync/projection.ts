@@ -90,16 +90,26 @@ export function projectDocuments(
         (op.ownerRevision === undefined ||
           op.ownerRevision === (c.ownerRevision ?? 0))
       ) {
+        const before = c.entries.find((e) => e.id === op.entryId);
         c.entries = c.entries.filter((e) => e.id !== op.entryId);
-        if (op.value)
+        if (op.value) {
+          const question = before?.section === 'questions' ? before : undefined;
+          const reopened =
+            op.value.pill === 'Open' && question?.pill !== 'Open';
           c.entries.push({
             ...op.value,
+            ...(question && {
+              recipientId: question.recipientId,
+              answer: reopened ? undefined : question.answer,
+              answeredBy: reopened ? undefined : question.answeredBy,
+            }),
             id: op.entryId!,
-            position: c.entries.length,
+            position: before?.position ?? c.entries.length,
             version: op.base + 1,
             authorId: lease.accountId,
             updatedAt: queuedAt(op),
           });
+        }
       }
     }
   }

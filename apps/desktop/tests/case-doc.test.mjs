@@ -78,8 +78,11 @@ Charged twice on renewal.
 
 - **Contributors:** Sam (developer)
 - **Playbook:** Duplicate charge after webhook retry (suggested)
-- **Account:** Team plan
 - **Updated:** 9:41 · AI for Jimmy
+
+### Customer information
+
+- **Account:** Team plan
 
 ## Similar cases
 

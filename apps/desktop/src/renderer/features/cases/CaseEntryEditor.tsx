@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import type {
-  CaseEntry,
-  CaseRecord,
-  EntryValue,
-  SectionKey,
+import {
+  caseEntryContent,
+  caseEntryKind,
+  caseEntryTextLimit,
+  caseEntryTextOnly,
+  type CaseEntry,
+  type CaseRecord,
+  type EntryValue,
+  type SectionKey,
 } from '../../../contracts/cases';
 import { Button } from '../../components/Button';
 import { useConfirmation } from '../../components/ConfirmationProvider';
@@ -14,13 +18,25 @@ import type { useCases } from './useCases';
 
 const field =
   'mt-1 w-full rounded-item border border-line bg-surface p-2 text-body text-ink focus-visible:outline-2 focus-visible:outline-busy';
-const valueOf = (e: EntryValue): EntryValue => ({
-  section: e.section,
-  kind: e.kind,
-  label: e.label,
-  text: e.text,
-  detail: e.detail,
-  pill: e.pill,
+const initialPill: Partial<Record<SectionKey, string>> = {
+  findings: 'Guess',
+  actions: 'Proposed',
+  questions: 'Open',
+};
+const valueOf = (section: SectionKey, entry?: EntryValue): EntryValue => ({
+  section,
+  kind: caseEntryKind[section],
+  text: entry
+    ? section === 'problem' || caseEntryTextOnly(section)
+      ? caseEntryContent(entry)
+      : entry.text
+    : '',
+  label:
+    !caseEntryTextOnly(section) && section !== 'problem'
+      ? entry?.label
+      : undefined,
+  detail: caseEntryTextOnly(section) ? undefined : entry?.detail,
+  pill: entry?.pill ?? initialPill[section],
 });
 
 export function CaseEntryEditor({
@@ -38,27 +54,10 @@ export function CaseEntryEditor({
 }) {
   const confirm = useConfirmation();
   const [base, setBase] = useState(entry);
-  const initial: EntryValue = entry
-    ? valueOf(entry)
-    : {
-        section,
-        kind: ['summary', 'next'].includes(section)
-          ? 'text'
-          : ['findings', 'actions', 'questions'].includes(section)
-            ? 'item'
-            : 'row',
-        text: '',
-        ...(['customer', 'problem', 'reproduction'].includes(section)
-          ? { label: '' }
-          : {}),
-        ...(section === 'findings'
-          ? { pill: 'Guess' }
-          : section === 'actions'
-            ? { pill: 'Proposed' }
-            : section === 'questions'
-              ? { pill: 'Open' }
-              : {}),
-      };
+  const initial = valueOf(section, entry);
+  const problem = section === 'problem';
+  const DetailField = problem ? 'textarea' : 'input';
+  const textOnly = caseEntryTextOnly(section);
   const [value, setValue] = useState(initial);
   const original = useRef(initial);
   const requestId = useRef(crypto.randomUUID());
@@ -119,7 +118,16 @@ export function CaseEntryEditor({
     if (!accepted) return;
     if (state.current === before) onClose();
   };
-  const save = async (remove = false) => {
+  const ready = !!(value.text.trim() || (problem && value.detail?.trim()));
+  const questionState =
+    section === 'questions' && base
+      ? base.pill === 'Answered'
+        ? 'Open'
+        : base.recipientId
+          ? undefined
+          : 'Answered'
+      : undefined;
+  const save = async (remove = false, pill = value.pill) => {
     if (pending.current || conflict || confirming.current) return;
     pending.current = true;
     setBusy(true);
@@ -139,7 +147,7 @@ export function CaseEntryEditor({
               action: 'update',
               entryId: base.id,
               version: base.version,
-              value,
+              value: { ...value, pill },
             }
         : { ...common, action: 'add', value },
     );
@@ -175,34 +183,36 @@ export function CaseEntryEditor({
           </label>
         )}
         <label className="block">
-          Text
+          {problem ? 'Summary (optional)' : 'Text'}
           <textarea
             autoFocus
-            aria-label="Entry text"
+            aria-label={problem ? 'Problem summary' : 'Entry text'}
             className={`${field} min-h-32`}
-            maxLength={4000}
-            required
+            maxLength={caseEntryTextLimit(section)}
+            required={!problem}
             value={value.text}
             disabled={busy}
             onChange={(e) => setValue({ ...value, text: e.target.value })}
           />
         </label>
-        <label className="block">
-          {section === 'findings'
-            ? 'Evidence link or reference'
-            : 'Detail (optional)'}
-          <input
-            aria-label="Entry detail"
-            className={field}
-            maxLength={2000}
-            value={value.detail ?? ''}
-            disabled={busy}
-            onChange={(e) =>
-              setValue({ ...value, detail: e.target.value || undefined })
-            }
-          />
-        </label>
-        {value.kind === 'item' && (
+        {!textOnly && (
+          <label className="block">
+            {section === 'findings'
+              ? 'Evidence link or reference'
+              : 'Detail (optional)'}
+            <DetailField
+              aria-label={problem ? 'Problem detail' : 'Entry detail'}
+              className={field}
+              maxLength={2000}
+              value={value.detail ?? ''}
+              disabled={busy}
+              onChange={(e) =>
+                setValue({ ...value, detail: e.target.value || undefined })
+              }
+            />
+          </label>
+        )}
+        {value.kind === 'item' && !textOnly && (
           <label className="flex items-center justify-between">
             {section === 'findings' ? 'Verdict' : 'State'}
             <Select
@@ -211,11 +221,7 @@ export function CaseEntryEditor({
               options={
                 section === 'findings'
                   ? ['Guess', 'Confirmed', 'Ruled out']
-                  : section === 'actions'
-                    ? ['Proposed']
-                    : base?.recipientId && base.pill === 'Open'
-                      ? ['Open']
-                      : ['Open', 'Answered']
+                  : ['Proposed']
               }
               value={value.pill}
               onChange={(pill) => setValue({ ...value, pill })}
@@ -223,8 +229,9 @@ export function CaseEntryEditor({
           </label>
         )}
         <p className="text-meta text-ink-2">
-          Save checks and masks text using your selected model in Settings. This
-          uses provider usage. Actions here remain proposals.
+          {section === 'actions'
+            ? 'Actions here remain proposals.'
+            : 'Sensitive patterns are masked when you save.'}
         </p>
         {conflict && (
           <div role="alert" className="space-y-2 rounded-item bg-sunk p-3">
@@ -240,7 +247,7 @@ export function CaseEntryEditor({
                 kind="secondary"
                 onClick={() => {
                   setBase(current);
-                  const next = valueOf(current);
+                  const next = valueOf(section, current);
                   setValue(next);
                   original.current = next;
                   setError(undefined);
@@ -260,13 +267,24 @@ export function CaseEntryEditor({
           <Button
             type="submit"
             aria-label="Save entry"
-            disabled={busy || conflict || !value.text.trim()}
+            disabled={busy || conflict || !ready}
           >
             Save entry
           </Button>
           <Button kind="secondary" disabled={busy} onClick={close}>
             Cancel
           </Button>
+          {questionState && (
+            <Button
+              kind="secondary"
+              disabled={busy || conflict || !ready}
+              onClick={() => void save(false, questionState)}
+            >
+              {questionState === 'Open'
+                ? 'Save and reopen'
+                : 'Save and mark answered'}
+            </Button>
+          )}
           {base && (
             <Button
               kind="danger"

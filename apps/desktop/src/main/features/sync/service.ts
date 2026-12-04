@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AccountView, ContextStamp } from '../../../contracts/accounts';
-import type { CaseRecord } from '../../../contracts/cases';
+import type {
+  CaseCustomerSelection,
+  CaseRecord,
+  CustomerDirectory,
+  CustomerSave,
+} from '../../../contracts/cases';
 import type {
   PlaybookRecord,
   ResolutionDraft,
@@ -26,6 +31,18 @@ import { TeamStore } from '../../platform/team-store.ts';
 import { TeamProjection } from './projection.ts';
 
 export type SyncTransport = {
+  customers?(
+    workspace: string,
+    caseId: string,
+    signal: AbortSignal,
+    linkedOnly?: boolean,
+  ): Promise<CustomerDirectory>;
+  saveCustomer?(
+    workspace: string,
+    caseId: string,
+    selection: CaseCustomerSelection,
+    signal: AbortSignal,
+  ): Promise<CustomerSave>;
   allNotifications?(signal: AbortSignal): Promise<{
     events: import('../../../contracts/sync').CaseNotification[];
     preferences: import('../../../contracts/sync').NotificationPreferences;
@@ -139,7 +156,6 @@ export class SyncService {
   private invalidationsPending = false;
   private cacheGeneration = 0;
   private projected?: TeamProjection;
-  private documentRevision = 0;
   private sweeping = false;
   private clockNow: () => number;
   private boot?: Clock;
@@ -417,7 +433,6 @@ export class SyncService {
     this.projected?.close();
     this.projected = undefined;
     if (this.store) this.store.documentsChanged = undefined;
-    this.documentRevision++;
   }
   private lock() {
     if (this.status.state === 'locked') return;
@@ -454,10 +469,6 @@ export class SyncService {
       this.options.assertForeground(context);
     }
   }
-  // Snapshot consumers invalidate searches on document changes, not lease polls.
-  searchRevision() {
-    return this.documentRevision;
-  }
   exportGuard() {
     const lease = this.guard();
     const clock = this.store!.get<Clock>('clock')!;
@@ -472,10 +483,7 @@ export class SyncService {
     if (this.projected) return this.projected;
     const store = this.store!;
     const projection = new TeamProjection(store);
-    store.documentsChanged = (changes) => {
-      projection.changed(changes);
-      this.documentRevision++;
-    };
+    store.documentsChanged = (changes) => projection.changed(changes);
     return (this.projected = projection);
   }
   private visible() {
@@ -1174,16 +1182,27 @@ export class SyncService {
     };
     return this.onlineFor(context, (t, w, s) => t.operation(w, op, s));
   }
-  async collaborate(input: {
-    id: string;
-    caseId: string;
-    type: 'bring-in' | 'handoff' | 'assign-question';
-    recipientId?: string;
-    ownerRevision?: number;
-    entryId?: string;
-    base?: number;
-  }) {
+  async collaborate(
+    input: {
+      id: string;
+      caseId: string;
+      type: 'bring-in' | 'handoff' | 'assign-question';
+      recipientId?: string;
+      ownerRevision?: number;
+      entryId?: string;
+      base?: number;
+    },
+    scope?: { context: ContextStamp; signal: AbortSignal; guard?: () => void },
+  ) {
+    const check = () => {
+      if (!scope) return;
+      this.assertContext(scope.context);
+      scope.guard?.();
+      scope.signal.throwIfAborted();
+    };
+    check();
     await this.sync();
+    check();
     const lease = this.guard(true);
     const c = this.cases().find((c) => c.id === input.caseId);
     if (!c) throw Error('unknown-case');
@@ -1212,7 +1231,10 @@ export class SyncService {
     if (old && JSON.stringify(old) !== JSON.stringify(op))
       throw Error('case-changed');
     this.store!.put(key, op);
-    await this.online((t, w, s) => t.operation(w, op, s));
+    await this.online((t, w, s) => {
+      check();
+      return t.operation(w, op, scope ? AbortSignal.any([s, scope.signal]) : s);
+    });
     this.store!.remove(key);
     await this.sync();
     return this.collaboration();

@@ -129,6 +129,7 @@ export function countCases(
 export function caseLine(
   c: CaseRecord,
   step?: string,
+  requesterName?: string,
 ): { text: string; attn: boolean } {
   const b = bucketOf(c);
   if (b === 'running' && step) return { text: step, attn: false };
@@ -146,19 +147,54 @@ export function caseLine(
   const reported = c.entries.find(
     (e) => e.systemOwned && e.section === 'problem' && e.label === 'Reported',
   );
-  if (c.fromSource && reported && b !== 'progress' && b !== 'done')
-    return { text: `Customer · “${reported.text}”`, attn: false };
-  const summary = c.entries.find(
-    (e) => e.section === (b === 'done' ? 'resolution' : 'summary'),
-  );
-  return { text: summary?.text ?? '', attn: false };
+  const singleLine = (text?: string) => text?.replace(/\s+/g, ' ').trim() ?? '';
+  const title = singleLine(c.title);
+  const excerpt = singleLine(reported?.text);
+  const preview =
+    title && excerpt.toLowerCase() === title.toLowerCase()
+      ? ''
+      : title && excerpt.toLowerCase().startsWith(`${title.toLowerCase()}:`)
+        ? excerpt.slice(title.length + 1).trim()
+        : excerpt;
+  if (b === 'new' || b === 'queued') {
+    return {
+      text: [singleLine(requesterName) || singleLine(c.customer.name), preview]
+        .filter(Boolean)
+        .join(' · '),
+      attn: false,
+    };
+  }
+  if (b === 'done') {
+    const resolution = c.entries.find((e) => e.section === 'resolution');
+    return { text: singleLine(resolution?.text), attn: false };
+  }
+  let latest: CaseRecord['entries'][number] | undefined;
+  for (const entry of c.entries) {
+    if (
+      ['summary', 'findings', 'actions', 'next', 'problem'].includes(
+        entry.section,
+      ) &&
+      !entry.systemOwned &&
+      entry.text.trim() &&
+      (!latest || entry.updatedAt > latest.updatedAt)
+    ) {
+      latest = entry;
+    }
+  }
+  return { text: singleLine(latest?.text) || preview, attn: false };
 }
 
-export const sourceName = (c: Pick<CaseRecord, 'ticket' | 'mailSource'>) => {
-  if (c.mailSource === 'gmail') return 'Gmail';
-  if (c.mailSource === 'outlook') return 'Outlook';
-  return c.ticket.startsWith('ZD ') ? 'Zendesk' : 'Slack';
+const sourceNames: Record<NonNullable<CaseRecord['requestSource']>, string> = {
+  zendesk: 'Zendesk',
+  slack: 'Slack',
+  gmail: 'Gmail',
+  outlook: 'Outlook',
 };
+
+export const sourceName = (c: Pick<CaseRecord, 'ticket' | 'requestSource'>) =>
+  sourceNames[
+    c.requestSource ?? (c.ticket.startsWith('ZD ') ? 'zendesk' : 'slack')
+  ];
 
 // Title of the Resume required card. `provider` is the Auto run model's.
 export function limitTitle(provider?: string, name?: string): string {

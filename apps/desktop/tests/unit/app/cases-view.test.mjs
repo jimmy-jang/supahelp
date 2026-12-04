@@ -149,9 +149,19 @@ test('the live line uses only stored case text and the running step', () => {
   };
   const fresh = record('n', 'new', { fromSource: true, entries: [reported] });
   assert.deepEqual(caseLine(fresh), {
-    text: 'Customer · “We were charged twice”',
+    text: 'We were charged twice',
     attn: false,
   });
+  assert.deepEqual(
+    caseLine({
+      ...fresh,
+      title: 'Double charge',
+      customer: { name: 'Avery', confirmed: true },
+      entries: [{ ...reported, text: 'Double charge:\nWe were charged twice' }],
+    }),
+    { text: 'Avery · We were charged twice', attn: false },
+  );
+  assert.equal(caseLine({ ...fresh, title: reported.text }).text, '');
   assert.deepEqual(caseLine({ ...fresh, status: 'running' }, 'Using Stripe…'), {
     text: 'Using Stripe…',
     attn: false,
@@ -175,6 +185,27 @@ test('the live line uses only stored case text and the running step', () => {
   );
   assert.equal(caseLine(record('r', 'resume')).attn, true);
   assert.deepEqual(caseLine(record('e', 'wcust')), { text: '', attn: false });
+  const summary = {
+    section: 'summary',
+    text: 'Reviewing the charge',
+    updatedAt: '2026-11-27',
+  };
+  const finding = {
+    section: 'findings',
+    text: 'Found two charges',
+    updatedAt: '2026-11-28',
+  };
+  const resolution = {
+    section: 'resolution',
+    text: 'Duplicate charge refunded',
+    updatedAt: '2026-11-29',
+  };
+  const entries = [summary, finding, resolution];
+  assert.equal(caseLine(record('p', 'wcust', { entries })).text, finding.text);
+  assert.equal(
+    caseLine(record('d', 'done', { entries })).text,
+    resolution.text,
+  );
 });
 
 test('a source case names the local person, never "You"', () => {

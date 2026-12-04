@@ -20,6 +20,7 @@ export function registerCasesIpc(
   selection: () => Promise<ModelSelection>,
   removalBlocked?: (caseId: string, chatIds: string[]) => boolean,
   openExternal?: (url: string) => Promise<void>,
+  localAuthorName?: () => string | undefined,
 ) {
   let editing:
     | { requestId: string; context: ContextStamp; controller: AbortController }
@@ -248,12 +249,17 @@ export function registerCasesIpc(
     return cases.snapshot();
   });
   handle('cases:customers:list', async (value) => {
-    const { context } = input(value, ['context']);
-    if (context.context.kind !== 'personal')
-      throw Error('customer-personal-only');
-    const op = operation(context);
-    await cases.prepare(op);
-    return cases.customers(op);
+    const { context, caseId } = input(
+      value,
+      value && typeof value === 'object' && Object.hasOwn(value, 'caseId')
+        ? ['caseId', 'context']
+        : ['context'],
+    );
+    return cases.customers(operation(context), caseId);
+  });
+  handle('cases:customers:linked', (value) => {
+    const { context, caseId } = input(value, ['caseId', 'context']);
+    return cases.customers(operation(context), caseId, true);
   });
   handle('cases:customers:set', (value) => {
     if (
@@ -270,6 +276,10 @@ export function registerCasesIpc(
   handle('cases:requester', (value) => {
     const { caseId, context } = input(value, ['caseId', 'context']);
     return cases.requester(caseId, operation(context));
+  });
+  handle('cases:requester:cached', (value) => {
+    const { caseId, context } = input(value, ['caseId', 'context']);
+    return cases.requester(caseId, operation(context), true);
   });
   handle('cases:requester:open', async (value) => {
     const { caseId, context } = input(value, ['caseId', 'context']);
@@ -315,8 +325,13 @@ export function registerCasesIpc(
   handle('cases:markdown', async (value) => {
     const args = input(value, ['caseId', 'context']);
     const op = operation(args.context);
-    if (args.context.context.kind !== 'team')
-      return storedCaseMarkdown(cases.read(args.caseId, op));
+    if (args.context.context.kind !== 'team') {
+      const name = localAuthorName?.();
+      return storedCaseMarkdown(
+        cases.read(args.caseId, op),
+        name ? [{ id: 'local', name }] : [],
+      );
+    }
     cases.team!.sync.exportGuard();
     const people = await cases.people(op).catch(() => []);
     cases.team!.sync.exportGuard();

@@ -61,14 +61,15 @@ const messages: Record<string, string> = {
   'unknown-case': 'This case is not available in the current workspace.',
   'requester-profile-unavailable':
     'The Zendesk requester profile is unavailable.',
-  'invalid-customer':
-    'Use a name and an optional reference of up to 120 characters each.',
+  'invalid-customer': 'Enter a name and check the email, username and scope.',
   'unknown-customer':
     'This customer is unavailable. Refresh the lookup and try again.',
   'customer-storage-unavailable':
     'Secure storage is unavailable. Try again when it is unlocked.',
-  'customer-personal-only':
-    'Use your personal workspace to access saved customers.',
+  'customer-identity-conflict':
+    'These details match different customers. Check the email and username or choose a customer from the lookup.',
+  'team-customers-unavailable':
+    'The Team customer directory is unavailable. Reopen the case and try again.',
   'search-preparing': 'Saved-work search is preparing. Try again shortly.',
   'search-unavailable':
     'Saved-work search is unavailable. Try again in this workspace.',
@@ -77,6 +78,9 @@ const messages: Record<string, string> = {
   'unknown-chat':
     'This chat is no longer open, so a case can’t be created from it.',
   'unknown-entry': 'This entry is no longer available. Read the case again.',
+  'case-question-changed': 'The question changed. Refresh it.',
+  'case-answer-unavailable': 'The answer is no longer pending.',
+  'invalid-question-answer': 'Enter an answer of 1 to 4000 characters.',
   'unknown-change': 'This change is no longer available.',
   'case-assignment-denied':
     'Workspace editors can assign themselves. Only the case owner can assign someone else, and personal cases can only select You.',

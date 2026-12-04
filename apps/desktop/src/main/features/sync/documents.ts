@@ -65,6 +65,7 @@ export class TeamDocuments {
       op,
     );
     this.guard(op, true);
+    if (this.read(id, op).title !== c.title) throw Error('case-changed');
     this.sync.queue('title', id, { title: checkedTitle(clean.text) });
     return clean.text;
   }
@@ -88,6 +89,16 @@ export class TeamDocuments {
       throw Error('case-changed');
     let value = input === undefined ? undefined : checkedCaseEntry(input);
     if (value?.section === 'resolution') throw Error('reserved-field');
+    if (before && value && value.section !== before.section)
+      throw Error('invalid-entry');
+    if (
+      before?.section === 'questions' &&
+      before.recipientId &&
+      value &&
+      value.pill !== before.pill &&
+      value.pill !== 'Open'
+    )
+      throw Error('reserved-field');
     if (value) {
       const fields = ['text', 'label', 'detail'].filter(
         (k) => value![k as keyof EntryValue] !== undefined,
@@ -121,12 +132,13 @@ export class TeamDocuments {
       onBehalfOf: !op.humanEditRequestId,
       ...(run === undefined ? {} : { ownerRevision: run }),
     });
+    const entry = value ?? before!;
     const update = {
       caseId: id,
       entryId: target,
       changeId: queued.id,
-      section: (value ?? before!).section,
-      text: `Queued · ${(value ?? before!).text.slice(0, 140)}`,
+      section: entry.section,
+      text: `Queued · ${(entry.text || entry.detail || '').slice(0, 140)}`,
       version: (before?.version ?? 0) + 1,
     };
     op.committed?.(update);
@@ -135,12 +147,27 @@ export class TeamDocuments {
   undo(id: string, changeId: string, op: CaseOperation) {
     const c = this.read(id, op),
       change = c.changes.find((h) => h.id === changeId);
+    const lease = this.guard(op, true);
+    if (!change) throw Error('unknown-change');
+    if (change.undoneAt) throw Error('already-undone');
+    const entry = c.entries.find((e) => e.id === change.entryId);
+    const original = change.after ?? change.before;
     if (
-      !change ||
-      change.version !== c.entries.find((e) => e.id === change.entryId)?.version
+      entry?.systemOwned ||
+      original?.section === 'resolution' ||
+      (original?.section === 'actions' && original.pill !== 'Proposed') ||
+      (lease.role !== 'admin' &&
+        ![change.by, change.onBehalfOf, c.ownerId].includes(lease.accountId))
+    )
+      throw Error('reserved-field');
+    const latest = c.changes.find((item) => item.entryId === change.entryId);
+    if (
+      change.version === undefined ||
+      change.version !== (entry?.version ?? latest?.version) ||
+      (!entry && !!change.after) ||
+      this.sync.outbox(id).some((item) => item.entryId === change.entryId)
     )
       return { error: 'Changed since. Edit it instead.' };
-    this.guard(op, true);
     this.sync.queue('undo', id, {
       entryId: change.entryId,
       changeId,

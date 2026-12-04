@@ -39,7 +39,7 @@ export function RunCards({
   onDismissed,
 }: {
   record: CaseRecord;
-  // Run, Dismiss, Resume and Open show only while Auto run is available.
+  // Run, Dismiss and Resume depend on Auto run availability.
   autoRun: boolean;
   team: boolean;
   // This person: 'local', or the account id in a team.
@@ -146,8 +146,7 @@ export function RunCards({
       <HandoffCard
         record={record}
         handoff={record.handoff}
-        // Opening the source is Personal only.
-        canOpen={autoRun && !team}
+        canOpen={!!record.requestSource}
         // On the Mac that ran it, the chat already shows the steps.
         tools={showRunLog ? runLogTools(record.runLog) : undefined}
         // A failed Run or Resume stays in view when this card replaces its own.

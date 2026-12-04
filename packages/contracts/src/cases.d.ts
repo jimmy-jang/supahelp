@@ -126,3 +126,25 @@ export type CaseRecord = {
   // Newest first.
   changes: CaseChange[];
 };
+export type CustomerInput = {
+  name: string;
+  reference?: string;
+  email?: string;
+  username?: string;
+  usernameScope?: string;
+};
+export type Customer = CustomerInput & { id: string };
+export type CaseCustomerSelection = { customerId: string } | CustomerInput;
+export type CustomerSave = { linked: true } | { match: Customer };
+export type CustomerDirectory = {
+  customers: Customer[];
+  links: { caseId: string; customerId: string }[];
+  canWrite?: boolean;
+};
+export type TeamCustomerPage = CustomerDirectory & { next?: string };
+
+export function checkedCustomerSelection(value: unknown): CaseCustomerSelection;
+export function customerEmailKey(value: string | undefined): string | undefined;
+export function customerUsernameKey(
+  value: Pick<CustomerInput, 'username' | 'usernameScope'>,
+): string | undefined;

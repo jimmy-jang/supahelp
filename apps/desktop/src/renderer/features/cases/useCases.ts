@@ -145,6 +145,7 @@ export function useCases() {
       ? snapshot.cases
       : [];
   return {
+    customerRevision: snapshot.customerRevision,
     people,
     assigning,
     async assign(
@@ -251,12 +252,7 @@ export function useCases() {
     cancelEdit: (requestId: string) =>
       window.supahelp.cancelCaseEdit({ context, requestId }),
     cases: visible.map((c) => ({
-      ...toCase(
-        c,
-        undefined,
-        collaboration.value?.members,
-        c.fromSource ? localName(account) : undefined,
-      ),
+      ...toCase(c, undefined, collaboration.value?.members, localName(account)),
       questionsForYou: c.entries.filter(
         (e) =>
           e.section === 'questions' &&

@@ -92,3 +92,23 @@ test('stored Markdown keeps the Next step detail', () => {
     ),
   );
 });
+
+test('stored Markdown displays a detail-only problem and names the person behind AI edits', () => {
+  const r = record({
+    entries: [
+      entry('problem', 'text', '', {
+        detail: 'The retry charged both invoices.',
+        authorId: 'assistant',
+        onBehalfOf: 'person',
+      }),
+      entry('customer', 'text', 'Uses annual billing.'),
+    ],
+  });
+  const md = storedCaseMarkdown(r, [{ id: 'person', name: 'James Lee' }]);
+  assert.ok(
+    md.includes(
+      '## Problem\n\nThe retry charged both invoices.\n\n_James Lee_',
+    ),
+  );
+  assert.ok(md.includes('### Customer information\n\nUses annual billing.'));
+});

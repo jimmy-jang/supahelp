@@ -15,13 +15,12 @@ export async function lookupRequester(
     return zendesk.requester(request.subdomain, request.ticketId, signal);
 
   if (request.kind === 'gmail' || request.kind === 'outlook') {
-    const name = await connections.mailSender(
+    return connections.mailSender(
       request.kind,
       request.mailbox,
       request.messageId,
       signal,
     );
-    return name ? { name } : undefined;
   }
 
   if (request.kind !== 'slack') return;
@@ -59,5 +58,5 @@ export async function lookupRequester(
     profile.real_name,
     profile.name,
   ].find((value) => typeof value === 'string' && value.trim());
-  return typeof name === 'string' ? { name } : undefined;
+  return typeof name === 'string' ? { name, slackUserId: user } : undefined;
 }

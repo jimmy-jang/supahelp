@@ -88,20 +88,13 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     assert.ok(
       ![...overrides.keys()].some((key) => key.startsWith('mcp_servers.')),
     );
-    const { kind } = JSON.parse(prompt);
+    assert.equal(JSON.parse(prompt).kind, 'playbook');
     output(
-      JSON.stringify(
-        kind === 'resolution'
-          ? {
-              resolution:
-                'Alex Example fixed duplicate invoices by adding a retry guard.',
-            }
-          : {
-              title: 'Safe invoice retries',
-              markdown:
-                '## Retry safely\n\nAvoid duplicate invoice requests.\n\n- Check the previous request result before retrying.',
-            },
-      ),
+      JSON.stringify({
+        title: 'Safe invoice retries',
+        markdown:
+          '## Retry safely\n\nAvoid duplicate invoice requests.\n\n- Check the previous request result before retrying.',
+      }),
     );
     return;
   }
@@ -199,6 +192,9 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       const result = await client.callTool({
         name: 'hand_off',
         arguments: {
+          ...(prompt.includes('Refund for double charge')
+            ? { caseTitle: 'Refund request for duplicate charge' }
+            : {}),
           found: ['The ticket was read.'],
           notDone,
           next: 'Reply to the customer with the refund status.',
@@ -423,23 +419,104 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     const read = await client.callTool({ name: 'read_case', arguments: {} });
     const doc = JSON.parse(read.content[0].text),
       entry = doc.entries[0];
+    if (current === 'assign the release question to person') {
+      const people = await client.callTool({
+        name: 'list_case_people',
+        arguments: {},
+      });
+      const { people: members } = JSON.parse(people.content[0].text);
+      const question = doc.entries.find(
+        (item) => item.text === 'Which release contains the fix?',
+      );
+      const result = await client.callTool({
+        name: 'assign_case_question',
+        arguments: {
+          entryId: question.id,
+          version: question.version,
+          recipientId: members.find((member) => member.role === 'member').id,
+        },
+      });
+      assert.equal(result.isError, undefined, result.content[0].text);
+      output('Assigned the release question.');
+      return;
+    }
+    if (current === 'publish the pending answer') {
+      const pending = await client.callTool({
+        name: 'list_case_answers',
+        arguments: {},
+      });
+      assert.equal(pending.isError, undefined, pending.content[0].text);
+      const { answers } = JSON.parse(pending.content[0].text);
+      assert.equal(answers.length, 1);
+      const result = await client.callTool({
+        name: 'publish_case_answer',
+        arguments: { answerId: answers[0].id },
+      });
+      assert.equal(result.isError, undefined, result.content[0].text);
+      output('Published the answer.');
+      return;
+    }
+    if (
+      current === 'rename this case to invoice retry' ||
+      current === 'rename this case to double invoice investigation'
+    ) {
+      const result = await client.callTool({
+        name: 'rename_case',
+        arguments: {
+          title: current.endsWith('invoice retry')
+            ? 'Invoice retry'
+            : 'Double invoice investigation',
+          expectedTitle: doc.title,
+        },
+      });
+      assert.equal(result.isError, undefined, result.content[0].text);
+      output('Renamed the case.');
+      return;
+    }
+    if (
+      current === 'create and link chat customer' ||
+      current === 'link fixture customer'
+    ) {
+      let selection = { name: 'Chat customer' };
+      if (current === 'link fixture customer') {
+        const search = await client.callTool({
+          name: 'find_case_customers',
+          arguments: { query: 'Fixture customer' },
+        });
+        assert.equal(search.isError, undefined, search.content[0].text);
+        const { matches } = JSON.parse(search.content[0].text);
+        assert.equal(matches.length, 1);
+        selection = { customerId: matches[0].id };
+      }
+      const result = await client.callTool({
+        name: 'set_case_customer',
+        arguments: selection,
+      });
+      assert.equal(result.isError, undefined, result.content[0].text);
+      assert.equal(JSON.parse(result.content[0].text).linked, true);
+      output('Linked the customer.');
+      return;
+    }
     if (
       current === 'can you resolve this case?' ||
+      current ===
+        'draft a resolution for this case and show it for my review.' ||
       current === 'revise the resolution to mention testing three retries'
     ) {
       const revise = current.startsWith('revise');
       const review = doc.resolutionDraft && !revise;
       const version = doc.resolutionDraft?.version ?? 0;
+      let text = 'A retry guard stopped duplicate invoices.';
+      if (revise) text = 'Added a retry guard and tested three retries.';
+      else if (current.startsWith('draft')) {
+        text =
+          doc.currentPersonId === 'local'
+            ? 'Alex Example confirmed a retry guard fixed duplicate invoice requests.'
+            : 'Corrected the duplicate retry.';
+      }
       const result = await client.callTool({
         name: review ? 'review_resolution_draft' : 'save_resolution_draft',
-        arguments: review
-          ? { version }
-          : {
-              version,
-              text: revise
-                ? 'Added a retry guard and tested three retries.'
-                : 'A retry guard stopped duplicate invoices.',
-            },
+        arguments: review ? { version } : { version, text },
       });
       assert.equal(result.isError, undefined, result.content[0].text);
       output('Review the draft and use Confirm Resolve in chat.');
