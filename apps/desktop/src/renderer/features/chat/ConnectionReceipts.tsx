@@ -1,3 +1,4 @@
+import { DecisionCard } from '../../components/DecisionCard';
 import { useState } from 'react';
 import type { Reply } from '../../../contracts/chat';
 import type {
@@ -55,8 +56,33 @@ export function ConnectionReceipts({
     decision: 'reply-found' | 'reply-not-found',
   ) => Promise<Reply<void>>;
 }) {
+  if (!actions.length) return null;
+  return (
+    <section aria-label={`${name} actions`} className="flex flex-col gap-3">
+      {actions.map((action) => (
+        <ConnectionReceipt
+          key={action.id}
+          {...{ action, name, onDecision, onReplyOutcome }}
+        />
+      ))}
+    </section>
+  );
+}
+
+function ConnectionReceipt({
+  action,
+  name,
+  onDecision,
+  onReplyOutcome,
+}: Pick<
+  Parameters<typeof ConnectionReceipts>[0],
+  'name' | 'onDecision' | 'onReplyOutcome'
+> & { action: ConnectionAction }) {
+  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const decide = async (id: string, decision: ZendeskDecision) => {
+    if (pending) return;
+    setPending(true);
     setError(undefined);
     try {
       const result = await (decision === 'reply-found' ||
@@ -69,101 +95,101 @@ export function ConnectionReceipts({
       setError(
         'The decision could not be delivered. Check the action status before trying again.',
       );
+    } finally {
+      setPending(false);
     }
   };
-  if (!actions.length) return null;
   return (
-    <section aria-label={`${name} actions`} className="flex flex-col gap-3">
-      {error && (
-        <p role="alert" className="m-0 text-bad">
-          {error}
-        </p>
-      )}
-      {actions.map((action) => (
-        <div
-          key={action.id}
-          className="flex flex-col gap-2.5 rounded-card bg-surface px-3.5 py-3 shadow-1"
-        >
-          <div className="flex items-center gap-2">
-            <b>{toolTitle(action.tool)}</b>
-            <span
-              role="status"
-              className={
-                ['pending', 'unknown'].includes(action.status)
-                  ? 'text-attn'
-                  : 'text-ink-3'
-              }
-            >
-              {
-                {
-                  pending: 'Needs approval',
-                  running: 'Running',
-                  verified: 'Verified',
-                  returned: 'Done',
-                  failed: 'Failed',
-                  unknown: 'Outcome unknown',
-                  cancelled: 'Cancelled',
-                  reviewed: 'Checked by you',
-                }[action.status]
-              }
-            </span>
-          </div>
-          <p className="m-0 text-meta text-ink-2">
-            {[name, action.account].filter(Boolean).join(' · ')}
-          </p>
-          <Fields fields={actionFields(action.tool, action.arguments)} />
-          <details className="text-meta text-ink-3">
-            <summary className="cursor-pointer">Technical details</summary>
-            <pre className="mt-2 mb-0 max-h-64 overflow-auto rounded-item bg-canvas p-3 font-mono whitespace-pre-wrap break-words select-text">
-              {JSON.stringify(action.arguments, null, 2)}
-            </pre>
-          </details>
-          {action.message && (
-            <p className="m-0 text-meta text-ink-2">{action.message}</p>
-          )}
-          {action.status === 'pending' && (
-            <div className="flex gap-2">
-              <Button onClick={() => decide(action.id, 'approve')}>
-                Approve {name} action
-              </Button>
-              <Button
-                kind="secondary"
-                onClick={() => decide(action.id, 'deny')}
-              >
-                Cancel action
-              </Button>
-            </div>
-          )}
-          {onReplyOutcome &&
+    <DecisionCard
+      title={toolTitle(action.tool)}
+      status={
+        {
+          pending: 'Needs approval',
+          running: 'Running',
+          verified: 'Verified',
+          returned: 'Done',
+          failed: 'Failed',
+          unknown: 'Outcome unknown',
+          cancelled: 'Cancelled',
+          reviewed: 'Checked by you',
+        }[action.status]
+      }
+      attention={action.status === 'pending' || action.status === 'unknown'}
+      context={[name, action.account].filter(Boolean).join(' · ')}
+      actionId={action.id}
+      busy={pending}
+      error={error}
+      actions={
+        action.status === 'pending' ||
+        action.status === 'unknown' ||
+        (action.status === 'reviewed' &&
+          onReplyOutcome &&
           action.tool === 'reply_to_ticket' &&
-          (action.status === 'unknown' ||
-            (action.status === 'reviewed' && !action.zendeskReview)) ? (
-            <div className="flex flex-wrap gap-2">
-              <Button
-                kind="secondary"
-                onClick={() => void decide(action.id, 'reply-found')}
-              >
-                I found the reply in Zendesk
-              </Button>
-              <Button
-                kind="secondary"
-                onClick={() => void decide(action.id, 'reply-not-found')}
-              >
-                I confirmed it wasn’t posted
-              </Button>
-            </div>
-          ) : (
-            action.status === 'unknown' && (
-              <Button
-                kind="secondary"
-                onClick={() => decide(action.id, 'checked')}
-              >
-                I’ve checked the outcome in {name}
-              </Button>
-            )
-          )}
-        </div>
-      ))}
-    </section>
+          !action.zendeskReview) ? (
+          <>
+            {' '}
+            {action.status === 'pending' && (
+              <>
+                <Button
+                  disabled={pending}
+                  onClick={() => decide(action.id, 'approve')}
+                >
+                  Approve {name} action
+                </Button>
+                <Button
+                  disabled={pending}
+                  kind="secondary"
+                  onClick={() => decide(action.id, 'deny')}
+                >
+                  Cancel action
+                </Button>
+              </>
+            )}
+            {onReplyOutcome &&
+            action.tool === 'reply_to_ticket' &&
+            (action.status === 'unknown' ||
+              (action.status === 'reviewed' && !action.zendeskReview)) ? (
+              <>
+                <Button
+                  disabled={pending}
+                  kind="secondary"
+                  onClick={() => void decide(action.id, 'reply-found')}
+                >
+                  I found the reply in Zendesk
+                </Button>
+                <Button
+                  disabled={pending}
+                  kind="secondary"
+                  onClick={() => void decide(action.id, 'reply-not-found')}
+                >
+                  I confirmed it wasn’t posted
+                </Button>
+              </>
+            ) : (
+              action.status === 'unknown' && (
+                <Button
+                  disabled={pending}
+                  kind="secondary"
+                  onClick={() => decide(action.id, 'checked')}
+                >
+                  I’ve checked the outcome in {name}
+                </Button>
+              )
+            )}
+          </>
+        ) : undefined
+      }
+    >
+      <Fields fields={actionFields(action.tool, action.arguments)} />
+      <details className="text-meta text-ink-3">
+        <summary className="cursor-pointer">Technical details</summary>
+        <pre className="mt-2 mb-0 max-h-64 overflow-auto rounded-item bg-canvas p-3 font-mono whitespace-pre-wrap break-words select-text">
+          {JSON.stringify(action.arguments, null, 2)}
+        </pre>
+      </details>
+      {action.message && (
+        <p className="m-0 text-meta text-ink-2">{action.message}</p>
+      )}
+    </DecisionCard>
   );
 }
