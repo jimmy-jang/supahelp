@@ -11,7 +11,7 @@ import type { CaseNotification } from '../contracts/sync';
 import type { PlaybookRecord } from '../contracts/playbooks';
 import { useCaseLinks } from './app/useCaseLinks';
 import { useDocumentPanel } from './app/useDocumentPanel';
-import { Button } from './components/Button';
+import { ChatClarification } from './features/chat/ChatClarification';
 import { Icon, IconButton } from './components/Icon';
 import { FindBar } from './components/FindBar';
 import { InlineTitle } from './components/InlineTitle';
@@ -51,6 +51,7 @@ import {
 import { Onboarding } from './features/onboarding/Onboarding';
 import { InsightsView } from './features/insights/InsightsView';
 import { LocalPlaybookDoc } from './features/playbooks/LocalPlaybookDoc';
+import { CustomerReplyDraft } from './features/chat/CustomerReplyDraft';
 import { FileApprovalCard } from './features/chat/FileApprovalCard';
 import { PlaybookChatCard } from './features/playbooks/PlaybookChatCard';
 import { PlaybookDoc } from './features/playbooks/PlaybookDoc';
@@ -855,6 +856,9 @@ export function App() {
                   : {
                       kind: message.role === 'user' ? 'you' : 'ai',
                       text: message.text,
+                      ...(message.role === 'user' && message.question
+                        ? { question: message.question }
+                        : {}),
                     },
           ),
         ...(offerCase ? [{ kind: 'suggest' } as const] : []),
@@ -1231,36 +1235,29 @@ export function App() {
                       />
                     )}
                     {realChat.clarification && (
-                      <section
-                        aria-label="Supa clarification"
-                        className="flex flex-col gap-2 rounded-card bg-surface p-4"
-                      >
-                        <p className="m-0 text-ink">
-                          {realChat.clarification.question}
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          {realChat.clarification.options.map((option) => (
-                            <Button
-                              key={option}
-                              kind="secondary"
-                              disabled={
-                                realChat.status !== 'idle' || live.sending
-                              }
-                              onClick={() =>
-                                void live.send(
-                                  option,
-                                  realChat.id,
-                                  undefined,
-                                  undefined,
-                                  realChat.clarification?.id,
-                                )
-                              }
-                            >
-                              {option}
-                            </Button>
-                          ))}
-                        </div>
-                      </section>
+                      <ChatClarification
+                        key={realChat.clarification.id}
+                        request={realChat.clarification}
+                        busy={realChat.status !== 'idle' || live.sending}
+                        onChoose={(option, id) =>
+                          void live.send(
+                            option,
+                            realChat.id,
+                            undefined,
+                            undefined,
+                            id,
+                          )
+                        }
+                      />
+                    )}
+                    {realChat.customerReply && (
+                      <CustomerReplyDraft
+                        key={realChat.id}
+                        chatId={realChat.id}
+                        draft={realChat.customerReply}
+                        onConnections={() => void openSettings('connections')}
+                        busy={realChat.status !== 'idle' || live.sending}
+                      />
                     )}
                     {realChat.fileApproval && (
                       <FileApprovalCard

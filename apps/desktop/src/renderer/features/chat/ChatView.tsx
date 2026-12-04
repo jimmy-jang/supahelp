@@ -305,6 +305,11 @@ export function Thread({
                         key={i}
                         className="max-w-[80%] self-end rounded-[14px] bg-sunk px-3 py-2 break-words whitespace-pre-wrap select-text"
                       >
+                        {m.question && (
+                          <p className="m-0 mb-1 text-meta text-ink-2">
+                            {m.question}
+                          </p>
+                        )}
                         {m.text}
                       </div>
                     );

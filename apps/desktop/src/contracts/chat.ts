@@ -71,7 +71,8 @@ export type ModelsSettings = {
 };
 
 export type ChatMessage =
-  | { role: 'user' | 'assistant'; text: string }
+  | { role: 'user'; text: string; question?: string }
+  | { role: 'assistant'; text: string }
   | (CaseUpdate & { role: 'case'; note?: string });
 /** A project file change the model is waiting for the user to approve. */
 export type FileApproval = {
@@ -85,7 +86,12 @@ export type FileApproval = {
   after: string;
 };
 export type Conversation = {
-  clarification?: { id: string; question: string; options: string[] };
+  clarification?: {
+    id: string;
+    question: string;
+    options: string[];
+    details?: string[];
+  };
   customerReply?: {
     site: string;
     ticketId: number;
@@ -372,6 +378,15 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
         context: ContextStamp;
       },
     ): Promise<Reply<string>>;
+    editCustomerReply(input: {
+      chatId: string;
+      version: number;
+      body: string;
+    }): Promise<Reply<void>>;
+    reviewCustomerReply(input: {
+      chatId: string;
+      version: number;
+    }): Promise<Reply<void>>;
     sendMessage(
       message: SendMessage,
       context?: ContextStamp,

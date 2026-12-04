@@ -112,6 +112,8 @@ const errors: Record<string, string> = {
   'codex-missing': 'Install Codex or choose its executable in Models settings.',
   'codex-auth':
     'OpenAI authentication failed. Check your selected connection in Models settings.',
+  'reply-draft-changed':
+    'This draft changed. Review the latest version and try again.',
   'codex-failure':
     'OpenAI could not finish this reply. Check your connection, balance and usage limits, then start a new chat.',
   'codex-limit':
@@ -327,18 +329,31 @@ export class ChatService {
       // shortcut: only text history transfers; retain prior uploads when cross-model file context is needed.
       prompt = `Previous conversation (context only):\n${chat.messages
         .filter((message) => message.role !== 'case')
-        .map((message) => `${message.role}: ${message.text}`)
+        .map((message) =>
+          message.role === 'user' && message.question
+            ? `Question from Supa: ${message.question}\nuser: ${message.text}`
+            : `${message.role}: ${message.text}`,
+        )
         .join('\n')}\n\nCurrent user message:\n${prompt}`;
     }
     session ??= this.provider.open(options, id);
     if (options) chat.options = structuredClone(options);
     this.sessions.set(id, session);
     this.chats.set(id, chat);
-    if (chat.clarification) {
+    const clarification = chat.clarification;
+    if (clarification) {
       prompt = `Pending question from Supa: ${JSON.stringify(chat.clarification)}\n\n${prompt}`;
       delete chat.clarification;
     }
-    this.start(chat, session, prompt, files, text);
+    this.start(
+      chat,
+      session,
+      prompt,
+      files,
+      text,
+      undefined,
+      clarification?.question,
+    );
     return id;
   }
 
@@ -427,12 +442,14 @@ export class ChatService {
     text: string,
     // Set for an Auto run turn.
     step?: (server: string, tool: string) => void,
+    question?: string,
   ) {
     const id = chat.id;
     const background = !!step;
     chat.messages.push(
       {
         role: 'user',
+        ...(question ? { question } : {}),
         text: text + files.map((file) => `\n[Attached: ${file.name}]`).join(''),
       },
       { role: 'assistant', text: '' },
@@ -607,6 +624,21 @@ export class ChatService {
     )
       throw Error('case-turn-ended');
     chat.resolutionReview = review;
+    this.publish(chat);
+  }
+
+  readCustomerReply(chatId: string, version: number) {
+    const draft = this.chats.get(chatId)?.customerReply;
+    if (!draft || draft.version !== version || readOnlyChats.has(chatId))
+      throw Error('reply-draft-changed');
+    return draft;
+  }
+
+  editCustomerReply(chatId: string, version: number, body: string) {
+    if (this.turns.has(chatId)) throw Error('reply-running');
+    const draft = this.readCustomerReply(chatId, version);
+    const chat = this.chats.get(chatId)!;
+    chat.customerReply = { ...draft, body, version: version + 1 };
     this.publish(chat);
   }
 

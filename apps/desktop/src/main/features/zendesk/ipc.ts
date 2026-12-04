@@ -2,6 +2,8 @@ import type { ZendeskDecision } from '../../../contracts/connections.ts';
 import type { BrowserWindow, IpcMain } from 'electron';
 import type { Reply } from '../../../contracts/chat';
 import { isTrustedSender } from '../../ipc/trusted-sender.ts';
+import { proposeZendeskReply } from '../chat/chat-work.ts';
+import { ConnectionActionError } from '../connections/actions.ts';
 import type { ChatService } from '../chat/service';
 import type { ZendeskConnector } from './service';
 import { zendeskSetup } from './validation.ts';
@@ -47,6 +49,37 @@ export function registerZendeskIpc(
   handle('zendesk:disconnect', async (_, guard) => {
     chats.refreshTools();
     await zendesk.disconnect(guard);
+  });
+  handle('chat:review-customer-reply', async (input, guard) => {
+    const { chatId, version } = (input ?? {}) as Record<string, unknown>;
+    if (
+      typeof chatId !== 'string' ||
+      !/^[a-zA-Z0-9-]{1,100}$/.test(chatId) ||
+      typeof version !== 'number' ||
+      !Number.isSafeInteger(version)
+    )
+      throw Error('Invalid draft.');
+    const draft = chats.readCustomerReply(chatId, version);
+    const check = () => {
+      guard?.();
+      chats.readCustomerReply(chatId, version);
+      if (zendesk.snapshot().site !== draft.site)
+        throw Error('Connect the Zendesk workspace for this draft.');
+    };
+    check();
+    zendesk.resumeChat(chatId);
+    const agent = await zendesk.agent(chatId, undefined, check);
+    if (!agent?.tools.some((tool) => tool.name === 'reply_to_ticket'))
+      throw Error('Zendesk reply access is unavailable.');
+    try {
+      await proposeZendeskReply(agent, draft);
+    } catch (error) {
+      if (
+        !(error instanceof ConnectionActionError) ||
+        error.receipt.status !== 'cancelled'
+      )
+        throw error;
+    }
   });
   handle('zendesk:decide', (input) => {
     const value = input as { id?: unknown; decision?: unknown } | null;

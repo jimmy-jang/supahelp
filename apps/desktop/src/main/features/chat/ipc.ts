@@ -183,6 +183,20 @@ export function registerChatIpc({
     sent?.(id);
     return id;
   });
+  handle('chat:edit-customer-reply', (input) => {
+    const { chatId, version, body } = (input ?? {}) as Record<string, unknown>;
+    if (
+      typeof chatId !== 'string' ||
+      !/^[a-zA-Z0-9-]{1,100}$/.test(chatId) ||
+      typeof version !== 'number' ||
+      !Number.isSafeInteger(version) ||
+      typeof body !== 'string' ||
+      !body.trim() ||
+      body.length > 12000
+    )
+      throw Error('invalid-message');
+    chats.editCustomerReply(chatId, version, body);
+  });
   handle('chat:stop', (id) => {
     if (typeof id !== 'string' || id.length > 100) throw Error('unknown-chat');
     chats.stop(id);

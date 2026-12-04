@@ -198,5 +198,9 @@ test('a saved clarification survives restart and a choice can only be submitted 
   assert.match(prompts.at(-1), /Which draft/);
   assert.match(prompts.at(-1), /Current user message:\nCustomer reply$/);
   assert.equal(chats.snapshot().chats[0].clarification, undefined);
+  assert.equal(
+    chats.snapshot().chats[0].messages.at(-2).question,
+    question.question,
+  );
   assert.throws(() => chats.send(choice), /already been answered/);
 });

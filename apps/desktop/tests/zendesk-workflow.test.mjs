@@ -773,3 +773,84 @@ test('manual review records whether a public reply was found', async (t) => {
   await assert.rejects(agent.call('reply_to_ticket', args), /already verified/);
   assert.equal(fixture.writes.length, 1);
 });
+
+test('draft review submits the saved version to approval with no model turn', async (t) => {
+  const { connector, fixture } = await setup(t);
+  const handlers = new Map();
+  const frame = {};
+  const contents = { mainFrame: frame, getURL: () => 'file:///app/index.html' };
+  const event = { sender: contents, senderFrame: frame };
+  const draft = {
+    site: 'https://acme.zendesk.com',
+    ticketId: 123,
+    body: 'Hi,\n\nWe are checking the settings.',
+    version: 2,
+  };
+  registerZendeskIpc(
+    { handle: (name, run) => handlers.set(name, run) },
+    () => ({ webContents: contents }),
+    'file:///app/index.html',
+    connector,
+    {
+      readCustomerReply(id, version) {
+        assert.equal(id, 'review-chat');
+        assert.equal(version, draft.version);
+        return { ...draft };
+      },
+    },
+  );
+  const review = handlers.get('chat:review-customer-reply');
+  assert.equal(typeof review, 'function');
+  assert.equal(
+    (await review(event, { chatId: 'review-chat', version: 1 })).ok,
+    false,
+  );
+  const request = { chatId: 'review-chat', version: 2 };
+  const stale = review(event, request);
+  const first = await proposed(connector);
+  draft.version++;
+  await connector.decide(first.id, 'approve');
+  assert.equal((await stale).ok, true);
+  assert.equal(fixture.writes.length, 0);
+  const current = review(event, { ...request, version: 3 });
+  const receipt = await proposed(connector);
+  assert.equal(receipt.arguments.body, draft.body);
+  assert.equal(receipt.arguments.ticket_id, 123);
+  assert.equal(fixture.writes.length, 0);
+  await connector.decide(receipt.id, 'approve');
+  assert.equal((await current).ok, true);
+  assert.deepEqual(
+    fixture.comments.map(({ body, public: visible }) => [body, visible]),
+    [[draft.body, true]],
+  );
+});
+
+test('structured questions preserve choice details and support a required typed answer', async () => {
+  const { chatWorkAgent } =
+    await import('../src/main/features/chat/chat-work.ts');
+  const work = {};
+  const agent = chatWorkAgent({
+    current: () => work,
+    save: (update) => Object.assign(work, update),
+    receipts: async () => [],
+  });
+  await agent.call('ask_chat_choice', {
+    question: 'Which draft?',
+    options: [
+      { label: 'Customer reply', detail: 'Draft an investigation update.' },
+      { label: 'Resolution', detail: 'Record what fixed the case.' },
+    ],
+  });
+  assert.deepEqual(work.clarification.options, [
+    'Customer reply',
+    'Resolution',
+  ]);
+  assert.deepEqual(work.clarification.details, [
+    'Draft an investigation update.',
+    'Record what fixed the case.',
+  ]);
+  delete work.clarification;
+  await agent.call('ask_chat_question', { question: 'What fixed the issue?' });
+  assert.equal(work.clarification.question, 'What fixed the issue?');
+  assert.deepEqual(work.clarification.options, []);
+});

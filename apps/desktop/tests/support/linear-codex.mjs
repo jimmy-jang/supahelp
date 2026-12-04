@@ -49,9 +49,13 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     result({ turn: { id: 'fixture-turn' } });
     const agent = new Client({ name: 'controlled-agent', version: '1.0.0' });
     try {
-      const zendesk = request.params.input.some(
-        (item) => item.type === 'text' && item.text.includes('Zendesk'),
+      const prompt = request.params.input
+        .findLast((item) => item.type === 'text')
+        ?.text.trim();
+      const clarify = prompt?.endsWith(
+        'Prepare a draft for Zendesk ticket 123',
       );
+      const zendesk = clarify || prompt?.endsWith('Customer reply');
       const custom = request.params.input.some(
         (item) => item.type === 'text' && item.text.includes('custom API'),
       );
@@ -63,7 +67,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         : custom
           ? 'custom_api'
           : zendesk
-            ? 'zendesk'
+            ? 'supahelp-chat'
             : 'linear';
       await agent.connect(
         new StreamableHTTPClientTransport(
@@ -106,13 +110,12 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         });
         return;
       }
-      const read = await agent.callTool(
-        custom
-          ? { name: 'read_record', arguments: { id: 'customer-1' } }
-          : zendesk
-            ? { name: 'get_ticket', arguments: { ticket_id: 123 } }
+      if (!zendesk)
+        await agent.callTool(
+          custom
+            ? { name: 'read_record', arguments: { id: 'customer-1' } }
             : { name: 'get_issue', arguments: { id: 'SUP-1' } },
-      );
+        );
       const written = await agent.callTool(
         custom
           ? {
@@ -120,14 +123,31 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
               arguments: { id: 'customer-1', status: 'investigating' },
             }
           : zendesk
-            ? {
-                name: 'reply_to_ticket',
-                arguments: {
-                  ticket_id: 123,
-                  body: 'We are investigating checkout.',
-                  updated_stamp: JSON.parse(read.content[0].text).updated_at,
-                },
-              }
+            ? clarify
+              ? {
+                  name: 'ask_chat_choice',
+                  arguments: {
+                    question: 'Which draft should I create?',
+                    options: [
+                      {
+                        label: 'Customer reply',
+                        detail: 'Draft a public update for Zendesk ticket 123.',
+                      },
+                      {
+                        label: 'Resolution draft',
+                        detail: 'Record what fixed the case.',
+                      },
+                    ],
+                  },
+                }
+              : {
+                  name: 'save_zendesk_reply',
+                  arguments: {
+                    ticket_id: 123,
+                    body: 'We are investigating checkout.',
+                    version: 0,
+                  },
+                }
             : {
                 name: 'create_issue',
                 arguments: { title: 'Investigate checkout' },
@@ -144,7 +164,9 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
             : custom
               ? 'The custom API accepted the requested status.'
               : zendesk
-                ? 'Zendesk accepted the customer reply.'
+                ? clarify
+                  ? ''
+                  : 'Saved the customer reply draft.'
                 : 'Linear created the issue: Investigate checkout.',
         },
       });

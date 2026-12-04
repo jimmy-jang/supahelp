@@ -213,6 +213,7 @@ export async function boot(
   const chats = new ChatService(models, (snapshot) =>
     publish('chat:changed', snapshot),
   );
+  models.configureChatWork(chats, async () => []);
   const renderer = join(packagedRoot, '.vite/renderer/main_window/index.html');
   const location = pathToFileURL(renderer).href;
   registerAccountsIpc(ipcMain, () => window, location, accounts);

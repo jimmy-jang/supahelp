@@ -191,6 +191,8 @@ export function scopedFeatureIpc(
     'chat:remove',
     'chat:rename',
     'chat:send',
+    'chat:edit-customer-reply',
+    'chat:review-customer-reply',
     'chat:stop',
     'chat:fileApproval',
     'chat:projects',

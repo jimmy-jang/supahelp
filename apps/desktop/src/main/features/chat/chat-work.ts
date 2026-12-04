@@ -50,13 +50,33 @@ export function chatWorkAgent(input: {
         'Read the current customer reply draft and authoritative action receipts for this chat.',
       ),
       tool(
+        'ask_chat_question',
+        'Ask for a required fact that needs a typed answer. End your turn after asking.',
+        {
+          question: { ...text, maxLength: 200 },
+        },
+      ),
+      tool(
         'ask_chat_choice',
         'Offer choices when context leaves a meaningful ambiguity. End your turn after offering them.',
         {
           question: { ...text, maxLength: 200 },
           options: {
             type: 'array',
-            items: { ...text, maxLength: 80 },
+            items: {
+              anyOf: [
+                { ...text, maxLength: 80 },
+                {
+                  type: 'object',
+                  properties: {
+                    label: { ...text, maxLength: 80 },
+                    detail: { ...text, maxLength: 160 },
+                  },
+                  required: ['label', 'detail'],
+                  additionalProperties: false,
+                },
+              ],
+            },
             minItems: 2,
             maxItems: 3,
           },
@@ -88,18 +108,28 @@ export function chatWorkAgent(input: {
         const draft = work.customerReply;
         if (name === 'get_chat_work')
           return result({ draft, receipts: await input.receipts() });
-        if (name === 'ask_chat_choice') {
+        if (name === 'ask_chat_choice' || name === 'ask_chat_question') {
           const question =
             typeof args.question === 'string' ? args.question.trim() : '';
-          const options = Array.isArray(args.options)
-            ? args.options.map((value: unknown) =>
-                typeof value === 'string' ? value.trim() : '',
-              )
-            : [];
+          const choices =
+            name === 'ask_chat_choice' && Array.isArray(args.options)
+              ? args.options
+              : [];
+          const trim = (value: unknown) =>
+            typeof value === 'string' ? value.trim() : '';
+          const fields = (value: unknown) =>
+            value && typeof value === 'object'
+              ? (value as Record<string, unknown>)
+              : {};
+          const options = choices.map((value) =>
+            trim(typeof value === 'string' ? value : fields(value).label),
+          );
+          const details = choices.map((value) => trim(fields(value).detail));
           if (
             !question ||
             question.length > 200 ||
-            options.length < 2 ||
+            (name === 'ask_chat_choice' && options.length < 2) ||
+            details.some((detail) => detail.length > 160) ||
             options.length > 3 ||
             options.some(
               (option) =>
@@ -111,7 +141,7 @@ export function chatWorkAgent(input: {
             return result(
               {
                 error:
-                  'Use a short question with two or three distinct labels.',
+                  'Use a short question. For choices, provide two or three distinct labels.',
               },
               true,
             );
@@ -119,6 +149,7 @@ export function chatWorkAgent(input: {
             id: randomUUID(),
             question,
             options,
+            ...(details.some(Boolean) ? { details } : {}),
           };
           if (!work.clarification) input.save({ clarification });
           return result({ clarification });
@@ -169,31 +200,7 @@ export function chatWorkAgent(input: {
           );
         proposing = true;
         try {
-          const read = await zen.agent.call(
-            'get_ticket',
-            { ticket_id: draft.ticketId },
-            signal,
-          );
-          const payload = read.content.find((part) => part.type === 'text');
-          const record =
-            payload?.type === 'text' ? JSON.parse(payload.text) : null;
-          if (
-            record?.id !== draft.ticketId ||
-            typeof record.updated_at !== 'string'
-          )
-            return result(
-              { error: 'Zendesk ticket could not be verified.' },
-              true,
-            );
-          return await zen.agent.call(
-            'reply_to_ticket',
-            {
-              ticket_id: draft.ticketId,
-              body: draft.body,
-              updated_stamp: record.updated_at,
-            },
-            signal,
-          );
+          return await proposeZendeskReply(zen.agent, draft, signal);
         } finally {
           proposing = false;
         }
@@ -209,4 +216,29 @@ export function chatWorkAgent(input: {
       }
     },
   };
+}
+
+export async function proposeZendeskReply(
+  agent: AgentTools,
+  draft: NonNullable<Conversation['customerReply']>,
+  signal?: AbortSignal,
+) {
+  const read = await agent.call(
+    'get_ticket',
+    { ticket_id: draft.ticketId },
+    signal,
+  );
+  const payload = read.content.find((part) => part.type === 'text');
+  const record = payload?.type === 'text' ? JSON.parse(payload.text) : null;
+  if (record?.id !== draft.ticketId || typeof record.updated_at !== 'string')
+    throw Error('Zendesk ticket could not be verified.');
+  return await agent.call(
+    'reply_to_ticket',
+    {
+      ticket_id: draft.ticketId,
+      body: draft.body,
+      updated_stamp: record.updated_at,
+    },
+    signal,
+  );
 }

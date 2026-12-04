@@ -98,6 +98,87 @@ app.whenReady().then(async () => {
     await waitFor(
       `!!window.supahelp && !!document.querySelector('nav[aria-label="Workspace"]') && !!document.querySelector('textarea')`,
     );
+    const runZendeskDraft = async () => {
+      await evaluate(
+        `(() => {const el=document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Prepare a draft for Zendesk ticket 123'); el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+      );
+      await waitFor(
+        `!document.querySelector('button[aria-label="Send"]').disabled`,
+      );
+      await evaluate(
+        `document.querySelector('button[aria-label="Send"]').click()`,
+      );
+      const choice = `document.querySelector('main section[aria-label="Supa clarification"]')`;
+      await waitFor(`!!${choice}?.querySelector('button:not([disabled])')`);
+      assert.equal(
+        await evaluate(
+          `!!document.querySelector('main section[aria-label="Customer reply draft"]')`,
+        ),
+        false,
+      );
+      assert.ok(
+        await evaluate(
+          `${choice}.textContent.includes('Draft a public update for Zendesk ticket 123.')`,
+        ),
+      );
+      await click('Customer reply');
+      const replyDraft = `document.querySelector('main section[aria-label="Customer reply draft"]')`;
+      await waitFor(
+        `${replyDraft}?.innerText.includes('We are investigating checkout.')`,
+      );
+      assert.ok(await evaluate(`${replyDraft}.innerText.includes('Unsent')`));
+      assert.equal(zendesk.writes.length, 0);
+      await waitFor(
+        `[...${replyDraft}.querySelectorAll('button')].some(b => b.textContent === 'Edit draft' && !b.disabled)`,
+      );
+      await click('Edit draft');
+      const revisedReply = 'Hi,\n\nWe are checking the checkout settings.';
+      await evaluate(
+        `(() => { const el = document.querySelector('textarea[aria-label="Customer reply text"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(revisedReply)}); el.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+      );
+      await click('Save draft');
+      await waitFor(
+        `[...${replyDraft}.querySelectorAll('p')].some(p => p.textContent === ${JSON.stringify(revisedReply)})`,
+      );
+      await click('Review and send');
+      await waitFor(
+        `document.body.textContent.includes('Approve Zendesk action')`,
+      );
+      assert.ok(
+        await evaluate(
+          `[...document.querySelectorAll('[aria-label="Zendesk actions"] dd')].some(dd => dd.textContent === ${JSON.stringify(revisedReply)})`,
+        ),
+      );
+      assert.equal(zendesk.writes.length, 0);
+      await click('Cancel action');
+      await waitFor(
+        `[...${replyDraft}.querySelectorAll('button')].some(b => b.textContent === 'Review and send' && !b.disabled)`,
+      );
+      assert.equal(zendesk.writes.length, 0);
+      await click('Review and send');
+      await waitFor(
+        `document.body.textContent.includes('Approve Zendesk action')`,
+      );
+      await click('Approve Zendesk action');
+      await waitFor(`${replyDraft}.innerText.includes('Posted')`);
+      assert.deepEqual(zendesk.comments, [
+        { id: 1, body: revisedReply, public: true },
+      ]);
+      console.log(
+        'PASS: Zendesk reply draft is visible, editable, cancellable, and posts the exact revised body after approval.',
+      );
+    };
+    if (process.argv.includes('--zendesk-draft-only')) {
+      await waitFor(
+        `window.supahelp.getAccount().then(a => a.ok && window.supahelp.getChats(a.value.context)).then(r => r.ok)`,
+      );
+      const setup = await evaluate(
+        `window.supahelp.connectZendesk({site:'acme',access:'write'})`,
+      );
+      assert.equal(setup.ok, true, setup.error);
+      await runZendeskDraft();
+      return;
+    }
     const runOutlook = async () => {
       const outlookWrites = [];
       globalThis.fetch = async (target, options) => {
@@ -578,26 +659,7 @@ app.whenReady().then(async () => {
     }
     await goHome();
     await waitFor(`!!document.querySelector('textarea')`);
-    await evaluate(
-      `(() => {const el=document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Reply to Zendesk ticket 123'); el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
-    );
-    await waitFor(
-      `!document.querySelector('button[aria-label="Send"]').disabled`,
-    );
-    await evaluate(
-      `document.querySelector('button[aria-label="Send"]').click()`,
-    );
-    await waitFor(
-      `document.body.textContent.includes('Approve Zendesk action')`,
-    );
-    assert.equal(zendesk.writes.length, 0);
-    await click('Approve Zendesk action');
-    await waitFor(
-      `document.body.textContent.includes('Zendesk accepted the customer reply.') && document.body.textContent.includes('Verified')`,
-    );
-    assert.deepEqual(zendesk.comments, [
-      { id: 1, body: 'We are investigating checkout.', public: true },
-    ]);
+    await runZendeskDraft();
     await evaluate(
       'window.dispatchEvent(new KeyboardEvent("keydown", {key:",",metaKey:true}))',
     );
