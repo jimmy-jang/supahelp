@@ -1,3 +1,4 @@
+import { VersionComparison } from '../../components/VersionComparison';
 import { useEffect, useRef, useState } from 'react';
 import {
   caseEntryContent,
@@ -243,9 +244,18 @@ export function CaseEntryEditor({
               This entry changed. Your unsaved text is kept above. Review the
               current entry before saving.
             </p>
-            <p className="m-0 whitespace-pre-wrap">
-              Current: {current?.text ?? 'Removed'}
-            </p>
+            <VersionComparison
+              saved={
+                <p className="m-0 whitespace-pre-wrap break-words">
+                  {current?.text ?? 'Removed'}
+                </p>
+              }
+              draft={
+                <p className="m-0 whitespace-pre-wrap break-words">
+                  {value.text}
+                </p>
+              }
+            />
             {current && (
               <Button
                 kind="secondary"

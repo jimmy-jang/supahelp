@@ -1,3 +1,4 @@
+import { VersionComparison } from '../../components/VersionComparison';
 import { formatDate, formatDateTime } from '../../app/formatDate';
 import { useRef, useState } from 'react';
 import { playbookMarkdown } from '../../../contracts/playbook-markdown';
@@ -421,9 +422,21 @@ export function LocalPlaybookDoc({
           </div>
         )}
         {!removed && compare && (
-          <div className="mt-2 rounded-item bg-surface px-3 py-2">
-            <p className="m-0 mb-1 font-medium">{saved.title}</p>
-            <MarkdownPreview book={p.id} markdown={saved.markdown} />
+          <div className="mt-2">
+            <VersionComparison
+              saved={
+                <>
+                  <p className="m-0 mb-1 font-medium">{saved.title}</p>
+                  <MarkdownPreview book={p.id} markdown={saved.markdown} />
+                </>
+              }
+              draft={
+                <>
+                  <p className="m-0 mb-1 font-medium">{content.title}</p>
+                  <MarkdownPreview book={p.id} markdown={content.markdown} />
+                </>
+              }
+            />
           </div>
         )}
       </div>
