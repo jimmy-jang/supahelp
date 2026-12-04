@@ -201,8 +201,6 @@ export function Sidebar({
   onOpenCase,
   onOpenPlaybook,
   onNewPlaybook,
-  onNewCase,
-  creatingCase,
   syncStatus,
   creatingPlaybook,
   playbookBusy,
@@ -223,9 +221,6 @@ export function Sidebar({
   openPlaybook?: string;
   onOpenPlaybook: (id: string) => void;
   onNewPlaybook?: () => void;
-  // Team only: a new shared case.
-  onNewCase?: () => void;
-  creatingCase?: boolean;
   syncStatus?: ReactNode;
   creatingPlaybook?: boolean;
   playbookBusy?: boolean;
@@ -258,19 +253,6 @@ export function Sidebar({
           </span>
           {team ? 'New personal chat' : 'New chat'}
         </button>
-        {onNewCase && (
-          <button
-            type="button"
-            className={`${row} ${rowState(false)} cursor-pointer active:bg-hover disabled:cursor-default disabled:opacity-60`}
-            onClick={onNewCase}
-            disabled={creatingCase}
-          >
-            <span className="text-ink-2">
-              <Icon name="plus" />
-            </span>
-            {creatingCase ? 'Creating case…' : 'New shared case'}
-          </button>
-        )}
         <div className={showAllChats ? 'max-h-48 overflow-y-auto' : undefined}>
           {chats.slice(0, showAllChats ? undefined : RECENT_CHATS).map((c) => (
             <SidebarItem

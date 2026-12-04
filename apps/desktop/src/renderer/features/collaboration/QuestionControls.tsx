@@ -53,28 +53,13 @@ export function QuestionControls({
     c.value?.candidates.filter(
       (a) => a.documentId === caseId && a.entryId === entry.id,
     ) ?? [];
+  const recipient = c.value?.members.find((m) => m.id === entry.recipientId);
   return (
     <div className="mt-2 space-y-2 text-meta">
-      <p className="m-0 text-ink-2">
-        For:{' '}
-        {c.value?.members.find((m) => m.id === entry.recipientId)?.name ??
-          (entry.recipientId ? 'Teammate' : 'Anyone')}
-      </p>
-      {entry.answer && (
-        <p className="m-0 whitespace-pre-wrap">
-          Answer: {entry.answer}
-          <span className="ml-2 text-ink-3">
-            By{' '}
-            {c.value?.members.find((m) => m.id === entry.answeredBy)?.name ??
-              'Teammate'}
-          </span>
-        </p>
-      )}
-      {c.canEdit && entry.pill === 'Open' && (
+      {c.canEdit && entry.pill === 'Open' ? (
         <label className="flex items-center gap-2">
-          Address to
+          Assigned to
           <select
-            aria-label={`Address question ${entry.id}`}
             className="rounded-item border border-line bg-surface p-1"
             value={entry.recipientId ?? ''}
             disabled={c.busy || !c.value}
@@ -89,6 +74,11 @@ export function QuestionControls({
             }
           >
             <option value="">Anyone</option>
+            {entry.recipientId && !recipient && (
+              <option value={entry.recipientId} disabled>
+                Teammate
+              </option>
+            )}
             {c.value?.members.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name} · {m.role}
@@ -96,6 +86,21 @@ export function QuestionControls({
             ))}
           </select>
         </label>
+      ) : (
+        <p className="m-0 text-ink-2">
+          Assigned to:{' '}
+          {recipient?.name ?? (entry.recipientId ? 'Teammate' : 'Anyone')}
+        </p>
+      )}
+      {entry.answer && (
+        <p className="m-0 whitespace-pre-wrap">
+          Answer: {entry.answer}
+          <span className="ml-2 text-ink-3">
+            By{' '}
+            {c.value?.members.find((m) => m.id === entry.answeredBy)?.name ??
+              'Teammate'}
+          </span>
+        </p>
       )}
       {entry.pill === 'Open' &&
         entry.recipientId === c.accountId &&

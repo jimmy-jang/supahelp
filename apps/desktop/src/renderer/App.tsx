@@ -11,6 +11,7 @@ import type { CaseNotification } from '../contracts/sync';
 import type { PlaybookRecord } from '../contracts/playbooks';
 import { useCaseLinks } from './app/useCaseLinks';
 import { useDocumentPanel } from './app/useDocumentPanel';
+import { Button } from './components/Button';
 import { Icon, IconButton } from './components/Icon';
 import { FindBar } from './components/FindBar';
 import { InlineTitle } from './components/InlineTitle';
@@ -19,7 +20,6 @@ import { CasePanel } from './features/cases/CasePanel';
 import { ResolutionReview } from './features/cases/ResolutionReview';
 import { ResolveControls } from './features/cases/ResolveControls';
 import { RunCards } from './features/cases/RunCards';
-import { SeenBefore } from './features/cases/SeenBefore';
 import {
   CasesSidebar,
   CasesToolbar,
@@ -689,15 +689,13 @@ export function App() {
   const panelCase =
     panel?.kind === 'case' ? cases.find((c) => c.id === panel.id) : undefined;
   const panelRecord = stored.records.find((r) => r.id === panelCase?.id);
-  const review = realChat?.resolutionReview;
-  const reviewedDraft =
-    realCase && realCase.status !== 'done' && review
+  const resolutionDraft =
+    realCase &&
+    realCase.status !== 'done' &&
+    realCase.status !== 'dismissed' &&
+    (!team || realCaseRecord?.ownerId === account.context.accountId)
       ? documents.resolutions.find(
-          (draft) =>
-            !draft.committed &&
-            draft.caseId === realCase.id &&
-            draft.id === review.id &&
-            draft.version === review.version,
+          (draft) => !draft.committed && draft.caseId === realCase.id,
         )
       : undefined;
   const panelPlaybook =
@@ -741,41 +739,11 @@ export function App() {
       createdPlaybook={createdPlaybook}
       record={panelRecord}
       actions={panelCase.example ? undefined : stored}
-      draftResolution={
-        documents.resolutions.find(
-          (r) => r.caseId === panelCase.id && !r.committed,
-        )?.text
-      }
-      seenBefore={
-        !panelCase.example &&
-        (() => {
-          const record = stored.records.find((c) => c.id === panelCase.id);
-          return (
-            record && (
-              <SeenBefore
-                record={record}
-                revision={stored.revision}
-                documents={documents}
-                chat={
-                  realChat && record.chatIds.includes(realChat.id)
-                    ? realChat
-                    : undefined
-                }
-                onOpenCase={openCase}
-                onOpenPlaybook={openPlaybook}
-              />
-            )
-          );
-        })()
-      }
       autoRun={autoRun?.available}
       resolveControls={
         panelRecord &&
-        (team && panelRecord.ownerId !== account.context.accountId ? (
-          <p className="m-0 border-b border-line pb-3 text-meta text-ink-2">
-            The case owner can resolve or reopen this shared case.
-          </p>
-        ) : (
+        panelCase.status === 'done' &&
+        !(team && panelRecord.ownerId !== account.context.accountId) && (
           <ResolveControls
             kase={panelCase}
             chatId={realCase?.id === panelCase.id ? realChat?.id : undefined}
@@ -784,7 +752,7 @@ export function App() {
             hasCreatedPlaybook={!!createdPlaybook}
             onOpenPlaybook={openPlaybook}
           />
-        ))
+        )
       }
       playbookTitle={
         playbooks.find((p) => p.id === panelCase.doc.playbook?.id)?.title
@@ -966,8 +934,6 @@ export function App() {
           playbookBusy={documents.busy}
           createPlaybookError={createPlaybookError}
           onNewPlaybook={newPlaybook}
-          onNewCase={team ? newSharedCase : undefined}
-          creatingCase={creatingSharedCase}
           syncStatus={
             team && (
               <SyncStatus
@@ -1022,7 +988,7 @@ export function App() {
           >
             <header
               hidden={!showPaneHeader}
-              className="flex h-10 flex-none items-center gap-1.5 px-3.5"
+              className={`flex flex-none items-center gap-1.5 ${view.kind === 'cases' ? 'h-[52px] px-5' : 'h-10 px-3.5'}`}
             >
               {!sidebar && hasSide && (
                 <IconButton
@@ -1045,14 +1011,17 @@ export function App() {
                   title
                 )}
               </span>
-              <span className="flex-1" />
-              {view.kind === 'cases' && (
+              {view.kind === 'cases' ? (
                 <CasesToolbar
                   query={casesQuery}
                   onQuery={setCasesQuery}
                   owner={casesOwner}
                   onOwner={setCasesOwner}
+                  onCreateCase={team ? newSharedCase : undefined}
+                  creatingCase={creatingSharedCase}
                 />
+              ) : (
+                <span className="flex-1" />
               )}
               {!sidebar && railItem === 'home' && (
                 <button
@@ -1241,17 +1210,58 @@ export function App() {
               <Thread
                 documentControls={
                   <>
-                    {realCase &&
-                      reviewedDraft &&
-                      !(team && realCase.status === 'dismissed') && (
-                        <ResolutionReview
-                          key={`${reviewedDraft.id}/${reviewedDraft.version}`}
-                          kase={realCase}
-                          draft={reviewedDraft}
-                          chat={realChat}
-                          documents={documents}
-                        />
-                      )}
+                    {realCase && realCaseRecord && resolutionDraft && (
+                      <ResolutionReview
+                        key={`${realChat.id}/${resolutionDraft.id}/${resolutionDraft.version}`}
+                        kase={realCase}
+                        draft={resolutionDraft}
+                        chatId={realChat.id}
+                        offered={
+                          realChat.resolutionReview?.id ===
+                            resolutionDraft.id &&
+                          realChat.resolutionReview.version ===
+                            resolutionDraft.version
+                        }
+                        canConfirm={
+                          canWrite &&
+                          realChat.status === 'idle' &&
+                          !lockOf(realCaseRecord)
+                        }
+                        documents={documents}
+                      />
+                    )}
+                    {realChat.clarification && (
+                      <section
+                        aria-label="Supa clarification"
+                        className="flex flex-col gap-2 rounded-card bg-surface p-4"
+                      >
+                        <p className="m-0 text-ink">
+                          {realChat.clarification.question}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {realChat.clarification.options.map((option) => (
+                            <Button
+                              key={option}
+                              kind="secondary"
+                              disabled={
+                                realChat.status !== 'idle' || live.sending
+                              }
+                              onClick={() =>
+                                void live.send(
+                                  option,
+                                  realChat.id,
+                                  undefined,
+                                  undefined,
+                                  realChat.clarification?.id,
+                                )
+                              }
+                            >
+                              {option}
+                            </Button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
                     {realChat.fileApproval && (
                       <FileApprovalCard
                         key={realChat.fileApproval.requestId}

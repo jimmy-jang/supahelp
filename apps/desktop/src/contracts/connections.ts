@@ -1,3 +1,9 @@
+export type ZendeskDecision =
+  | 'approve'
+  | 'deny'
+  | 'checked'
+  | 'reply-found'
+  | 'reply-not-found';
 export type ConnectionAccess = 'read' | 'write';
 export type ConnectionAction = {
   source?: { caseId: string; resolutionId: string };
@@ -18,4 +24,6 @@ export type ConnectionAction = {
     | 'cancelled'
     | 'reviewed';
   message?: string;
+  zendeskAuditId?: number;
+  zendeskReview?: 'reply-found' | 'reply-not-found';
 };

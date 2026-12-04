@@ -1,3 +1,4 @@
+import { chatWorkAgent } from './chat-work.ts';
 import type { BackgroundCase } from './service';
 import type { Handoff } from '../../../contracts/auto-run';
 import type { CaseUpdate } from '../../../contracts/cases';
@@ -72,14 +73,26 @@ export class ChatModels {
   private cases?: CaseService;
   private resolution?: {
     resolve: ResolveService;
-    chats: Pick<ChatService, 'offerResolutionReview'>;
+    chats: Pick<ChatService, 'offerResolutionReview'> &
+      Partial<Pick<ChatService, 'caseUndone'>>;
   };
   configureResolution(
     resolve: ResolveService,
-    chats: Pick<ChatService, 'offerResolutionReview'>,
+    chats: NonNullable<ChatModels['resolution']>['chats'],
   ) {
     this.resolution = { resolve, chats };
   }
+  private work?: {
+    chats: Pick<ChatService, 'chatWork'>;
+    receipts(id: string): Promise<unknown>;
+  };
+  configureChatWork(
+    chats: Pick<ChatService, 'chatWork'>,
+    receipts: (id: string) => Promise<unknown>,
+  ) {
+    this.work = { chats, receipts };
+  }
+
   private playbooks?: PlaybookService;
   private attachedPlaybooks = new Map<string, string[]>();
   freshTools(chatId: string) {
@@ -381,13 +394,8 @@ export class ChatModels {
   cancelMasking(provider?: ProviderId) {
     this.documents.cancel(provider);
   }
-  draftDocument(
-    kind: 'resolution' | 'playbook',
-    data: unknown,
-    selection: ModelSelection,
-    signal: AbortSignal,
-  ) {
-    return this.documents.draftDocument(kind, data, selection, signal);
+  draftDocument(data: unknown, selection: ModelSelection, signal: AbortSignal) {
+    return this.documents.draftDocument(data, selection, signal);
   }
   /**
    * `run` marks an Auto run session: read tools only, no resolution offer, no
@@ -397,7 +405,7 @@ export class ChatModels {
     options: ChatOptions = {},
     chatId?: string,
     run?: {
-      handOff(h: Handoff): Promise<void>;
+      handOff(h: Handoff, caseTitle?: string): Promise<void>;
       ownerRevision?: number;
       background?: BackgroundCase;
     },
@@ -444,6 +452,7 @@ export class ChatModels {
         check();
         const current = AbortSignal.any([
           contextAbort.signal,
+          ...(currentTurn ? [currentTurn.signal] : []),
           ...(signal ? [signal] : []),
         ]);
         current.throwIfAborted();
@@ -499,6 +508,8 @@ export class ChatModels {
                   turnSignal().throwIfAborted();
                 },
                 committed: (update) => updated?.(chatId, update),
+                undone: (caseId, changeId) =>
+                  resolution?.chats.caseUndone?.(caseId, changeId),
               },
               resolution && {
                 resolve: resolution.resolve,
@@ -546,6 +557,8 @@ export class ChatModels {
                 ),
               );
           }
+          const work = run ? undefined : this.work;
+          let draftZendesk: Parameters<typeof chatWorkAgent>[0]['zendesk'];
           for (const connector of connectors) {
             if (
               accountContext &&
@@ -553,13 +566,35 @@ export class ChatModels {
             )
               continue;
             const agent = await connector.service?.agent(chatId);
-            if (agent)
+            if (agent) {
+              const site =
+                connector.name === 'zendesk'
+                  ? this.zendesk?.snapshot().site
+                  : undefined;
+              const write =
+                work &&
+                site &&
+                agent.tools.some((tool) => tool.name === 'reply_to_ticket');
+              const wrapped = secured(connector.name, agent);
+              if (write) draftZendesk = { site, agent: wrapped };
               connections.push(
                 await connectorAgent(
                   connector.name,
-                  secured(connector.name, agent),
+                  write
+                    ? {
+                        tools: agent.tools.filter(
+                          (tool) => tool.name !== 'reply_to_ticket',
+                        ),
+                        call: (name, args, signal) => {
+                          if (name === 'reply_to_ticket')
+                            throw Error('Use the saved draft.');
+                          return wrapped.call(name, args, signal);
+                        },
+                      }
+                    : wrapped,
                 ),
               );
+            }
           }
           for (const connection of (await this.connections?.agents(chatId)) ??
             []) {
@@ -575,6 +610,27 @@ export class ChatModels {
               ),
             );
           }
+          if (work)
+            connections.push(
+              await connectorAgent(
+                'supahelp-chat',
+                secured(
+                  selectedCapability,
+                  chatWorkAgent({
+                    current: () => {
+                      turnSignal().throwIfAborted();
+                      return work.chats.chatWork(chatId);
+                    },
+                    save: (update) => {
+                      turnSignal().throwIfAborted();
+                      work.chats.chatWork(chatId, update);
+                    },
+                    receipts: () => work.receipts(chatId),
+                    zendesk: draftZendesk,
+                  }),
+                ),
+              ),
+            );
           check();
         } catch (error) {
           connections.forEach((connection) => connection.close());

@@ -481,7 +481,10 @@ function ipc(
     'file:///app/index.html',
     {
       available: () => state.available(),
-      async teamInsights(stamp, from, to) {
+      async teamInsights(stamp, from, to, signal) {
+        // The foreground workspace can finish syncing before the HTTP read starts.
+        await Promise.resolve();
+        signal?.throwIfAborted();
         if (teamFails) throw new TypeError('fetch failed');
         calls.push(['team-insights', stamp, from, to]);
         return { resolved: 7, perPerson: [] };
@@ -906,6 +909,18 @@ test('insights in a team are the server numbers, with or without auto run', asyn
   const reply = await call('insights', RANGE);
   assert.deepEqual(reply, { ok: true, value: { resolved: 7, perPerson: [] } });
   assert.deepEqual(calls, [['team-insights', context, RANGE.from, RANGE.to]]);
+});
+
+test('first Team Insights load survives the case cache being invalidated', async (t) => {
+  const cancel = new AbortController();
+  const { call } = ipc(t, { kind: 'team', flag: false, cancel });
+  const range = { from: '2026-10-12T00:00:00.000Z', to: RANGE.to };
+  const pending = call('insights', range);
+  cancel.abort();
+  assert.deepEqual(await pending, {
+    ok: true,
+    value: { resolved: 7, perPerson: [] },
+  });
 });
 
 test('team insights that cannot be read say so', async (t) => {

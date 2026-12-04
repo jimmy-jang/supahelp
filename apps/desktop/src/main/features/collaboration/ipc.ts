@@ -3,7 +3,6 @@ import type { ModelSelection } from '../../../contracts/chat';
 import { notificationDefaults } from '../../../contracts/sync.ts';
 import type { AccountService } from '../accounts/service';
 import { publicCaseError } from '../cases/errors.ts';
-import { maskForTeam } from '../cases/masking.ts';
 import type { CaseService } from '../cases/service';
 import {
   autoRunScope,
@@ -11,11 +10,7 @@ import {
 } from '../notifications/service.ts';
 import { syncFor, type SyncSource } from '../sync/ipc.ts';
 import type { SyncService, SyncTransport } from '../sync/service';
-const uuid = (v: unknown): v is string =>
-  typeof v === 'string' &&
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-    v,
-  );
+import { changeQuestionAnswer, uuid } from './questions.ts';
 const unavailable = 'This case is unavailable or you no longer have access.';
 export function registerCollaborationIpc(
   ipc: Pick<IpcMain, 'handle'>,
@@ -198,74 +193,34 @@ export function registerCollaborationIpc(
             },
           };
         }
-        if (kind === 'answer') {
-          if (
-            !uuid(input.caseId) ||
-            !uuid(input.entryId) ||
-            !Number.isSafeInteger(input.base) ||
-            typeof input.text !== 'string' ||
-            !input.text.trim() ||
-            input.text.length > 4000
-          )
-            throw Error('Enter an answer of 1 to 4000 characters.');
-          const lease = sync.guard(),
-            e = sync
-              .cases()
-              .find((c) => c.id === input.caseId)
-              ?.entries.find((e) => e.id === input.entryId);
-          if (
-            !e ||
-            e.recipientId !== lease.accountId ||
-            e.pill !== 'Open' ||
-            e.version !== input.base
-          )
-            throw Error('The question changed. Refresh it.');
-          const candidate = {
-            id: input.id,
-            documentId: input.caseId,
-            entryId: input.entryId,
-            base: input.base,
-            text: maskForTeam(input.text),
-            enrollment: lease.enrollment,
-          };
-          await sync.online((t, w, s) => {
-            if (!t.holdAnswer) throw Error('Unavailable');
-            return t.holdAnswer(w, candidate, s);
-          });
-        }
-        if (kind === 'check-answer') {
-          sync.guard(true);
-          const candidate = (await sync.collaboration()).candidates.find(
-            (a) => a.id === input.id,
-          );
-          if (!candidate) throw Error('The answer is no longer pending.');
+        if (
+          kind === 'answer' ||
+          kind === 'check-answer' ||
+          kind === 'cancel-answer'
+        ) {
           const signal = cases.operationSignal();
-          const [clean] = await cases.mask(
-            [{ id: 'answer', text: candidate.text }],
+          await changeQuestionAnswer(
+            cases,
+            sync,
+            kind === 'answer'
+              ? {
+                  type: kind,
+                  id: input.id,
+                  caseId: input.caseId,
+                  entryId: input.entryId,
+                  base: input.base,
+                  text: input.text,
+                }
+              : { type: kind, id: input.id },
             {
               context,
               signal,
-              selection: await selection(),
+              ...(kind === 'check-answer'
+                ? { selection: await selection() }
+                : {}),
             },
           );
-          accounts.assertCurrentContext(context);
-          signal.throwIfAborted();
-          await sync.online((t, w, s) => {
-            if (!t.checkAnswer) throw Error('Unavailable');
-            return t.checkAnswer(
-              w,
-              input.id,
-              clean.text,
-              AbortSignal.any([signal, s]),
-            );
-          });
-          await sync.sync();
         }
-        if (kind === 'cancel-answer')
-          await sync.online((t, w, s) => {
-            if (!t.cancelAnswer) throw Error('Unavailable');
-            return t.cancelAnswer(w, input.id, s);
-          });
         // Local Auto run events of this workspace stay on this computer.
         const scope = autoRunScope(context);
         // Unreadable local events are left out; the team command still counts.
@@ -330,13 +285,10 @@ export function registerCollaborationIpc(
             refused ??
             (kind === 'resolve-link'
               ? unavailable
-              : kind === 'check-answer'
+              : ['answer', 'check-answer', 'cancel-answer'].includes(kind)
                 ? publicCaseError(error)
                 : error instanceof Error &&
                     [
-                      'The question changed. Refresh it.',
-                      'The answer is no longer pending.',
-                      'Enter an answer of 1 to 4000 characters.',
                       'Select a team workspace.',
                       'Sign in to save account preferences.',
                     ].includes(error.message)

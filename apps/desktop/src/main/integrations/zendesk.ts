@@ -698,7 +698,13 @@ export class ZendeskRemote {
       this.record.tokens?.refresh_token,
     ])
       if (secret) text = text.replaceAll(secret, '[removed secret]');
-    return { content: [{ type: 'text', text }] };
+    const auditId = (value as { audit_id?: number } | undefined)?.audit_id;
+    return {
+      content: [{ type: 'text', text }],
+      ...(Number.isSafeInteger(auditId)
+        ? { _meta: { zendeskAuditId: auditId } }
+        : {}),
+    };
   }
   private customer(user: Customer) {
     return {

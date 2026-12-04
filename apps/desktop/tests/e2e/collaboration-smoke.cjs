@@ -48,8 +48,8 @@ app.whenReady().then(async () => {
       });
     });
     const packaged = join(
-      root,
-      `out/Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar`,
+      process.env.SUPAHELP_TEST_PACKAGE_DIR ?? join(root, 'out'),
+      `Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar`,
     );
     const boot = async (token) => {
       running = await require(join(tmpdir(), 'supahelp-sync-e2e/app.cjs')).boot(
@@ -59,6 +59,7 @@ app.whenReady().then(async () => {
         token,
         config.workspaceId,
         config.organizationId,
+        join(root, 'tests/support/case-codex.mjs'),
       );
       return running;
     };
@@ -81,6 +82,22 @@ app.whenReady().then(async () => {
         await pause();
       }
       throw Error('UI condition timed out');
+    };
+    const sendCaseChat = async (context, caseId, text, expectedReply) => {
+      const chatId = await invoke('createChat', { context, caseId, text });
+      const sent = await evaluate(
+        `window.supahelp.sendMessage(${JSON.stringify({ chatId, text })}, ${JSON.stringify(context)})`,
+      );
+      assert.equal(sent.ok, true, sent.error);
+      await wait(async () => {
+        const chat = (await invoke('getChats')).chats.find(
+          (item) => item.id === chatId,
+        );
+        return (
+          chat?.status === 'idle' &&
+          chat.messages.some((message) => message.text === expectedReply)
+        );
+      });
     };
     await boot('person');
     let stamp = await context();
@@ -118,7 +135,12 @@ app.whenReady().then(async () => {
     let c = (await invoke('getCases', stamp)).cases.find((c) => c.id === id);
     const lookup = (property) =>
       evaluate(
-        `document.querySelector('aside[aria-label^="Case #"] button[title="Look up ${property}"]').click()`,
+        `{
+          const button = document.querySelector('aside[aria-label^="Case #"] button[title="Look up ${property}"]');
+          const details = button.closest('details');
+          if (details && !details.open) details.querySelector('summary').click();
+          button.click();
+        }`,
       );
     const showCases = () =>
       evaluate(
@@ -133,37 +155,38 @@ app.whenReady().then(async () => {
         `!!document.querySelector('button[title="Look up contributors"]')`,
       ),
     );
-    const seenBefore = `document.querySelector('aside[aria-label^="Case #"]')`;
-    await wait(() =>
-      evaluate(
-        `${seenBefore}?.textContent.includes('Matches based on this case.')`,
-      ),
-    );
-    await evaluate(`{
-      window.seenBeforeLoading = false;
-      const panel = ${seenBefore};
-      new MutationObserver(() => {
-        if (panel.textContent.includes('Searching saved work'))
-          window.seenBeforeLoading = true;
-      }).observe(panel, { subtree: true, childList: true, characterData: true });
-    }`);
-    await invoke('syncNow', stamp);
-    await new Promise((r) => setTimeout(r, 850));
-    assert.equal(
-      await evaluate('window.seenBeforeLoading'),
-      false,
-      'Seen before results stay visible through an unchanged sync',
-    );
+    const casePanel = `document.querySelector('aside[aria-label^="Case #"]')`;
     await lookup('contributors');
     await wait(() =>
       evaluate(
-        `[...document.querySelectorAll(':popover-open button')].some(b => b.textContent.includes('Add'))`,
+        `[...document.querySelectorAll(':popover-open button')].some(b => b.textContent.includes('person@example.test'))`,
       ),
     );
     await evaluate(`document.querySelector(':popover-open').hidePopover()`);
     assert.equal((await raw('getCustomers', stamp)).ok, false);
+    const customerButton = `document.querySelector('aside[aria-label^="Case #"] button[title="Look up customer"]')`;
+    const field = (label, value) =>
+      evaluate(`{
+        const input = document.querySelector(':popover-open input[aria-label="${label}"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }`);
+    const popoverButton = async (label) => {
+      const button = `[...document.querySelectorAll(':popover-open button')].find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
+      await wait(() => evaluate(`!!(${button})`));
+      await evaluate(`(${button}).click()`);
+    };
+    await wait(() => evaluate(`!!${customerButton}`));
+    await lookup('customer');
+    await popoverButton('Create customer');
+    await field('Customer name', 'Shared Customer');
+    await field('Customer email', 'shared-customer@example.test');
+    await popoverButton('Create and link');
+    await wait(() =>
+      evaluate(`${customerButton}?.textContent.includes('Shared Customer')`),
+    );
     console.log(
-      'PASS: shared contributor lookup opens from the case, and personal customer storage is scoped out.',
+      'PASS: shared contributor lookup opens and a customer can be created in Team.',
     );
     const selfCase = await invoke('createTeamCase', stamp);
     await invoke('renameCase', {
@@ -199,18 +222,15 @@ app.whenReady().then(async () => {
     await invoke('syncNow', stamp);
     c = (await invoke('getCases', stamp)).cases.find((c) => c.id === id);
     const q = c.entries.find((e) => e.section === 'questions');
-    await invoke('collaborateCase', {
-      context: stamp,
-      id: randomUUID(),
-      caseId: id,
-      type: 'assign-question',
-      entryId: q.id,
-      base: q.version,
-      recipientId: person.id,
-    });
+    await sendCaseChat(
+      stamp,
+      id,
+      'Assign the release question to person',
+      'Assigned the release question.',
+    );
     await lookup('owner');
     await evaluate(
-      `[...document.querySelectorAll(':popover-open button')].find(b => b.textContent.includes('Make owner')).click()`,
+      `[...document.querySelectorAll(':popover-open button')].find(b => b.textContent.includes('person@example.test')).click()`,
     );
     await wait(
       async () =>
@@ -245,12 +265,22 @@ app.whenReady().then(async () => {
     );
     await invoke('openCaseLink', { context: stamp, id: selfCase });
     const lookupButton = (property) =>
-      `${seenBefore}?.querySelector('button[title="Look up ${property}"]')`;
+      `${casePanel}?.querySelector('button[title="Look up ${property}"]')`;
     await wait(() =>
       evaluate(
         `${lookupButton('owner')}?.textContent.includes('Renamed Owner')`,
       ),
     );
+    await wait(() => evaluate(`!!${customerButton}`));
+    await lookup('customer');
+    await field('Search customer', 'SHARED-CUSTOMER@example.test');
+    const customerMatch = `[...document.querySelectorAll(':popover-open button')].find(b => b.textContent.includes('Shared Customer'))`;
+    await wait(() => evaluate(`!!(${customerMatch})`));
+    await evaluate(`(${customerMatch}).click()`);
+    await wait(() =>
+      evaluate(`${customerButton}?.textContent.includes('Shared Customer')`),
+    );
+    await evaluate(`document.querySelector(':popover-open')?.hidePopover()`);
     assert.match(
       await invoke('getCaseMarkdown', { context: stamp, caseId: selfCase }),
       /Owner:\*\* Renamed Owner/,
@@ -313,19 +343,19 @@ app.whenReady().then(async () => {
     // Back to the case panel that was open before the search.
     await invoke('openCaseLink', { context: stamp, id: selfCase });
     await wait(() =>
-      evaluate(`!!${seenBefore}?.querySelector('button[title="Close"]')`),
+      evaluate(`!!${casePanel}?.querySelector('button[title="Close"]')`),
     );
     console.log(
       'PASS: teammate rename, email search, and both self-assignment actions in the case panel.',
     );
     await evaluate(
-      `${seenBefore}.querySelector('button[title="Close"]').click()`,
+      `${casePanel}.querySelector('button[title="Close"]').click()`,
     );
-    await wait(() => evaluate(`!${seenBefore}`));
+    await wait(() => evaluate(`!${casePanel}`));
     await invoke('openCaseLink', { context: stamp, id });
     await wait(() =>
       evaluate(
-        `${seenBefore}?.textContent.includes('Shared collaboration acceptance')`,
+        `${casePanel}?.textContent.includes('Shared collaboration acceptance')`,
       ),
     );
     await evaluate(
@@ -433,7 +463,12 @@ app.whenReady().then(async () => {
     await boot('owner');
     stamp = await context();
     await invoke('getCollaboration', { context: stamp });
-    await invoke('checkCaseAnswer', { context: stamp, id: answer });
+    await sendCaseChat(
+      stamp,
+      id,
+      'Publish the pending answer',
+      'Published the answer.',
+    );
     c = (await invoke('getCases', stamp)).cases.find((c) => c.id === id);
     assert.equal(c.entries.find((e) => e.id === q.id).pill, 'Answered');
     assert(

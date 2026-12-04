@@ -1,8 +1,39 @@
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { randomUUID } from 'node:crypto';
-import type { ConnectionAction } from '../../../contracts/connections';
+import type {
+  ConnectionAction,
+  ZendeskDecision,
+} from '../../../contracts/connections';
 import { RejectedConnectionAction } from '../../integrations/connection-oauth.ts';
+
+export function actionReceipt(action: ConnectionAction) {
+  return {
+    id: action.id,
+    operation: action.tool,
+    status: action.status,
+    ...(action.zendeskReview ? { review: action.zendeskReview } : {}),
+    message:
+      action.status === 'cancelled'
+        ? 'Cancelled before execution.'
+        : action.message,
+  };
+}
+
+const resultReceipts = new WeakMap<
+  CallToolResult,
+  ReturnType<typeof actionReceipt>
+>();
+export const receiptForResult = (result: CallToolResult) =>
+  resultReceipts.get(result);
+
+export class ConnectionActionError extends Error {
+  readonly receipt: ReturnType<typeof actionReceipt>;
+  constructor(error: unknown, receipt: ReturnType<typeof actionReceipt>) {
+    super(error instanceof Error ? error.message : 'Connector action failed.');
+    this.receipt = receipt;
+  }
+}
 
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, item) =>
@@ -106,13 +137,32 @@ export class ConnectionActions {
       this.changed();
     }
   }
-  async decide(id: string, decision: 'approve' | 'deny' | 'checked') {
+  async decide(id: string, decision: ZendeskDecision) {
     const action = this.receipts().find((item) => item.id === id);
     if (
       action &&
       (action.principal ?? null) !== (this.context().principal ?? null)
     )
       throw Error('Return to the account that owns this action.');
+    if (decision === 'reply-found' || decision === 'reply-not-found') {
+      if (
+        this.name !== 'Zendesk' ||
+        (action?.status !== 'unknown' && action?.status !== 'reviewed') ||
+        action.tool !== 'reply_to_ticket' ||
+        action.zendeskReview ||
+        action.scope !== this.context().scope
+      )
+        throw Error('This reply is no longer awaiting verification.');
+      action.status = 'reviewed';
+      action.zendeskReview = decision;
+      action.message =
+        decision === 'reply-found'
+          ? 'You confirmed the reply is on the Zendesk ticket.'
+          : 'You confirmed the reply was not posted in Zendesk.';
+      await this.save();
+      this.changed();
+      return;
+    }
     if (decision === 'checked' && action?.status === 'unknown') {
       action.status = 'reviewed';
       action.message = `You confirmed you checked the outcome in ${this.name}.`;
@@ -173,6 +223,32 @@ export class ConnectionActions {
     try {
       if (requiresApproval(tool)) {
         const context = this.context();
+        if (this.name === 'Zendesk' && tool.name === 'reply_to_ticket') {
+          const previous = this.receipts().find(
+            (item) =>
+              item.tool === tool.name &&
+              item.chatId === chatId &&
+              (item.principal ?? null) === (context.principal ?? null) &&
+              (!item.scope || item.scope === context.scope) &&
+              item.arguments.ticket_id === args.ticket_id &&
+              (item.status === 'unknown' ||
+                (item.status === 'reviewed' &&
+                  item.zendeskReview !== 'reply-not-found' &&
+                  (!item.zendeskReview || item.arguments.body === args.body)) ||
+                (item.status === 'verified' &&
+                  item.arguments.body === args.body)),
+          );
+          if (previous)
+            throw new ConnectionActionError(
+              Error(
+                previous.status === 'unknown' ||
+                  (previous.status === 'reviewed' && !previous.zendeskReview)
+                  ? 'This reply has an uncertain outcome. Check its receipt before retrying.'
+                  : 'This reply was already verified on the ticket.',
+              ),
+              actionReceipt(previous),
+            );
+        }
         if (
           this.receipts().some(
             (item) =>
@@ -236,8 +312,14 @@ export class ConnectionActions {
           ? `${this.name} reported an error. Check whether the change took effect before trying again.`
           : (this.returnedMessage ??
             `Supahelp can’t independently confirm this result. Check ${this.name} to be sure.`);
+        if (
+          this.name === 'Zendesk' &&
+          typeof result._meta?.zendeskAuditId === 'number'
+        )
+          action.zendeskAuditId = result._meta.zendeskAuditId;
         if (!result.isError && verify) {
           action.status = 'unknown';
+          if (action.zendeskAuditId) await this.save();
           try {
             active();
             const confirmation = await verify(result, args, controller.signal);
@@ -253,6 +335,7 @@ export class ConnectionActions {
         await this.save();
         this.changed();
       }
+      if (action) resultReceipts.set(result, actionReceipt(action));
       return result;
     } catch (error) {
       if (action) {
@@ -273,6 +356,7 @@ export class ConnectionActions {
           action.message = error.message;
         await this.save();
         this.changed();
+        throw new ConnectionActionError(error, actionReceipt(action));
       }
       throw error;
     } finally {

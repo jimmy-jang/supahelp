@@ -113,7 +113,6 @@ const api: SupahelpApi = {
   deletePilotMetrics: (input) => call('pilot-metrics:delete', input),
   cancelDocumentWork: (input) => call('playbooks:cancel', input),
   getPlaybooks: (input) => call('playbooks:list', input),
-  searchDocuments: (input) => call('playbooks:search', input),
   exportPlaybook: (input) => call('playbooks:export', input),
   openPlaybookLink: (input) => call('playbooks:openLink', input),
   savePlaybookDraft: (input) => call('playbooks:saveDraft', input),
@@ -134,7 +133,6 @@ const api: SupahelpApi = {
   resumeCase: (input) => call('cases:resume', input),
   resumePlaybook: (input) => call('playbooks:resumeChat', input),
   runPlaybookChatAction: (input) => call('chat:playbookAction', input),
-  draftResolution: (input) => call('cases:draftResolution', input),
   confirmResolve: (input) => call('cases:confirmResolve', input),
   reopenCase: (input) => call('cases:reopen', input),
   draftCasePlaybook: (input) => call('cases:draftPlaybook', input),
@@ -314,11 +312,17 @@ const api: SupahelpApi = {
     return () => ipcRenderer.removeListener('chat:changed', receive);
   },
   getCases: (context) => call('cases:list', { context }),
-  getCustomers: (context) => call('cases:customers:list', { context }),
+  getCustomers: (context, caseId) =>
+    call('cases:customers:list', caseId ? { context, caseId } : { context }),
+  getLinkedCustomer: (context, caseId) =>
+    call('cases:customers:linked', { context, caseId }),
   setCaseCustomer: (caseId, selection, context) =>
     call('cases:customers:set', { caseId, selection, context }),
-  getCaseRequester: (caseId, context) =>
-    call('cases:requester', { caseId, context }),
+  getCaseRequester: (caseId, context, cachedOnly) =>
+    call(cachedOnly ? 'cases:requester:cached' : 'cases:requester', {
+      caseId,
+      context,
+    }),
   openCaseRequester: (caseId, context) =>
     call('cases:requester:open', { caseId, context }),
   editCaseEntry: (input) => call('cases:edit', input),

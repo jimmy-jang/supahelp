@@ -36,12 +36,11 @@ export class DocumentInference {
   }
 
   async draftDocument(
-    kind: 'resolution' | 'playbook',
     data: unknown,
     selection: ModelSelection,
     signal: AbortSignal,
   ): Promise<unknown> {
-    const prompt = JSON.stringify({ kind, data });
+    const prompt = JSON.stringify({ kind: 'playbook', data });
     if (prompt.length > 256000) throw Error('document-draft-too-large');
     let text: string;
     try {
@@ -67,7 +66,7 @@ export class DocumentInference {
     } catch {
       // Shape only: draft text may contain case details.
       console.warn('[document-draft] unreadable reply', {
-        kind,
+        kind: 'playbook',
         length: text.length,
         start,
         end,

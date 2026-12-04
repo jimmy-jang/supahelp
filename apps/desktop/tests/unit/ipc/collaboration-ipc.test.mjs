@@ -31,7 +31,11 @@ function team() {
   };
   registerCollaborationIpc(
     { handle: (channel, run) => handlers.set(channel, run) },
-    { snapshot: () => ({ cases: [] }) },
+    {
+      snapshot: () => ({ cases: [] }),
+      assertContext: (stamp) => assert.deepEqual(stamp, context),
+      operationSignal: () => new AbortController().signal,
+    },
     {
       activate: async () => {},
       guard: () => ({ accountId, enrollment: 'e' }),
@@ -39,11 +43,25 @@ function team() {
         {
           id: f.caseId,
           entries: [
-            { id: f.entryId, recipientId: accountId, pill: 'Open', version: 1 },
+            {
+              id: f.entryId,
+              section: 'questions',
+              recipientId: accountId,
+              pill: 'Open',
+              version: 1,
+            },
           ],
         },
       ],
       online: async (run) => run(transport, context.context.workspaceId),
+      onlineFor: async (stamp, run) => {
+        assert.deepEqual(stamp, context);
+        return run(
+          transport,
+          context.context.workspaceId,
+          new AbortController().signal,
+        );
+      },
       collaboration: async () => ({
         members: [],
         candidates: [],

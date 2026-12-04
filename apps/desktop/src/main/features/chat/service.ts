@@ -28,7 +28,7 @@ type ChatProvider = {
     options?: ChatOptions,
     chatId?: string,
     run?: {
-      handOff(h: Handoff): Promise<void>;
+      handOff(h: Handoff, caseTitle?: string): Promise<void>;
       ownerRevision?: number;
       background?: BackgroundCase;
     },
@@ -303,6 +303,12 @@ export class ChatService {
       chat.messages.filter((message) => message.role !== 'case').length >= 100
     )
       throw Error('chat-limit');
+    if (
+      input.clarificationId !== undefined &&
+      (input.clarificationId !== chat.clarification?.id ||
+        !chat.clarification.options.includes(input.text))
+    )
+      throw Error('This question has already been answered.');
     // A person writing takes the chat back from Auto run: its next session
     // gets the normal tools and approvals.
     if (readOnlyChats.delete(id)) {
@@ -328,6 +334,10 @@ export class ChatService {
     if (options) chat.options = structuredClone(options);
     this.sessions.set(id, session);
     this.chats.set(id, chat);
+    if (chat.clarification) {
+      prompt = `Pending question from Supa: ${JSON.stringify(chat.clarification)}\n\n${prompt}`;
+      delete chat.clarification;
+    }
     this.start(chat, session, prompt, files, text);
     return id;
   }
@@ -343,7 +353,7 @@ export class ChatService {
     options: ChatOptions;
     caseId: string;
     background?: BackgroundCase;
-    handOff(h: Handoff): Promise<void>;
+    handOff(h: Handoff, caseTitle?: string): Promise<void>;
     // A team run's owner revision; its case writes carry it (T20).
     ownerRevision?: number;
     // Each tool call the model starts.
@@ -598,6 +608,29 @@ export class ChatService {
       throw Error('case-turn-ended');
     chat.resolutionReview = review;
     this.publish(chat);
+  }
+
+  chatWork(
+    chatId: string,
+    update?: Partial<Pick<Conversation, 'customerReply' | 'clarification'>>,
+  ) {
+    const chat = this.chats.get(chatId);
+    const turn = this.turns.get(chatId);
+    if (
+      !chat ||
+      !turn ||
+      turn.controller.signal.aborted ||
+      readOnlyChats.has(chatId)
+    )
+      throw Error('chat-closed');
+    if (update) {
+      Object.assign(chat, update);
+      this.publish(chat);
+    }
+    return {
+      customerReply: chat.customerReply,
+      clarification: chat.clarification,
+    };
   }
 
   dismissResolutionReview(chatId: string, id: string, version: number) {

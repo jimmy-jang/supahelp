@@ -1,3 +1,4 @@
+import { actionReceipt } from '../features/connections/actions.ts';
 import type { AccountSnapshot, ContextStamp } from '../../contracts/accounts';
 import { AutoRunCoordinator } from '../features/auto-run/coordinator';
 import { WorkspaceSync } from '../features/sync/workspaces';
@@ -407,6 +408,44 @@ export async function startApplication() {
     ...zendesk.snapshot().actions,
     ...connections.snapshot().connections.flatMap((c) => c.actions ?? []),
   ];
+  models.configureChatWork(chats, async (chatId) => {
+    const generation = accounts.generation();
+    const entries = [
+      { capability: 'linear', actions: () => linear.snapshot().actions },
+      { capability: 'zendesk', actions: () => zendesk.snapshot().actions },
+      ...connections.snapshot().connections.map(({ id }) => ({
+        capability: `catalog:${id}`,
+        actions: () =>
+          connections.snapshot().connections.find((item) => item.id === id)
+            ?.actions ?? [],
+      })),
+    ];
+    const groups = await Promise.all(
+      entries.map(async ({ capability, actions }) => {
+        if (
+          !(await accounts.canUse(capability)) ||
+          generation !== accounts.generation()
+        )
+          return [];
+        return actions()
+          .filter(
+            (action) =>
+              action.chatId === chatId &&
+              (action.principal ?? null) === accounts.principal(),
+          )
+          .slice(0, 10)
+          .map((action) => ({
+            connector: capability,
+            ...actionReceipt(action),
+            ...(capability === 'zendesk'
+              ? { ticketId: action.arguments.ticket_id, site: action.scope }
+              : {}),
+          }));
+      }),
+    );
+    if (generation !== accounts.generation()) throw Error('chat-closed');
+    return groups.flat();
+  });
   cases.liveInputs = () => ({
     actions: allActions(),
     chats: chats.snapshot().chats,
@@ -707,6 +746,10 @@ export async function startApplication() {
     async () => (await models.settings()).selected,
     (caseId, chatIds) => hasUnsettledActions(chatIds, caseId),
     (url) => shell.openExternal(url),
+    () => {
+      const { view, deviceName } = accounts.snapshot();
+      return view?.account.name || deviceName;
+    },
   );
   registerPilotMetricsIpc(
     featureIpc,

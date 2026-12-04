@@ -1,3 +1,4 @@
+import type { ZendeskDecision } from '../../../contracts/connections.ts';
 import type { BrowserWindow, IpcMain } from 'electron';
 import type { Reply } from '../../../contracts/chat';
 import { isTrustedSender } from '../../ipc/trusted-sender.ts';
@@ -53,12 +54,15 @@ export function registerZendeskIpc(
       !value ||
       typeof value.id !== 'string' ||
       value.id.length > 100 ||
-      !['approve', 'deny', 'checked'].includes(String(value.decision))
+      ![
+        'approve',
+        'deny',
+        'checked',
+        'reply-found',
+        'reply-not-found',
+      ].includes(String(value.decision))
     )
       throw Error('Invalid approval.');
-    return zendesk.decide(
-      value.id,
-      value.decision as 'approve' | 'deny' | 'checked',
-    );
+    return zendesk.decide(value.id, value.decision as ZendeskDecision);
   });
 }

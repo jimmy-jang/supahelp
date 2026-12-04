@@ -43,6 +43,7 @@ export function useConversations() {
     chatId?: string,
     options?: ChatOptions,
     attachments?: string[],
+    clarificationId?: string,
   ) => {
     if (pending.current) return;
     if (!window.supahelp) {
@@ -58,6 +59,7 @@ export function useConversations() {
           text,
           options,
           attachments,
+          clarificationId,
           ...(chatId ? { chatId } : {}),
         },
         account.context,

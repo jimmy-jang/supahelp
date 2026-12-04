@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import type { Reply } from '../../../contracts/chat';
-import type { ConnectionAction } from '../../../contracts/connections';
+import type {
+  ConnectionAction,
+  ZendeskDecision,
+} from '../../../contracts/connections';
 import { Button } from '../../components/Button';
 import { actionFields, toolTitle, type ActionField } from './action-fields';
 
@@ -39,6 +42,7 @@ export function ConnectionReceipts({
   name,
   actions,
   onDecision,
+  onReplyOutcome,
 }: {
   name: string;
   actions: ConnectionAction[];
@@ -46,15 +50,20 @@ export function ConnectionReceipts({
     id: string,
     decision: 'approve' | 'deny' | 'checked',
   ) => Promise<Reply<void>>;
+  onReplyOutcome?: (
+    id: string,
+    decision: 'reply-found' | 'reply-not-found',
+  ) => Promise<Reply<void>>;
 }) {
   const [error, setError] = useState<string>();
-  const decide = async (
-    id: string,
-    decision: 'approve' | 'deny' | 'checked',
-  ) => {
+  const decide = async (id: string, decision: ZendeskDecision) => {
     setError(undefined);
     try {
-      const result = await onDecision(id, decision);
+      const result = await (decision === 'reply-found' ||
+      decision === 'reply-not-found'
+        ? onReplyOutcome?.(id, decision)
+        : onDecision(id, decision));
+      if (!result) return;
       if (!result.ok) setError(result.error);
     } catch {
       setError(
@@ -125,13 +134,33 @@ export function ConnectionReceipts({
               </Button>
             </div>
           )}
-          {action.status === 'unknown' && (
-            <Button
-              kind="secondary"
-              onClick={() => decide(action.id, 'checked')}
-            >
-              I’ve checked the outcome in {name}
-            </Button>
+          {onReplyOutcome &&
+          action.tool === 'reply_to_ticket' &&
+          (action.status === 'unknown' ||
+            (action.status === 'reviewed' && !action.zendeskReview)) ? (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                kind="secondary"
+                onClick={() => void decide(action.id, 'reply-found')}
+              >
+                I found the reply in Zendesk
+              </Button>
+              <Button
+                kind="secondary"
+                onClick={() => void decide(action.id, 'reply-not-found')}
+              >
+                I confirmed it wasn’t posted
+              </Button>
+            </div>
+          ) : (
+            action.status === 'unknown' && (
+              <Button
+                kind="secondary"
+                onClick={() => decide(action.id, 'checked')}
+              >
+                I’ve checked the outcome in {name}
+              </Button>
+            )
           )}
         </div>
       ))}

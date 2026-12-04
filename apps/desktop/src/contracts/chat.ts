@@ -85,6 +85,13 @@ export type FileApproval = {
   after: string;
 };
 export type Conversation = {
+  clarification?: { id: string; question: string; options: string[] };
+  customerReply?: {
+    site: string;
+    ticketId: number;
+    body: string;
+    version: number;
+  };
   fileApproval?: FileApproval;
   resolutionReview?: { id: string; version: number };
   playbookIds?: string[];
@@ -110,6 +117,7 @@ export type Conversation = {
 
 export type ChatSnapshot = { revision: number; chats: Conversation[] };
 export type SendMessage = {
+  clarificationId?: string;
   chatId?: string;
   text: string;
   options?: ChatOptions;
@@ -304,7 +312,7 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
     disconnectZendesk(): Promise<Reply<void>>;
     decideZendeskAction(
       id: string,
-      decision: 'approve' | 'deny' | 'checked',
+      decision: import('./connections.ts').ZendeskDecision,
     ): Promise<Reply<void>>;
     onZendeskChanged(
       listener: (snapshot: Scoped<ZendeskSnapshot>) => void,
@@ -377,15 +385,23 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
       listener: (snapshot: Scoped<ChatSnapshot>) => void,
     ): () => void;
     getCases(context: ContextStamp): Promise<Reply<Scoped<CaseSnapshot>>>;
-    getCustomers(context: ContextStamp): Promise<Reply<CustomerDirectory>>;
+    getCustomers(
+      context: ContextStamp,
+      caseId?: string,
+    ): Promise<Reply<CustomerDirectory>>;
+    getLinkedCustomer(
+      context: ContextStamp,
+      caseId: string,
+    ): Promise<Reply<CustomerDirectory>>;
     setCaseCustomer(
       caseId: string,
       selection: CaseCustomerSelection,
       context: ContextStamp,
-    ): Promise<Reply<void>>;
+    ): Promise<Reply<import('./cases').CustomerSave>>;
     getCaseRequester(
       caseId: string,
       context: ContextStamp,
+      cachedOnly?: boolean,
     ): Promise<Reply<CaseRequester | undefined>>;
     openCaseRequester(
       caseId: string,

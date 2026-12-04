@@ -286,7 +286,9 @@ export function Thread({
   }, []);
 
   const col = 'mx-auto w-full max-w-[680px] px-7';
-  const lastAi = messages.findLastIndex((m) => m.kind === 'ai');
+  const activeReply = busy
+    ? messages.findLastIndex((m) => m.kind === 'ai')
+    : -1;
 
   return (
     <>
@@ -306,46 +308,43 @@ export function Thread({
                         {m.text}
                       </div>
                     );
-                  case 'ai':
+                  case 'ai': {
+                    const active = i === activeReply;
+                    if (!m.text && !active) return null;
+                    const current =
+                      active && step && !stopping && stepLabel(step);
                     return (
                       <p
                         key={i}
                         className="m-0 whitespace-pre-wrap break-words select-text"
                       >
                         {m.text && rich(m.text)}
-                        {busy &&
-                          (!m.text || (step && i === lastAi)) &&
-                          (() => {
-                            const current =
-                              step && !stopping && stepLabel(step);
-                            return (
-                              <span
-                                role="status"
-                                className={`flex items-center gap-1.5 ${m.text ? 'mt-2' : ''}`}
-                              >
-                                {current && current.logo && (
-                                  <ConnectionLogo
-                                    id={current.logo}
-                                    className="size-3.5"
-                                    fallback={null}
-                                  />
-                                )}
-                                <span
-                                  className={
-                                    stopping ? 'text-ink-3' : 'shimmer'
-                                  }
-                                >
-                                  {stopping
-                                    ? 'Stopping…'
-                                    : current
-                                      ? current.text
-                                      : `${options?.selection?.provider === 'chatgpt' ? 'ChatGPT' : options?.selection?.provider === 'claude' ? 'Claude' : 'Supa'} is replying…`}
-                                </span>
-                              </span>
-                            );
-                          })()}
+                        {active && (!m.text || step || stopping) && (
+                          <span
+                            role="status"
+                            className={`flex items-center gap-1.5 ${m.text ? 'mt-2' : ''}`}
+                          >
+                            {current && current.logo && (
+                              <ConnectionLogo
+                                id={current.logo}
+                                className="size-3.5"
+                                fallback={null}
+                              />
+                            )}
+                            <span
+                              className={stopping ? 'text-ink-3' : 'shimmer'}
+                            >
+                              {stopping
+                                ? 'Stopping…'
+                                : current
+                                  ? current.text
+                                  : `${options?.selection?.provider === 'chatgpt' ? 'ChatGPT' : options?.selection?.provider === 'claude' ? 'Claude' : 'Supa'} is replying…`}
+                            </span>
+                          </span>
+                        )}
                       </p>
                     );
+                  }
                   case 'steps':
                     return (
                       <button

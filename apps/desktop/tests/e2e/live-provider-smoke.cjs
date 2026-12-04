@@ -256,11 +256,14 @@ app.whenReady().then(async () => {
       c = running.cases.snapshot().cases.find((c) => c.id === caseId);
       record('undo-case', c);
       assert.ok(c.changes.some((h) => h.id === change.id && h.undoneAt));
-      const resolution = await api('draftResolution', {
-        caseId,
+      await send(
+        'Draft and save a resolution for the attached case using the supplied synthetic test results. Show it for my review.',
         chatId,
-        requestId: randomUUID(),
-      });
+      );
+      const resolution = (await api('getPlaybooks')).resolutions.find(
+        (draft) => draft.caseId === caseId && !draft.committed,
+      );
+      assert.ok(resolution, 'AI did not save the resolution draft');
       record('resolution', resolution);
       assert.equal(
         running.cases.snapshot().cases.find((c) => c.id === caseId).status ===

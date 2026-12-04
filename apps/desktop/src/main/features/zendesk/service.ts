@@ -1,3 +1,4 @@
+import type { ZendeskDecision } from '../../../contracts/connections.ts';
 import type { ZendeskSetup, ZendeskSnapshot } from '../../../contracts/zendesk';
 import {
   ZendeskAuthorizationError,
@@ -7,7 +8,7 @@ import {
   zendeskTools,
   type ZendeskRecord,
 } from '../../integrations/zendesk.ts';
-import { ConnectionActions } from '../connections/actions.ts';
+import { actionReceipt, ConnectionActions } from '../connections/actions.ts';
 
 type Remote = Pick<
   ZendeskRemote,
@@ -315,7 +316,7 @@ export class ZendeskConnector {
   cancelChat(id: string) {
     this.actions.cancelChat(id);
   }
-  async decide(id: string, decision: 'approve' | 'deny' | 'checked') {
+  async decide(id: string, decision: ZendeskDecision) {
     await this.loaded;
     return this.actions.decide(id, decision);
   }
@@ -366,13 +367,76 @@ export class ZendeskConnector {
         throw Error('Zendesk disconnected or the request was cancelled.');
     };
     return {
-      tools,
+      tools: [
+        ...tools,
+        {
+          name: 'check_reply_receipt',
+          description:
+            'Check an earlier public reply in this chat using its saved Zendesk audit.',
+          annotations: { readOnlyHint: true },
+          inputSchema: {
+            type: 'object' as const,
+            properties: { id: { type: 'string' } },
+            required: ['id'],
+            additionalProperties: false,
+          },
+        },
+      ],
       call: async (
         name: string,
         args: Record<string, unknown>,
         signal?: AbortSignal,
       ) => {
         active();
+        if (name === 'check_reply_receipt') {
+          signal?.throwIfAborted();
+          const action = this.record.actions.find(
+            (item) =>
+              item.id === args.id &&
+              item.chatId === chatId &&
+              item.tool === 'reply_to_ticket' &&
+              item.scope === this.record.site &&
+              (item.principal ?? null) ===
+                (this.accountContext?.principal() ?? null),
+          );
+          if (!action) throw Error('Reply receipt unavailable.');
+          if (action.status === 'unknown' && action.zendeskAuditId) {
+            try {
+              const evidence = {
+                id: action.arguments.ticket_id,
+                audit_id: action.zendeskAuditId,
+              };
+              const message = await this.authorized(remote, epoch, () =>
+                remote.verify(
+                  action.tool,
+                  {
+                    content: [{ type: 'text', text: JSON.stringify(evidence) }],
+                  },
+                  action.arguments,
+                  signal ?? new AbortController().signal,
+                ),
+              );
+              active();
+              signal?.throwIfAborted();
+              if (message && action.status === 'unknown') {
+                action.status = 'verified';
+                action.message = message;
+                await this.save();
+                this.publish();
+              }
+            } catch {
+              signal?.throwIfAborted();
+            }
+          }
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify({ receipt: actionReceipt(action) }),
+              },
+            ],
+          };
+        }
         const tool = tools.find((item) => item.name === name);
         if (!tool) throw Error('This Zendesk tool is not available.');
         return this.actions.run(

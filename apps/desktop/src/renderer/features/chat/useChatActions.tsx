@@ -80,6 +80,12 @@ export function useChatActions(chatId: string | undefined, count: number) {
           name={g.name}
           actions={actions}
           onDecision={g.decide}
+          onReplyOutcome={
+            g.key === 'zendesk'
+              ? (id, decision) =>
+                  window.supahelp.decideZendeskAction(id, decision)
+              : undefined
+          }
         />
       ) : null;
     });

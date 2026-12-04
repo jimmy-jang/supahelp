@@ -647,3 +647,129 @@ test('Zendesk IPC rejects untrusted frames, arbitrary hosts, secrets and malform
     false,
   );
 });
+
+test('a denied reply carries the durable cancellation across the MCP bridge', async (t) => {
+  const { connector, agent, fixture } = await setup(t);
+  const { connectorAgent } =
+    await import('../src/main/integrations/connector-agent.ts');
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StreamableHTTPClientTransport } =
+    await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const bridge = await connectorAgent('zendesk', agent);
+  t.after(() => bridge.close());
+  const client = new Client({ name: 'receipt-test', version: '1' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(bridge.url), {
+      requestInit: { headers: { Authorization: 'Bearer ' + bridge.token } },
+    }),
+  );
+  t.after(() => client.close());
+  const reply = client.callTool({
+    name: 'reply_to_ticket',
+    arguments: {
+      ticket_id: 123,
+      body: 'We are investigating.',
+      updated_stamp: fixture.ticket.updated_at,
+    },
+  });
+  const receipt = await proposed(connector);
+  await connector.decide(receipt.id, 'deny');
+  const result = await reply;
+  assert.equal(fixture.writes.length, 0);
+  assert.equal(result.structuredContent?.receipt?.id, receipt.id);
+  assert.equal(result.structuredContent?.receipt?.status, 'cancelled');
+});
+
+test('clarification, revision, cancellation and send use the saved public reply', async (t) => {
+  const { chatWorkAgent } =
+    await import('../src/main/features/chat/chat-work.ts');
+  const { connector, agent, fixture } = await setup(t);
+  const saved = {};
+  const open = () =>
+    chatWorkAgent({
+      current: () => saved,
+      save: (update) => Object.assign(saved, update),
+      receipts: async () => connector.snapshot().actions,
+      zendesk: { site: 'https://acme.zendesk.com', agent },
+    });
+  let work = open();
+  await work.call('ask_chat_choice', {
+    question: 'Which draft?',
+    options: ['Customer reply', 'Case Resolution'],
+  });
+  assert.deepEqual(saved.clarification.options, [
+    'Customer reply',
+    'Case Resolution',
+  ]);
+  delete saved.clarification;
+  await work.call('save_zendesk_reply', {
+    ticket_id: 123,
+    body: 'We are investigating.',
+    version: 0,
+  });
+  const first = work.call('propose_zendesk_reply', { version: 1 });
+  const denied = assert.rejects(first, /cancelled/);
+  await connector.decide((await proposed(connector)).id, 'deny');
+  await denied;
+  work = open();
+  const body = 'Hi,\n\nWe are investigating the widget.\n\nBest,\nSupport';
+  await work.call('save_zendesk_reply', { ticket_id: 123, body, version: 1 });
+  assert.equal(
+    (await work.call('propose_zendesk_reply', { version: 1 })).isError,
+    true,
+  );
+  const send = work.call('propose_zendesk_reply', { version: 2 });
+  const receipt = await proposed(connector);
+  assert.equal(receipt.arguments.body, body);
+  assert.equal(fixture.writes.length, 0);
+  fixture.failures.set('/api/v2/tickets/123/audits/1.json', 503);
+  await connector.decide(receipt.id, 'approve');
+  await send;
+  assert.equal(fixture.writes.length, 1);
+  assert.equal(connector.snapshot().actions[0].status, 'unknown');
+  assert.equal(
+    (
+      await work.call('save_zendesk_reply', {
+        ticket_id: 123,
+        body: body + '!',
+        version: 2,
+      })
+    ).isError,
+    undefined,
+  );
+  await assert.rejects(
+    work.call('propose_zendesk_reply', { version: 3 }),
+    /uncertain/,
+  );
+  fixture.failures.clear();
+  await agent.call('check_reply_receipt', { id: receipt.id });
+  assert.equal(connector.snapshot().actions[0].status, 'verified');
+  assert.equal(fixture.writes.length, 1);
+});
+
+test('manual review records whether a public reply was found', async (t) => {
+  const { connector, agent, fixture } = await setup(t);
+  fixture.failures.set('/api/v2/tickets/123/audits/1.json', 503);
+  const args = {
+    ticket_id: 123,
+    updated_stamp: fixture.ticket.updated_at,
+    body: 'One public reply',
+  };
+  const sent = agent.call('reply_to_ticket', args);
+  const receipt = await proposed(connector);
+  await connector.decide(receipt.id, 'approve');
+  await sent;
+  await connector.decide(receipt.id, 'checked');
+  await assert.rejects(
+    agent.call('reply_to_ticket', { ...args, body: 'Reformatted reply' }),
+    /uncertain/,
+  );
+  await connector.decide(receipt.id, 'reply-found');
+  assert.equal(connector.snapshot().actions[0].zendeskReview, 'reply-found');
+  await assert.rejects(
+    connector.decide(receipt.id, 'reply-not-found'),
+    /no longer awaiting/,
+  );
+  await assert.rejects(agent.call('reply_to_ticket', args), /already verified/);
+  assert.equal(fixture.writes.length, 1);
+});

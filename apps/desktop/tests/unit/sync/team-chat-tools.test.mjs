@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { CaseService } from '../../../src/main/features/cases/service.ts';
 import { caseAgent } from '../../../src/main/features/cases/agent.ts';
@@ -7,6 +8,157 @@ import { PlaybookService } from '../../../src/main/features/playbooks/service.ts
 import { playbookAgent } from '../../../src/main/features/playbooks/agent.ts';
 import { TeamDocuments } from '../../../src/main/features/sync/documents.ts';
 import { caseOperation } from '../../support/case-environment.mjs';
+
+test('Team chat customer and question tools use the attached case and preserve the pending answer workflow', async () => {
+  const accountId = randomUUID();
+  const context = {
+    generation: 1,
+    accountId,
+    context: { kind: 'team', workspaceId: 'workspace' },
+  };
+  const cases = new CaseService({}, () => {}, {
+    context: () => context,
+    assertContext: (stamp) => assert.deepEqual(stamp, context),
+  });
+  const question = {
+    id: randomUUID(),
+    section: 'questions',
+    pill: 'Open',
+    version: 1,
+  };
+  const record = {
+    id: randomUUID(),
+    workspaceId: 'workspace',
+    ownerId: accountId,
+    title: 'Invoice retry',
+    status: 'inv',
+    entries: [question],
+    changes: [],
+    chatIds: [],
+  };
+  const customer = { id: randomUUID(), name: 'Pat' };
+  const other = {
+    id: randomUUID(),
+    documentId: randomUUID(),
+    text: 'Other case',
+  };
+  const teammate = {
+    id: randomUUID(),
+    documentId: record.id,
+    entryId: randomUUID(),
+    base: 1,
+    enrollment: 'different',
+  };
+  let linked;
+  let pending;
+  const transport = {
+    customers: async (_workspace, caseId) => {
+      assert.equal(caseId, record.id);
+      return {
+        customers: [customer],
+        canWrite: true,
+        links: linked ? [{ caseId, customerId: linked }] : [],
+      };
+    },
+    saveCustomer: async (_workspace, caseId, selection) => {
+      assert.equal(caseId, record.id);
+      linked = selection.customerId;
+      return { linked: true };
+    },
+    holdAnswer: async (_workspace, candidate) => {
+      pending = candidate;
+    },
+    checkAnswer: async (_workspace, id, text) => {
+      assert.equal(id, pending.id);
+      question.answer = text;
+      question.pill = 'Answered';
+      pending = undefined;
+    },
+    cancelAnswer: async (_workspace, id) => {
+      assert.equal(id, pending.id);
+      pending = undefined;
+    },
+  };
+  const sync = {
+    assertContext: (stamp) => assert.deepEqual(stamp, context),
+    guard: () => ({ accountId, enrollment: 'test' }),
+    cases: () => [record],
+    caseRecord: (id) => (id === record.id ? record : undefined),
+    sync: async () => {},
+    onlineFor: (_context, fn) =>
+      fn(transport, 'workspace', new AbortController().signal),
+    collaboration: async () => ({
+      candidates: [other, teammate, ...(pending ? [pending] : [])],
+    }),
+    collaborate: async (command) => {
+      assert.equal(command.caseId, record.id);
+      assert.equal(command.entryId, question.id);
+      assert.equal(command.base, question.version);
+      question.recipientId = command.recipientId;
+      question.version++;
+    },
+  };
+  cases.team = new TeamDocuments(sync, cases);
+  cases.teamChats = { get: () => record.id, chats: () => ['chat'] };
+  const agent = caseAgent(cases, 'chat', caseOperation(context));
+  const call = async (name, args) => {
+    const result = await agent.call(name, args);
+    assert.equal(result.isError, undefined, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+
+  assert.deepEqual(
+    (await call('find_case_customers', { query: 'Pat' })).matches,
+    [customer],
+  );
+  assert.deepEqual(
+    await call('set_case_customer', { customerId: customer.id }),
+    { linked: true },
+  );
+  assert.deepEqual((await call('find_case_customers', {})).linked, customer);
+  await call('assign_case_question', {
+    entryId: question.id,
+    version: 1,
+    recipientId: accountId,
+  });
+  assert.equal(
+    (
+      await agent.call('submit_case_answer', {
+        entryId: question.id,
+        version: 1,
+        text: 'Stale',
+      })
+    ).isError,
+    true,
+  );
+  const answer = {
+    entryId: question.id,
+    version: 2,
+    text: 'Confirmed by pat@example.test',
+  };
+  const { answerId } = await call('submit_case_answer', answer);
+  assert.equal(question.pill, 'Open');
+  assert.equal(pending.text, 'Confirmed by [EMAIL]');
+  assert.deepEqual(await call('list_case_answers', {}), {
+    answers: [
+      { id: teammate.id, entryId: teammate.entryId, version: 1 },
+      { id: answerId, entryId: question.id, version: 2 },
+    ],
+  });
+  assert.equal(
+    (await agent.call('cancel_case_answer', { answerId: teammate.id })).isError,
+    true,
+  );
+  assert.equal(
+    (await agent.call('publish_case_answer', { answerId: other.id })).isError,
+    true,
+  );
+  await call('cancel_case_answer', { answerId });
+  const next = await call('submit_case_answer', answer);
+  await call('publish_case_answer', { answerId: next.answerId });
+  assert.equal(question.pill, 'Answered');
+  assert.equal(question.answer, 'Confirmed by [EMAIL]');
+});
 
 test('team chat can create and edit shared cases and Playbooks', async () => {
   const context = {
@@ -27,7 +179,6 @@ test('team chat can create and edit shared cases and Playbooks', async () => {
     guard: () => ({ workspaceId: 'workspace', accountId: 'member' }),
     sync: async () => {},
     prepareRead: async () => {},
-    searchRevision: () => 0,
     cases: () => records,
     assertContext() {},
     caseRecord: (id) => records.find((record) => record.id === id),

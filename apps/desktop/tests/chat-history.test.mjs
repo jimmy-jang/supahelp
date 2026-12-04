@@ -152,3 +152,51 @@ test('storage errors keep visible history and report failure instead of crashing
   assert.equal(chats.snapshot().chats[0].messages[1].text, 'Still visible');
   await chats.close();
 });
+
+test('a saved clarification survives restart and a choice can only be submitted once', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'chat-clarification-'));
+  let store;
+  let chats;
+  t.after(async () => {
+    await chats?.close();
+    store?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const prompts = [];
+  const question = {
+    id: 'draft-kind',
+    question: 'Which draft?',
+    options: ['Customer reply', 'Case Resolution'],
+  };
+  const provider = {
+    open: (_options, id) => ({
+      async *reply(text) {
+        prompts.push(text);
+        if (text === 'Prepare a draft')
+          chats.chatWork(id, { clarification: question });
+        yield { type: 'text', text: 'Ready' };
+      },
+      close() {},
+    }),
+  };
+  store = await ChatStore.open(directory, 'local-chats', encryption);
+  chats = new ChatService(provider, () => {}, store);
+  const id = chats.send({ text: 'Prepare a draft' });
+  await settled(chats, id);
+  await chats.close();
+  store.close();
+  store = await ChatStore.open(directory, 'local-chats', encryption);
+  chats = new ChatService(provider, () => {}, store);
+  assert.deepEqual(chats.snapshot().chats[0].clarification, question);
+  const choice = {
+    chatId: id,
+    text: 'Customer reply',
+    clarificationId: question.id,
+  };
+  chats.send(choice);
+  await settled(chats, id);
+  assert.match(prompts.at(-1), /Which draft/);
+  assert.match(prompts.at(-1), /Current user message:\nCustomer reply$/);
+  assert.equal(chats.snapshot().chats[0].clarification, undefined);
+  assert.throws(() => chats.send(choice), /already been answered/);
+});
