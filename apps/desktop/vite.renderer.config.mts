@@ -1,4 +1,5 @@
-import { defineConfig, type Plugin } from 'vite';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, searchForWorkspaceRoot, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
@@ -13,9 +14,25 @@ const csp: Plugin = {
     ),
 };
 
-// https://vitejs.dev/config
-export default defineConfig({
+const contractsSource = fileURLToPath(
+  new URL('../../packages/contracts/src', import.meta.url),
+);
+
+export default defineConfig(({ command }) => ({
   plugins: [react(), tailwindcss(), csp],
-  // Local contract updates can leave Vite's prebundle stale without a lockfile change.
-  optimizeDeps: { exclude: ['@supahelp/contracts'] },
-});
+  ...(command === 'serve' && {
+    // Treat editable contracts as source. Even excluded dependencies under
+    // node_modules get immutable URLs whose hash can survive a contract edit.
+    resolve: {
+      alias: [
+        {
+          find: /^@supahelp\/contracts\/(.+)$/,
+          replacement: `${contractsSource}/$1.js`,
+        },
+      ],
+    },
+    server: {
+      fs: { allow: [searchForWorkspaceRoot(process.cwd()), contractsSource] },
+    },
+  }),
+}));
