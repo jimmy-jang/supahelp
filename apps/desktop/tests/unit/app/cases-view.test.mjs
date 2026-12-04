@@ -83,6 +83,22 @@ test('in progress groups every other open status', () => {
   assert.equal(countCases(cases).new, 0);
 });
 
+test('new requests are ordered by arrival even after an older case is edited', () => {
+  const older = record('older', 'new', {
+    fromSource: true,
+    createdAt: '2026-11-28T01:00:00.000Z',
+    updatedAt: '2026-11-28T03:00:00.000Z',
+  });
+  const newer = record('newer', 'new', {
+    fromSource: true,
+    createdAt: '2026-11-28T02:00:00.000Z',
+    updatedAt: '2026-11-28T02:00:00.000Z',
+  });
+  assert.deepEqual(shape(groupCases([older, newer], 'all', '')), [
+    ['New', ['newer', 'older']],
+  ]);
+});
+
 test('dismissed never shown', () => {
   const cases = [
     record('gone', 'dismissed', { fromSource: true }),

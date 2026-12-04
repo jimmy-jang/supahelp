@@ -459,13 +459,16 @@ export class Intake {
         if (!imported) this.count(key, 1, op.context);
         continue;
       }
+      const createdAt = Date.parse(ticket.created_at);
       await cases.intake(
         {
           requestKey,
           title: ticket.subject,
           ticket: `ZD #${ticket.id}`,
           text: ticket.description || ticket.subject || 'No description',
-          receivedAt: new Date(ticket.at).toISOString(),
+          receivedAt: new Date(
+            Number.isFinite(createdAt) ? createdAt : ticket.at,
+          ).toISOString(),
         },
         op,
       );

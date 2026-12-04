@@ -32,6 +32,7 @@ const record = (status, extra = {}) => ({
   ownerId: status === 'new' ? null : 'sam',
   ownerName: status === 'new' ? undefined : 'Sam Lee',
   chatIds: [],
+  createdAt: ago(0),
   entries: [],
   ...extra,
 });

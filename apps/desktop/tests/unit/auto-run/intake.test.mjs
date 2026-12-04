@@ -248,6 +248,20 @@ test('overlapping polls of one ticket create one case', async (t) => {
   assert.equal(only.createdAt, iso(NOW + 1000));
 });
 
+test('Zendesk case arrival uses ticket creation time when available', async (t) => {
+  const s = setup(t, { sources: [VIEW] });
+  await s.fire();
+  s.views[7] = [
+    ticket(1, NOW, { created_at: iso(NOW - HOUR) }),
+    ticket(2, NOW + 1000, { created_at: '' }),
+  ];
+  await s.poll();
+  assert.deepEqual(
+    s.all().map((c) => c.createdAt),
+    [iso(NOW - HOUR), iso(NOW + 1000)],
+  );
+});
+
 test('restart does not import a ticket again', async (t) => {
   const s = setup(t, { sources: [VIEW] });
   await s.fire();

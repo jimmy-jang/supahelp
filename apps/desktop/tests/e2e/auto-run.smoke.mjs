@@ -319,7 +319,9 @@ app
         subject,
         description: `${subject}: please help.`,
         status: 'open',
-        created_at: arrived,
+        created_at: new Date(
+          Date.parse(arrived) - (126 - id) * 1000,
+        ).toISOString(),
         updated_at: arrived,
         requester_id: 456,
       });
@@ -347,6 +349,10 @@ app
     await see(
       `!!(${connectModel}) && !(${labelled('Run Refund for double charge')}) &&
         ${newCases}?.textContent.includes('Fixture Requester · please help.')`,
+    );
+    assert.match(
+      await evaluate(`(${newCases}).textContent`),
+      /Closed before investigation.*Password reset loop.*Refund for double charge/s,
     );
     assert.equal(
       await evaluate(

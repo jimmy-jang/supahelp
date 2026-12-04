@@ -78,11 +78,13 @@ export function groupCases(
   query: string,
   me?: string,
 ): { status: string; label: string; cases: CaseRecord[] }[] {
-  const found = cases.filter(
-    (c) =>
-      (filter !== 'mine' || c.ownerId === me) &&
-      matchesQuery(query, [c.title, c.customer.name, c.ticket]),
-  );
+  const found = cases
+    .filter(
+      (c) =>
+        (filter !== 'mine' || c.ownerId === me) &&
+        matchesQuery(query, [c.title, c.customer.name, c.ticket]),
+    )
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return GROUPS.filter(([b]) =>
     filter === 'all' || filter === 'mine' ? b !== 'done' : filter === b,
   )
