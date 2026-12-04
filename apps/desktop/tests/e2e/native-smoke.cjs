@@ -446,10 +446,11 @@ app.whenReady().then(async () => {
     const connections = await evaluate('window.supahelp.getConnections()');
     assert.equal(connections.ok, true, connections.error);
     assert.equal(connections.value.connections.length, 33);
-    assert.deepEqual(connections.value.pendingReview, [
-      'google-drive',
-      'teams',
-    ]);
+    // The source Electron executable can also load a packaged main bundle.
+    assert.deepEqual(
+      connections.value.pendingReview,
+      app.isPackaged ? ['google-drive', 'teams'] : ['teams'],
+    );
     assert.ok(
       connections.value.connections.every(
         (connection) => connection.state === 'disconnected',
