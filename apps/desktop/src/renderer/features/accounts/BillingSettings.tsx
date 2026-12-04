@@ -165,8 +165,8 @@ export function BillingSettings({
     [loading, setLoading] = useState(false),
     [version, setVersion] = useState(0),
     [review, setReview] = useState(false),
-    [waiting, setWaiting] = useState(false),
-    [confirmed, setConfirmed] = useState(false);
+    [waiting, setWaiting] = useState<'subscription' | number | null>(null),
+    [confirmed, setConfirmed] = useState<'subscription' | number | null>(null);
   const autoTrial = useRef(false);
   // The team can appear before the owner's choice is handed over, so apply it when it arrives.
   useEffect(() => {
@@ -205,11 +205,13 @@ export function BillingSettings({
           if (
             waiting &&
             r.value.hasSubscription &&
-            (r.value.status === 'trialing' ||
-              (r.value.status === 'active' && organization.source === 'paid'))
+            (typeof waiting === 'number'
+              ? r.value.status === 'active' && r.value.capacity >= waiting
+              : r.value.status === 'trialing' ||
+                (r.value.status === 'active' && organization.source === 'paid'))
           ) {
-            setWaiting(false);
-            setConfirmed(true);
+            setWaiting(null);
+            setConfirmed(waiting);
             void window.supahelp.refreshAccount().catch(() => {});
           }
           setError('');
@@ -250,9 +252,12 @@ export function BillingSettings({
     if (result) {
       setPreview(null);
       setReview(false);
-      if (action === 'checkout' && result.value.opened) {
-        setWaiting(true);
-        setConfirmed(false);
+      if (
+        result.value.opened &&
+        (action === 'checkout' || action === 'capacity')
+      ) {
+        setWaiting(action === 'capacity' ? capacity : 'subscription');
+        setConfirmed(null);
       }
       setVersion((v) => v + 1);
     }
@@ -304,22 +309,30 @@ export function BillingSettings({
               >
                 Check payment status
               </Button>
-              <Button kind="ghost" onClick={() => setWaiting(false)}>
+              <Button kind="ghost" onClick={() => setWaiting(null)}>
                 Dismiss
               </Button>
             </>
           }
         >
           Checkout for {organization.name} is open in your browser. This page
-          updates when Stripe confirms the payment. Waiting does not mean a
-          payment succeeded.
+          updates when Stripe confirms the payment.
         </Banner>
       )}
       {confirmed && (
-        <Banner tone="ok" title="Subscription confirmed">
-          {billing?.status === 'trialing'
-            ? 'Your payment method is saved. Billing begins when your trial or pilot ends.'
-            : 'Your subscription is confirmed by the server. Team access follows verified payment.'}
+        <Banner
+          tone="ok"
+          title={
+            typeof confirmed === 'number'
+              ? 'Seat change confirmed'
+              : 'Subscription confirmed'
+          }
+        >
+          {typeof confirmed === 'number'
+            ? `Your new capacity is ${confirmed} seats.`
+            : billing?.status === 'trialing'
+              ? 'Your payment method is saved. Billing begins when your trial or pilot ends.'
+              : 'Your subscription is confirmed by the server. Team access follows verified payment.'}
         </Banner>
       )}
       {error && (
@@ -362,9 +375,7 @@ export function BillingSettings({
             </Banner>
           )}
           {billing.reviewRequired && (
-            <Note>
-              A refund or payment dispute needs billing review. Contact support.
-            </Note>
+            <Note>A payment needs billing review. Contact support.</Note>
           )}
           {!billing.hasSubscription && review && (
             <Group label="Subscribe to Team">
@@ -424,7 +435,7 @@ export function BillingSettings({
                 )}
                 <div className="flex flex-wrap gap-2">
                   <Button
-                    disabled={disabled || waiting || !validCapacity}
+                    disabled={disabled || !!waiting || !validCapacity}
                     onClick={() => void change('checkout')}
                   >
                     {deferred
@@ -465,7 +476,7 @@ export function BillingSettings({
                     )}
                     <Button
                       kind={billing.trialAvailable ? 'secondary' : 'primary'}
-                      disabled={disabled || waiting}
+                      disabled={disabled || !!waiting}
                       onClick={() => setReview(true)}
                     >
                       {subscribeLabel}
@@ -494,7 +505,7 @@ export function BillingSettings({
                   >
                     <Button
                       kind={grantActive ? 'secondary' : 'primary'}
-                      disabled={disabled || waiting}
+                      disabled={disabled || !!waiting}
                       onClick={() => setReview(true)}
                     >
                       {subscribeLabel}
@@ -508,7 +519,7 @@ export function BillingSettings({
               <Card>
                 <Row
                   title="Seats"
-                  description={`Adding seats charges the prorated amount now. Removing seats applies at renewal without a refund. ${organization.assigned} assigned and ${organization.reserved} invited must still fit.`}
+                  description={`Pay for extra seats in Stripe. Removing seats applies at renewal without a refund. ${organization.assigned} assigned and ${organization.reserved} invited must still fit.`}
                 >
                   <Seats
                     value={capacity}
@@ -553,14 +564,16 @@ export function BillingSettings({
                         ? `Pay ${money(preview.amount)} to increase capacity`
                         : `${money(preview.amount)}/month before tax from renewal`
                     }
-                    description={`New capacity: ${preview.capacity} seats. Effective ${formatDateTime(preview.effectiveAt)}. ${preview.capacity > billing.capacity ? `${organization.source === 'trial' ? 'This ends your remaining free trial and starts paid access. ' : ''}Extra seats unlock after payment succeeds.` : 'New invitations will also respect this future limit.'}`}
+                    description={`New capacity: ${preview.capacity} seats. ${preview.capacity > billing.capacity ? `${organization.source === 'trial' ? 'This ends your remaining free trial and starts paid access. ' : ''}Extra seats unlock after payment succeeds.` : `Effective ${formatDateTime(preview.effectiveAt)}. New invitations will also respect this future limit.`}`}
                   >
                     <Button
                       kind="secondary"
                       disabled={disabled}
                       onClick={() => void change('capacity')}
                     >
-                      Confirm seat change
+                      {preview.capacity > billing.capacity
+                        ? 'Continue to Stripe'
+                        : 'Confirm seat change'}
                     </Button>
                     <Button kind="ghost" onClick={() => setPreview(null)}>
                       Cancel

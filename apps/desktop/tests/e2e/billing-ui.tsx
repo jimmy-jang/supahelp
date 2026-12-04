@@ -48,6 +48,15 @@ window.supahelp = {
     reads++;
     return ok(billing);
   },
+  previewBillingCapacity: (_organizationId, capacity) =>
+    ok({
+      id: 'seat-preview',
+      capacity,
+      currency: 'usd',
+      amount: 2000,
+      effectiveAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 600000).toISOString(),
+    }),
   refreshAccount: () => {
     emit();
     return ok(snapshot);
@@ -70,7 +79,7 @@ window.supahelp = {
   changeBilling: (request) => {
     calls.push(request);
     return ok({
-      opened: request.action === 'checkout' || request.action === 'portal',
+      opened: ['checkout', 'portal', 'capacity'].includes(request.action),
     });
   },
 };
@@ -161,19 +170,23 @@ window.billingTest = {
     billing = {
       enabled: mode !== 'disabled',
       trialAvailable: false,
-      status: 'none',
+      status: mode === 'paid' ? 'active' : 'none',
       capacity: 5,
       pendingCapacity: null,
       pendingAt: null,
       cancelAtPeriodEnd: false,
-      hasSubscription: false,
+      hasSubscription: mode === 'paid',
       reviewRequired: false,
       pendingAction: false,
     };
     root.render(<Fixture key={++key} />);
   },
-  confirm(status = 'trialing') {
-    billing = { ...billing, hasSubscription: true, status };
+  confirm(status = 'trialing', capacity = 5) {
+    billing = { ...billing, hasSubscription: true, status, capacity };
+    if (status === 'active') {
+      snapshot.view.organizations[0].source = 'paid';
+      snapshot.view.organizations[0].capacity = capacity;
+    }
     window.dispatchEvent(new Event('focus'));
   },
   setIcon(color) {

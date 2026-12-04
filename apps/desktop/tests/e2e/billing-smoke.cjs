@@ -60,6 +60,22 @@ app.whenReady().then(async () => {
       wait(
         `document.querySelector('${workspace}')?.textContent.includes(${JSON.stringify(label)})`,
       );
+    await reset('paid');
+    await run("window.billingTest.confirm('active')");
+    await wait(has('Review change'));
+    await run('document.querySelector(\'[aria-label="More seats"]\').click()');
+    await click('Review change');
+    await click('Continue to Stripe');
+    await wait(has('Finish payment in your browser'));
+    await run("window.billingTest.confirm('active')");
+    await click('Check payment status');
+    assert.equal(await run(has('Seat change confirmed')), false);
+    await run("window.billingTest.confirm('active', 6)");
+    await wait(has('Seat change confirmed'));
+    console.log(
+      'Seat checkout waits for the confirmed capacity before showing success.',
+    );
+
     await reset('icon-switcher');
     await activeWorkspace('Personal');
     await openSwitcher(organization);
