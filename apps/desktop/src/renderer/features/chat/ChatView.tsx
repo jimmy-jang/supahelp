@@ -1,3 +1,4 @@
+import { WorkSummary } from './WorkSummary';
 import {
   Fragment,
   useLayoutEffect,
@@ -471,11 +472,12 @@ export function Thread({
                     );
                 }
               })()}
-              {chatActions(i)}
+              {chatActions.render(i)}
             </Fragment>
           ))}
           {card && card.before >= messages.length && card.node}
           {documentControls}
+          <WorkSummary items={chatActions.items} />
           {preview && (
             <p className="m-0 text-meta text-ink-3">
               Preview conversation. Replies and actions are simulated.

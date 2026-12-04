@@ -69,7 +69,7 @@ export function useChatActions(chatId: string | undefined, count: number) {
         })),
       ]
     : [];
-  return (index: number): ReactNode =>
+  const render = (index: number): ReactNode =>
     groups.map((g) => {
       const actions = g.actions.filter(
         (a) => a.chatId === chatId && anchorOf(a.id, last) === index,
@@ -89,4 +89,14 @@ export function useChatActions(chatId: string | undefined, count: number) {
         />
       ) : null;
     });
+  const items = groups
+    .flatMap((group) =>
+      group.actions
+        .filter(
+          (action) => action.chatId === chatId && action.status !== 'cancelled',
+        )
+        .map((action) => ({ name: group.name, action })),
+    )
+    .slice(0, 8);
+  return { render, items };
 }
