@@ -1,3 +1,5 @@
+import { ConnectorDraftCard } from './features/chat/ConnectorDraftCard';
+import { ChatEvidence } from './features/chat/ChatEvidence';
 import { localName } from './features/accounts/snapshots';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -1248,6 +1250,24 @@ export function App() {
                             id,
                           )
                         }
+                      />
+                    )}
+                    {(!!realChat.evidence?.length ||
+                      !!realChat.connectorChecks?.length) && (
+                      <ChatEvidence
+                        key={realChat.id}
+                        chatId={realChat.id}
+                        records={realChat.evidence ?? []}
+                        checks={realChat.connectorChecks}
+                      />
+                    )}
+                    {realChat.connectorDraft && (
+                      <ConnectorDraftCard
+                        key={realChat.id + '/connector-draft'}
+                        chatId={realChat.id}
+                        draft={realChat.connectorDraft}
+                        busy={realChat.status !== 'idle' || live.sending}
+                        onConnections={() => void openSettings('connections')}
                       />
                     )}
                     {realChat.customerReply && (

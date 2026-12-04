@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { Conversation } from '../../../contracts/chat.ts';
 import type { AgentTools } from '../../integrations/connector-agent.ts';
@@ -23,22 +24,32 @@ function tool(
     inputSchema: {
       type: 'object',
       properties,
-      required: Object.keys(properties),
+      required: Object.keys(properties).filter((key) => key !== 'presentation'),
       additionalProperties: false,
     },
   };
 }
 
 export function chatWorkAgent(input: {
-  current(): Pick<Conversation, 'customerReply' | 'clarification'>;
+  current(): Pick<
+    Conversation,
+    'customerReply' | 'clarification' | 'connectorDraft'
+  >;
   save(
-    work: Partial<Pick<Conversation, 'customerReply' | 'clarification'>>,
+    work: Partial<
+      Pick<Conversation, 'customerReply' | 'clarification' | 'connectorDraft'>
+    >,
   ): void;
   receipts(): Promise<unknown>;
+  destinations?: Map<
+    string,
+    { binding: string; destination: string; tools: Tool[] }
+  >;
   zendesk?: { site: string; agent: AgentTools };
 }): AgentTools {
   const zen = input.zendesk;
   let proposing = false;
+  const validator = new AjvJsonSchemaValidator();
   const result = (value: unknown, isError = false) => ({
     ...(isError ? { isError } : {}),
     content: [{ type: 'text' as const, text: JSON.stringify(value) }],
@@ -61,6 +72,7 @@ export function chatWorkAgent(input: {
         'Offer choices when context leaves a meaningful ambiguity. End your turn after offering them.',
         {
           question: { ...text, maxLength: 200 },
+          presentation: { type: 'string', enum: ['choices', 'records'] },
           options: {
             type: 'array',
             items: {
@@ -82,6 +94,21 @@ export function chatWorkAgent(input: {
           },
         },
       ),
+      ...(input.destinations?.size
+        ? [
+            tool(
+              'save_connector_draft',
+              'Save the exact parameters for a connected destination write for review in chat. This does not execute it. Use the connector tool schema and pass the current connector draft version or 0. Available destinations: ' +
+                [...input.destinations.keys()].join(', '),
+              {
+                connection: text,
+                operation: text,
+                parameters: { type: 'object' },
+                version,
+              },
+            ),
+          ]
+        : []),
       ...(zen
         ? [
             tool(
@@ -107,7 +134,60 @@ export function chatWorkAgent(input: {
         const work = input.current();
         const draft = work.customerReply;
         if (name === 'get_chat_work')
-          return result({ draft, receipts: await input.receipts() });
+          return result({
+            draft,
+            connectorDraft: work.connectorDraft && {
+              connection: work.connectorDraft.connection,
+              operation: work.connectorDraft.operation,
+              parameters: work.connectorDraft.parameters,
+              version: work.connectorDraft.version,
+            },
+            receipts: await input.receipts(),
+          });
+        if (name === 'save_connector_draft') {
+          const destination =
+            typeof args.connection === 'string'
+              ? input.destinations?.get(args.connection)
+              : undefined;
+          const operation = destination?.tools.find(
+            (item) =>
+              item.name === args.operation &&
+              item.annotations?.readOnlyHint !== true,
+          );
+          const parameters = args.parameters;
+          if (
+            work.clarification ||
+            args.version !== (work.connectorDraft?.version ?? 0) ||
+            !destination ||
+            !operation ||
+            !parameters ||
+            typeof parameters !== 'object' ||
+            Array.isArray(parameters) ||
+            JSON.stringify(parameters).length > 48000 ||
+            !validator.getValidator(operation.inputSchema)(parameters).valid
+          )
+            return result(
+              {
+                error:
+                  'Use the current draft version and valid inputs for an available write tool.',
+              },
+              true,
+            );
+          input.save({
+            connectorDraft: {
+              connection: args.connection as string,
+              destination: destination.destination,
+              binding: destination.binding,
+              operation: operation.name,
+              parameters: structuredClone(parameters) as Record<
+                string,
+                unknown
+              >,
+              version: (work.connectorDraft?.version ?? 0) + 1,
+            },
+          });
+          return result({ saved: true });
+        }
         if (name === 'ask_chat_choice' || name === 'ask_chat_question') {
           const question =
             typeof args.question === 'string' ? args.question.trim() : '';
@@ -149,6 +229,9 @@ export function chatWorkAgent(input: {
             id: randomUUID(),
             question,
             options,
+            ...(args.presentation === 'records' && options.length >= 2
+              ? { kind: 'record' as const }
+              : {}),
             ...(details.some(Boolean) ? { details } : {}),
           };
           if (!work.clarification) input.save({ clarification });

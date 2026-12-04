@@ -14,6 +14,7 @@ export function registerZendeskIpc(
   location: string,
   zendesk: ZendeskConnector,
   chats: ChatService,
+  openExternal?: (url: string) => Promise<void>,
 ) {
   const handle = (
     channel: string,
@@ -35,6 +36,28 @@ export function registerZendeskIpc(
         }
       },
     );
+  handle('zendesk:open-chat-evidence', (input, guard) => {
+    const { chatId, ticketId } = (input ?? {}) as Record<string, unknown>;
+    if (
+      typeof chatId !== 'string' ||
+      typeof ticketId !== 'number' ||
+      !Number.isSafeInteger(ticketId) ||
+      ticketId < 1
+    )
+      throw Error('Evidence unavailable.');
+    const record = chats.readChatEvidence(chatId, ticketId);
+    const snapshot = zendesk.snapshot();
+    guard?.();
+    if (
+      !openExternal ||
+      !record ||
+      snapshot.state !== 'connected' ||
+      snapshot.site !== record.site ||
+      !/^https:\/\/[a-z0-9-]+\.zendesk\.com$/.test(record.site)
+    )
+      throw Error('Evidence unavailable.');
+    return openExternal(`${record.site}/agent/tickets/${record.ticketId}`);
+  });
   handle('zendesk:status', () => zendesk.status());
   handle('zendesk:connect', (input, guard) => {
     const value = zendeskSetup(input);

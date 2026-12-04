@@ -854,3 +854,107 @@ test('structured questions preserve choice details and support a required typed 
   assert.equal(work.clarification.question, 'What fixed the issue?');
   assert.deepEqual(work.clarification.options, []);
 });
+
+test('evidence opens only the stored ticket on the current Zendesk site', async (t) => {
+  const { connector, fixture } = await setup(t);
+  const handlers = new Map();
+  const frame = {};
+  const contents = { mainFrame: frame, getURL: () => 'file:///app/index.html' };
+  const event = { sender: contents, senderFrame: frame };
+  const opened = [];
+  registerZendeskIpc(
+    { handle: (name, run) => handlers.set(name, run) },
+    () => ({ webContents: contents }),
+    'file:///app/index.html',
+    connector,
+    {
+      readChatEvidence: (id, ticketId) =>
+        id === 'current-chat' && ticketId === 123
+          ? { site: 'https://acme.zendesk.com', ticketId }
+          : undefined,
+    },
+    async (url) => {
+      opened.push(url);
+    },
+  );
+  const open = handlers.get('zendesk:open-chat-evidence');
+  assert.equal(
+    (await open(event, { chatId: 'other-chat', ticketId: 123 })).ok,
+    false,
+  );
+  assert.equal(
+    (await open(event, { chatId: 'current-chat', ticketId: 7 })).ok,
+    false,
+  );
+  assert.equal(
+    (await open(event, { chatId: 'current-chat', ticketId: 123 })).ok,
+    true,
+  );
+  assert.deepEqual(opened, ['https://acme.zendesk.com/agent/tickets/123']);
+  await connector.connect({ site: 'other', access: 'write' });
+  assert.equal(
+    (await open(event, { chatId: 'current-chat', ticketId: 123 })).ok,
+    false,
+  );
+  assert.equal(opened.length, 1);
+  assert.equal(fixture.writes.length, 0);
+});
+
+test('connected non-Zendesk destinations can save an exact draft without executing a write', async () => {
+  const { chatWorkAgent } =
+    await import('../src/main/features/chat/chat-work.ts');
+  const work = {};
+  const agent = chatWorkAgent({
+    current: () => work,
+    save: (change) => Object.assign(work, change),
+    receipts: async () => [],
+    destinations: new Map([
+      [
+        'slack',
+        {
+          destination: 'Slack',
+          binding: 'workspace-a',
+          tools: [
+            {
+              name: 'post_message',
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  channel: { type: 'string' },
+                  text: { type: 'string' },
+                },
+                required: ['channel', 'text'],
+                additionalProperties: false,
+              },
+            },
+          ],
+        },
+      ],
+    ]),
+  });
+  const request = {
+    connection: 'slack',
+    operation: 'post_message',
+    parameters: { channel: 'case-updates', text: 'Checking.' },
+    version: 0,
+  };
+  assert.equal(
+    (await agent.call('save_connector_draft', request)).isError,
+    undefined,
+  );
+  assert.deepEqual(work.connectorDraft.parameters, request.parameters);
+  assert.equal(
+    (await agent.call('save_connector_draft', request)).isError,
+    true,
+  );
+  assert.equal(
+    (
+      await agent.call('save_connector_draft', {
+        ...request,
+        connection: 'missing',
+        version: 1,
+      })
+    ).isError,
+    true,
+  );
+});

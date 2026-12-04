@@ -1,3 +1,4 @@
+import { connectorDraftTextField } from '../../../contracts/connector-draft.ts';
 import type { CaseOperation, CaseService } from '../cases/service';
 import type { PlaybookService } from '../playbooks/service';
 import { randomUUID } from 'node:crypto';
@@ -112,6 +113,10 @@ const errors: Record<string, string> = {
   'codex-missing': 'Install Codex or choose its executable in Models settings.',
   'codex-auth':
     'OpenAI authentication failed. Check your selected connection in Models settings.',
+  'connector-draft-changed':
+    'Connect the original destination or ask Supa to prepare a new draft for the current connection.',
+  'connector-draft-reviewed':
+    'Check the existing action receipt before requesting another review.',
   'reply-draft-changed':
     'This draft changed. Review the latest version and try again.',
   'codex-failure':
@@ -627,6 +632,38 @@ export class ChatService {
     this.publish(chat);
   }
 
+  editConnectorDraft(chatId: string, version: number, body: string) {
+    const draft = this.readConnectorDraft(chatId, version);
+    const field = connectorDraftTextField(draft.parameters);
+    if (!field || !body.trim() || body.length > 12000)
+      throw Error('invalid-message');
+    const chat = this.chats.get(chatId)!;
+    chat.connectorDraft = {
+      ...draft,
+      version: version + 1,
+      parameters: { ...draft.parameters, [field]: body },
+    };
+    this.publish(chat);
+  }
+
+  readConnectorDraft(chatId: string, version: number) {
+    const chat = this.chats.get(chatId);
+    if (
+      !chat?.connectorDraft ||
+      chat.connectorDraft.version !== version ||
+      this.turns.has(chatId) ||
+      readOnlyChats.has(chatId)
+    )
+      throw Error('reply-draft-changed');
+    return chat.connectorDraft;
+  }
+
+  readChatEvidence(chatId: string, ticketId: number) {
+    return this.chats
+      .get(chatId)
+      ?.evidence?.find((record) => record.ticketId === ticketId);
+  }
+
   readCustomerReply(chatId: string, version: number) {
     const draft = this.chats.get(chatId)?.customerReply;
     if (!draft || draft.version !== version || readOnlyChats.has(chatId))
@@ -644,7 +681,16 @@ export class ChatService {
 
   chatWork(
     chatId: string,
-    update?: Partial<Pick<Conversation, 'customerReply' | 'clarification'>>,
+    update?: Partial<
+      Pick<
+        Conversation,
+        | 'customerReply'
+        | 'clarification'
+        | 'evidence'
+        | 'connectorDraft'
+        | 'connectorChecks'
+      >
+    >,
   ) {
     const chat = this.chats.get(chatId);
     const turn = this.turns.get(chatId);
@@ -662,6 +708,9 @@ export class ChatService {
     return {
       customerReply: chat.customerReply,
       clarification: chat.clarification,
+      evidence: chat.evidence,
+      connectorDraft: chat.connectorDraft,
+      connectorChecks: chat.connectorChecks,
     };
   }
 

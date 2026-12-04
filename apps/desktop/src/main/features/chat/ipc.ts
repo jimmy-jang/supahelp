@@ -183,6 +183,31 @@ export function registerChatIpc({
     sent?.(id);
     return id;
   });
+  handle('chat:edit-connector-draft', (input) => {
+    const { chatId, version, body } = (input ?? {}) as Record<string, unknown>;
+    if (
+      typeof chatId !== 'string' ||
+      !Number.isSafeInteger(version) ||
+      typeof version !== 'number' ||
+      typeof body !== 'string'
+    )
+      throw Error('invalid-message');
+    chats.editConnectorDraft(chatId, version, body);
+  });
+  handle('chat:review-connector-draft', async (input, guard) => {
+    const { chatId, version } = (input ?? {}) as Record<string, unknown>;
+    if (
+      typeof chatId !== 'string' ||
+      !Number.isSafeInteger(version) ||
+      typeof version !== 'number'
+    )
+      throw Error('invalid-message');
+    await models.reviewConnectorDraft(
+      chatId,
+      () => chats.readConnectorDraft(chatId, version),
+      guard,
+    );
+  });
   handle('chat:edit-customer-reply', (input) => {
     const { chatId, version, body } = (input ?? {}) as Record<string, unknown>;
     if (

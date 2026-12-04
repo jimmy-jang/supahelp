@@ -5,7 +5,7 @@ import type {
 } from '../../integrations/connection-api/mail-intake.ts';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type {
   CatalogConnection,
@@ -909,7 +909,7 @@ export class Connections {
   cancelChat(chatId: string) {
     for (const item of this.items.values()) item.actions.cancelChat(chatId);
   }
-  async agents(chatId: string) {
+  async agents(chatId: string, guard?: () => void) {
     const accountGeneration = this.accountContext?.generation();
     await this.status();
     const available = [];
@@ -923,6 +923,7 @@ export class Connections {
         const remote = item.remote!;
         const tools = item.tools;
         const active = () => {
+          guard?.();
           if (
             accountGeneration !== this.accountContext?.generation() ||
             epoch !== item.epoch ||
@@ -935,6 +936,19 @@ export class Connections {
         return {
           id: item.id,
           name: item.id.replaceAll('-', '_'),
+          destination: item.account
+            ? `${this.nameOf(item)} · ${item.account}`
+            : this.nameOf(item),
+          binding: createHash('sha256')
+            .update(
+              JSON.stringify([
+                item.id,
+                item.account,
+                item.record.values,
+                item.record.tokens,
+              ]),
+            )
+            .digest('hex'),
           agent: {
             tools,
             call: async (

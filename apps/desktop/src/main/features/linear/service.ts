@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { LinearAccess, LinearSnapshot } from '../../../contracts/linear';
 import { LinearRemote } from '../../integrations/linear.ts';
@@ -263,7 +264,7 @@ export class LinearConnector {
   cancelChat(chatId: string) {
     this.actions.cancelChat(chatId);
   }
-  async agent(chatId: string) {
+  async agent(chatId: string, guard?: () => void) {
     const accountGeneration = this.accountContext?.generation();
     if (this.accountContext && !(await this.accountContext.canUse())) return;
     await this.status();
@@ -273,6 +274,7 @@ export class LinearConnector {
     const remote = this.remote;
     const tools = this.tools;
     const active = () => {
+      guard?.();
       if (
         accountGeneration !== this.accountContext?.generation() ||
         epoch !== this.epoch ||
@@ -282,6 +284,9 @@ export class LinearConnector {
         throw Error('Linear disconnected or this request was cancelled.');
     };
     return {
+      binding: createHash('sha256')
+        .update(JSON.stringify([this.account, this.record.tokens]))
+        .digest('hex'),
       tools,
       call: async (
         name: string,

@@ -826,6 +826,7 @@ export async function startApplication() {
     rendererLocation(),
     zendesk,
     chats,
+    (url) => shell.openExternal(url),
   );
   registerConnectionsIpc(
     featureIpc,

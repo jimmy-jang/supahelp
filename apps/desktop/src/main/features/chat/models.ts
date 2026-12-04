@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { randomUUID } from 'node:crypto';
 import { chatWorkAgent } from './chat-work.ts';
 import type { BackgroundCase } from './service';
 import type { Handoff } from '../../../contracts/auto-run';
@@ -91,6 +93,80 @@ export class ChatModels {
     receipts: (id: string) => Promise<unknown>,
   ) {
     this.work = { chats, receipts };
+  }
+
+  private reviewingConnectorDrafts = new Set<string>();
+
+  async reviewConnectorDraft(
+    chatId: string,
+    read: () => import('../../../contracts/chat').ConnectorDraft,
+    guard: () => void,
+  ) {
+    if (this.reviewingConnectorDrafts.has(chatId)) throw Error('reply-running');
+    const draft = read();
+    const check = () => {
+      guard();
+      if (read() !== draft) throw Error('reply-draft-changed');
+    };
+    this.reviewingConnectorDrafts.add(chatId);
+    try {
+      const linear = draft.connection === 'linear';
+      if (
+        !(await this.canUse(
+          linear ? 'linear' : `catalog:${draft.connection}`,
+          false,
+        ))
+      )
+        throw Error('account-access');
+      check();
+      const connector = linear ? this.linear : this.connections;
+      connector?.resumeChat(chatId);
+      const linearAgent = linear
+        ? await this.linear?.agent(chatId, check)
+        : undefined;
+      const destination = linear
+        ? linearAgent && { binding: linearAgent.binding, agent: linearAgent }
+        : (await this.connections?.agents(chatId, check))?.find(
+            (item) => item.id === draft.connection,
+          );
+      check();
+      if (
+        !destination ||
+        destination.binding !== draft.binding ||
+        !destination.agent.tools.some(
+          (item) =>
+            item.name === draft.operation &&
+            item.annotations?.readOnlyHint !== true,
+        )
+      )
+        throw Error('connector-draft-changed');
+      const receipts =
+        (linear
+          ? this.linear?.snapshot().actions
+          : this.connections
+              ?.snapshot()
+              .connections.find((item) => item.id === draft.connection)
+              ?.actions) ?? [];
+      if (
+        receipts.some(
+          (item) =>
+            item.chatId === chatId &&
+            item.tool === draft.operation &&
+            !['cancelled', 'failed'].includes(item.status) &&
+            Object.entries(draft.parameters).every(([key, value]) =>
+              isDeepStrictEqual(item.arguments[key], value),
+            ),
+        )
+      )
+        throw Error('connector-draft-reviewed');
+      const result = await destination.agent.call(
+        draft.operation,
+        draft.parameters,
+      );
+      if (result.isError) throw Error('connector-draft-reviewed');
+    } finally {
+      this.reviewingConnectorDrafts.delete(chatId);
+    }
   }
 
   private playbooks?: PlaybookService;
@@ -550,6 +626,30 @@ export class ChatModels {
                       this.playbookChats!.offerPlaybookAction(chatId, action),
                   },
               !!run,
+              !run && this.work
+                ? (kind, matches) => {
+                    check();
+                    turnSignal().throwIfAborted();
+                    const chat = this.work!.chats;
+                    if (chat.chatWork(chatId).clarification) return;
+                    const title =
+                      kind === 'playbook_title' ? 'Playbook' : 'case';
+                    chat.chatWork(chatId, {
+                      clarification: {
+                        id: randomUUID(),
+                        kind: 'record',
+                        question: `Choose a ${title}`,
+                        options: matches.map(
+                          (match) =>
+                            `Use ${title} ${match.number ? '#' + match.number + ' · ' : ''}${match.id}`,
+                        ),
+                        details: matches.map((match) =>
+                          match.title.slice(0, 160),
+                        ),
+                      },
+                    });
+                  }
+                : undefined,
             );
             if (agent)
               connections.push(
@@ -560,6 +660,45 @@ export class ChatModels {
               );
           }
           const work = run ? undefined : this.work;
+          const destinations: NonNullable<
+            Parameters<typeof chatWorkAgent>[0]['destinations']
+          > = new Map();
+          const observeReads = (
+            connector: string,
+            agent: AgentTools,
+          ): AgentTools => ({
+            ...agent,
+            call: async (tool, args, signal) => {
+              const turn = currentTurn;
+              const result = await agent.call(tool, args, signal);
+              if (
+                work &&
+                turn &&
+                currentTurn === turn &&
+                !result.isError &&
+                agent.tools.some(
+                  (item) =>
+                    item.name === tool &&
+                    item.annotations?.readOnlyHint === true,
+                )
+              ) {
+                check();
+                turn.signal.throwIfAborted();
+                const current =
+                  work.chats.chatWork(chatId).connectorChecks ?? [];
+                work.chats.chatWork(chatId, {
+                  connectorChecks: [
+                    { connector, tool, checkedAt: new Date().toISOString() },
+                    ...current.filter(
+                      (entry) =>
+                        entry.connector !== connector || entry.tool !== tool,
+                    ),
+                  ].slice(0, 8),
+                });
+              }
+              return result;
+            },
+          });
           let draftZendesk: Parameters<typeof chatWorkAgent>[0]['zendesk'];
           for (const connector of connectors) {
             if (
@@ -577,27 +716,150 @@ export class ChatModels {
                 work &&
                 site &&
                 agent.tools.some((tool) => tool.name === 'reply_to_ticket');
-              const wrapped = secured(connector.name, agent);
-              if (write) draftZendesk = { site, agent: wrapped };
-              connections.push(
-                await connectorAgent(
-                  connector.name,
-                  write
-                    ? {
-                        tools: agent.tools.filter(
-                          (tool) => tool.name !== 'reply_to_ticket',
+              if (
+                work &&
+                connector.name === 'linear' &&
+                'binding' in agent &&
+                typeof agent.binding === 'string'
+              )
+                destinations.set('linear', {
+                  binding: agent.binding,
+                  destination: this.linear?.snapshot().account || 'Linear',
+                  tools: agent.tools,
+                });
+              const scoped = secured(connector.name, agent);
+              const wrapped =
+                connector.name === 'zendesk'
+                  ? scoped
+                  : observeReads(connector.name, scoped);
+              const call: AgentTools['call'] = async (name, args, signal) => {
+                const turn = currentTurn;
+                const choose =
+                  work && site && name === 'search_tickets'
+                    ? args.choose
+                    : undefined;
+                const inputs = { ...args };
+                if (choose !== undefined) {
+                  if (typeof choose !== 'boolean')
+                    throw Error('Invalid choice flag.');
+                  delete inputs.choose;
+                }
+                const result = await wrapped.call(name, inputs, signal);
+                if (
+                  !work ||
+                  !site ||
+                  !turn ||
+                  currentTurn !== turn ||
+                  result.isError ||
+                  (name !== 'get_ticket' && choose !== true)
+                )
+                  return result;
+                check();
+                turn.signal.throwIfAborted();
+                const part = result.content.find(
+                  (entry) => entry.type === 'text',
+                );
+                const data =
+                  part?.type === 'text' ? JSON.parse(part.text) : undefined;
+                const current = work.chats.chatWork(chatId);
+                if (
+                  name === 'get_ticket' &&
+                  Number.isSafeInteger(data?.id) &&
+                  data.id === inputs.ticket_id
+                ) {
+                  work.chats.chatWork(chatId, {
+                    evidence: [
+                      {
+                        site,
+                        ticketId: data.id,
+                        checkedAt: new Date().toISOString(),
+                      },
+                      ...(current.evidence ?? []).filter(
+                        (entry) =>
+                          entry.site === site && entry.ticketId !== data.id,
+                      ),
+                    ].slice(0, 6),
+                  });
+                }
+                if (
+                  choose === true &&
+                  data?.page === 1 &&
+                  Array.isArray(data.tickets) &&
+                  data.count === data.tickets.length &&
+                  data.tickets.length >= 2 &&
+                  data.tickets.length <= 10 &&
+                  !current.clarification
+                ) {
+                  const tickets = data.tickets as {
+                    id: number;
+                    subject?: string;
+                  }[];
+                  if (
+                    tickets.every(
+                      (ticket) =>
+                        Number.isSafeInteger(ticket.id) && ticket.id > 0,
+                    )
+                  ) {
+                    work.chats.chatWork(chatId, {
+                      clarification: {
+                        kind: 'record',
+                        id: randomUUID(),
+                        question: 'Choose a Zendesk ticket',
+                        options: tickets.map(
+                          (ticket) => `Use Zendesk #${ticket.id} at ${site}`,
                         ),
-                        call: (name, args, signal) => {
-                          if (name === 'reply_to_ticket')
-                            throw Error('Use the saved draft.');
-                          return wrapped.call(name, args, signal);
+                        details: tickets.map((ticket) =>
+                          typeof ticket.subject === 'string'
+                            ? ticket.subject.slice(0, 160)
+                            : '',
+                        ),
+                      },
+                    });
+                    return {
+                      content: [
+                        {
+                          type: 'text',
+                          text: 'A ticket picker is shown. Wait for selection.',
+                        },
+                      ],
+                    };
+                  }
+                }
+                return result;
+              };
+              const tools = agent.tools
+                .filter((tool) => !write || tool.name !== 'reply_to_ticket')
+                .map((tool) =>
+                  work && site && tool.name === 'search_tickets'
+                    ? {
+                        ...tool,
+                        description:
+                          tool.description +
+                          ' Pass choose=true when the request needs one target, then wait if a ticket picker is shown.',
+                        inputSchema: {
+                          ...tool.inputSchema,
+                          properties: {
+                            ...tool.inputSchema.properties,
+                            choose: { type: 'boolean' },
+                          },
                         },
                       }
-                    : wrapped,
-                ),
+                    : tool,
+                );
+              if (write) draftZendesk = { site, agent: { ...wrapped, call } };
+              connections.push(
+                await connectorAgent(connector.name, {
+                  tools,
+                  call: (name, args, signal) => {
+                    if (write && name === 'reply_to_ticket')
+                      throw Error('Use the saved draft.');
+                    return call(name, args, signal);
+                  },
+                }),
               );
             }
           }
+
           for (const connection of (await this.connections?.agents(chatId)) ??
             []) {
             if (
@@ -605,10 +867,19 @@ export class ChatModels {
               !(await this.canUse(`catalog:${connection.id}`, !!background))
             )
               continue;
+            if (work)
+              destinations.set(connection.id, {
+                binding: connection.binding,
+                destination: connection.destination,
+                tools: connection.agent.tools,
+              });
             connections.push(
               await connectorAgent(
                 connection.name,
-                secured(`catalog:${connection.id}`, connection.agent),
+                observeReads(
+                  connection.id,
+                  secured(`catalog:${connection.id}`, connection.agent),
+                ),
               ),
             );
           }
@@ -628,6 +899,7 @@ export class ChatModels {
                       work.chats.chatWork(chatId, update);
                     },
                     receipts: () => work.receipts(chatId),
+                    destinations,
                     zendesk: draftZendesk,
                   }),
                 ),

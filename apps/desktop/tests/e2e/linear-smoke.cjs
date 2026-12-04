@@ -66,7 +66,13 @@ app.whenReady().then(async () => {
       (url) => zendesk.authorize(url),
     );
     const evaluate = (expression) =>
-      running.window.webContents.executeJavaScript(expression);
+      running.window.webContents
+        .executeJavaScript(expression)
+        .catch((error) => {
+          throw Error(`Renderer fixture failed: ${expression}`, {
+            cause: error,
+          });
+        });
     const waitFor = async (expression) => {
       for (let i = 0; i < 200; i++) {
         if (await evaluate(expression)) return;
@@ -140,6 +146,18 @@ app.whenReady().then(async () => {
       await waitFor(
         `[...${replyDraft}.querySelectorAll('p')].some(p => p.textContent === ${JSON.stringify(revisedReply)})`,
       );
+      await waitFor(
+        `[...document.querySelectorAll('h2')].some(h => h.textContent === 'Evidence' && h.closest('section').innerText.includes('Zendesk #123'))`,
+      );
+      assert.ok((await evaluate('window.supahelp.disconnectZendesk()')).ok);
+      await waitFor(
+        `[...document.querySelectorAll('button')].some(b => b.textContent === 'Reconnect Zendesk' && !b.disabled)`,
+      );
+      await click('Reconnect Zendesk');
+      await waitFor(
+        `[...document.querySelectorAll('button')].some(b => b.textContent === 'Review and send' && !b.disabled)`,
+      );
+      assert.equal(zendesk.writes.length, 0);
       await click('Review and send');
       await waitFor(
         `document.body.textContent.includes('Approve Zendesk action')`,
@@ -237,10 +255,10 @@ app.whenReady().then(async () => {
         );
       });
       assert.equal(outlookConsents.length, 2);
-      await click('New chat');
+      await goHome();
       await waitFor(`!!document.querySelector('textarea')`);
       await evaluate(
-        `(() => {const el=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Send the checkout update with Outlook');el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+        `(() => {const el=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Draft the checkout update with Outlook');el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
       );
       await waitFor(
         `!document.querySelector('button[aria-label="Send"]').disabled`,
@@ -249,6 +267,25 @@ app.whenReady().then(async () => {
         `document.querySelector('button[aria-label="Send"]').click()`,
       );
       await waitFor(
+        `[...document.querySelectorAll('button')].some(b => b.textContent === 'Review action' && !b.disabled)`,
+      );
+      assert.equal(outlookWrites.length, 0);
+      assert.equal(
+        await evaluate(
+          `[...document.querySelectorAll('button')].some(b => b.textContent === 'Approve Outlook action')`,
+        ),
+        false,
+      );
+      await click('Edit draft');
+      await evaluate(
+        `(() => {const el=document.querySelector('textarea[aria-label="Draft text"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Hello,\\nWe are checking checkout.');el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+      );
+      await click('Save draft');
+      await waitFor(
+        `[...document.querySelectorAll('button')].some(b => b.textContent === 'Review action' && !b.disabled)`,
+      );
+      await click('Review action');
+      await waitFor(
         `document.body.textContent.includes('Approve Outlook action')`,
       );
       for (const value of [
@@ -256,7 +293,7 @@ app.whenReady().then(async () => {
         'customer@example.test',
         'colleague@example.test',
         'Checkout update',
-        'Hello,\nWe are investigating checkout.',
+        'Hello,\nWe are checking checkout.',
       ])
         assert.equal(
           await evaluate(
@@ -276,7 +313,7 @@ app.whenReady().then(async () => {
       );
       assert.equal(
         outlookWrites[0].message.body.content,
-        'Hello,\nWe are investigating checkout.',
+        'Hello,\nWe are checking checkout.',
       );
       globalThis.fetch = realFetch;
       console.log(

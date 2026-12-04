@@ -300,3 +300,88 @@ test('falls back to a model the current account may use', async (t) => {
     model: 'sonnet',
   });
 });
+
+test('catalog draft reviews bind to the saved destination and use its existing action path', async () => {
+  let binding = 'connected-account';
+  let checked;
+  const reviewed = [];
+  const draft = {
+    connection: 'outlook',
+    destination: 'Outlook',
+    binding,
+    operation: 'send_mail',
+    version: 1,
+    parameters: { to: ['customer@example.test'], body: 'Checking this now.' },
+  };
+  const tools = [{ name: 'send_mail', annotations: { readOnlyHint: false } }];
+  const connections = {
+    resumeChat: () => {},
+    agents: async (chatId, guard) => {
+      checked = guard;
+      assert.equal(chatId, 'chat');
+      return [
+        {
+          id: 'outlook',
+          binding,
+          agent: {
+            tools,
+            call: async (operation, parameters) => {
+              checked();
+              reviewed.push({ operation, parameters });
+              return { content: [] };
+            },
+          },
+        },
+      ];
+    },
+    snapshot: () => ({
+      connections: [
+        {
+          id: 'outlook',
+          actions: reviewed.map((item) => ({
+            chatId: 'chat',
+            tool: item.operation,
+            arguments: item.parameters,
+            status: 'returned',
+          })),
+        },
+      ],
+    }),
+  };
+  const models = new ChatModels(
+    '/dev/null',
+    {},
+    {},
+    undefined,
+    undefined,
+    connections,
+  );
+  binding = 'different-account';
+  await assert.rejects(
+    models.reviewConnectorDraft(
+      'chat',
+      () => draft,
+      () => {},
+    ),
+    /connector-draft-changed/,
+  );
+  assert.deepEqual(reviewed, []);
+  binding = draft.binding;
+  await models.reviewConnectorDraft(
+    'chat',
+    () => draft,
+    () => {},
+  );
+  assert.deepEqual(reviewed, [
+    { operation: draft.operation, parameters: draft.parameters },
+  ]);
+  await assert.rejects(
+    models.reviewConnectorDraft(
+      'chat',
+      () => draft,
+      () => {},
+    ),
+    /connector-draft-reviewed/,
+  );
+  assert.equal(reviewed.length, 1);
+});

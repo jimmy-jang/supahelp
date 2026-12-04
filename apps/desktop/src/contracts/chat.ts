@@ -85,12 +85,29 @@ export type FileApproval = {
   /** Edit: the replacement. Write: the new file contents. Truncated for display. */
   after: string;
 };
+export type ZendeskEvidence = {
+  site: string;
+  ticketId: number;
+  checkedAt: string;
+};
+export type ConnectorDraft = {
+  connection: string;
+  destination: string;
+  binding: string;
+  operation: string;
+  parameters: Record<string, unknown>;
+  version: number;
+};
 export type Conversation = {
+  connectorDraft?: ConnectorDraft;
+  evidence?: ZendeskEvidence[];
+  connectorChecks?: { connector: string; tool: string; checkedAt: string }[];
   clarification?: {
     id: string;
     question: string;
     options: string[];
     details?: string[];
+    kind?: 'record';
   };
   customerReply?: {
     site: string;
@@ -378,6 +395,19 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
         context: ContextStamp;
       },
     ): Promise<Reply<string>>;
+    editConnectorDraft(input: {
+      chatId: string;
+      version: number;
+      body: string;
+    }): Promise<Reply<void>>;
+    reviewConnectorDraft(input: {
+      chatId: string;
+      version: number;
+    }): Promise<Reply<void>>;
+    openChatEvidence(input: {
+      chatId: string;
+      ticketId: number;
+    }): Promise<Reply<void>>;
     editCustomerReply(input: {
       chatId: string;
       version: number;

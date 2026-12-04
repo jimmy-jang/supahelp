@@ -62,13 +62,16 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       const outlook = request.params.input.some(
         (item) => item.type === 'text' && item.text.includes('with Outlook'),
       );
-      const name = outlook
-        ? 'outlook'
-        : custom
-          ? 'custom_api'
-          : zendesk
-            ? 'supahelp-chat'
-            : 'linear';
+      const outlookDraft = outlook && prompt?.startsWith('Draft');
+      const name = outlookDraft
+        ? 'supahelp-chat'
+        : outlook
+          ? 'outlook'
+          : custom
+            ? 'custom_api'
+            : zendesk
+              ? 'supahelp-chat'
+              : 'linear';
       await agent.connect(
         new StreamableHTTPClientTransport(
           new URL(overrides.get(`mcp_servers.${name}.url`)),
@@ -83,17 +86,25 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       );
       await agent.listTools();
       if (outlook) {
+        const parameters = {
+          mailbox: 'support@example.test',
+          to: ['customer@example.test'],
+          cc: ['colleague@example.test'],
+          subject: 'Checkout update',
+          body: 'Hello,\nWe are investigating checkout.',
+        };
         const sent = await agent.callTool(
-          {
-            name: 'send_mail',
-            arguments: {
-              mailbox: 'support@example.test',
-              to: ['customer@example.test'],
-              cc: ['colleague@example.test'],
-              subject: 'Checkout update',
-              body: 'Hello,\nWe are investigating checkout.',
-            },
-          },
+          outlookDraft
+            ? {
+                name: 'save_connector_draft',
+                arguments: {
+                  connection: 'outlook',
+                  operation: 'send_mail',
+                  parameters,
+                  version: 0,
+                },
+              }
+            : { name: 'send_mail', arguments: parameters },
           undefined,
           { timeout: 120000 },
         );
@@ -116,6 +127,32 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
             ? { name: 'read_record', arguments: { id: 'customer-1' } }
             : { name: 'get_issue', arguments: { id: 'SUP-1' } },
         );
+      if (zendesk && !clarify) {
+        const read = new Client({
+          name: 'zendesk-evidence-fixture',
+          version: '1',
+        });
+        try {
+          await read.connect(
+            new StreamableHTTPClientTransport(
+              new URL(overrides.get('mcp_servers.zendesk.url')),
+              {
+                requestInit: {
+                  headers: {
+                    Authorization: `Bearer ${process.env.SUPAHELP_ZENDESK_TOKEN}`,
+                  },
+                },
+              },
+            ),
+          );
+          await read.callTool({
+            name: 'get_ticket',
+            arguments: { ticket_id: 123 },
+          });
+        } finally {
+          await read.close();
+        }
+      }
       const written = await agent.callTool(
         custom
           ? {

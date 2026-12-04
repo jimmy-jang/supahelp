@@ -193,6 +193,8 @@ export function scopedFeatureIpc(
     'chat:send',
     'chat:edit-customer-reply',
     'chat:review-customer-reply',
+    'chat:review-connector-draft',
+    'chat:edit-connector-draft',
     'chat:stop',
     'chat:fileApproval',
     'chat:projects',
@@ -231,7 +233,11 @@ export function scopedFeatureIpc(
     'connections:review-reads',
   ]);
   // These connection channels return their own result, not the catalog snapshot.
-  const ownReply = new Set(['connections:api-spec', 'connections:test-read']);
+  const ownReply = new Set([
+    'connections:api-spec',
+    'connections:test-read',
+    'zendesk:open-chat-evidence',
+  ]);
   const connectingTools = new Set<string>();
   let modelAuthenticationBusy = false;
   const model = (value: unknown) => {
