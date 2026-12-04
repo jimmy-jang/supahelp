@@ -4,7 +4,9 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from 'react';
 import type {
   Attachment,
@@ -70,7 +72,7 @@ export function ChatControls({
 }: {
   attach?: AttachProps;
   options: ChatOptions;
-  onChange: (value: ChatOptions) => void;
+  onChange: Dispatch<SetStateAction<ChatOptions>>;
   attachments: Attachment[];
   onAttachments: (value: Attachment[]) => void;
   disabled: boolean;
@@ -80,48 +82,73 @@ export function ChatControls({
   const [projects, setProjects] = useState<Project[]>([]);
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string>();
+  const [modelError, setModelError] = useState<string>();
   const [loading, setLoading] = useState(false);
-  const change = useRef(onChange);
-  change.current = onChange;
   useEffect(() => {
     let active = true;
     if (!window.supahelp) return;
-    void Promise.all([
-      window.supahelp.getModelsSettings(),
-      window.supahelp.getProjects(account.context),
-    ])
-      .then(([models, folders]) => {
-        if (!active) return;
-        if (models.ok) {
-          setError(undefined);
-          setSettings(models.value);
-          if (!options.selection) {
-            const selected = models.value.models.find(
+    let modelRequest = 0;
+    const refreshModels = async () => {
+      const request = ++modelRequest;
+      try {
+        const reply = await window.supahelp.getModelsSettings();
+        if (!active || request !== modelRequest) return;
+        if (!reply.ok) {
+          if (!isContextChanged(reply.error)) setModelError(reply.error);
+          return;
+        }
+        const catalog = reply.value;
+        setModelError(undefined);
+        setSettings(catalog);
+        onChange((current) => {
+          if (
+            catalog.models.some(
               (model) =>
-                model.provider === models.value.selected.provider &&
-                model.model === models.value.selected.model,
-            );
-            change.current({
-              ...options,
-              selection: models.value.selected,
-              effort: selected?.efforts?.includes('medium')
-                ? 'medium'
-                : selected?.efforts?.[0],
-            });
+                model.provider === current.selection?.provider &&
+                model.model === current.selection.model,
+            )
+          ) {
+            return current;
           }
-        } else if (!isContextChanged(models.error)) setError(models.error);
-        if (folders.ok) setProjects(folders.value);
+          const preferred = catalog.models.find(
+            (model) =>
+              model.provider === catalog.selected.provider &&
+              model.model === catalog.selected.model,
+          );
+          return {
+            ...current,
+            selection: preferred && {
+              provider: preferred.provider,
+              model: preferred.model,
+            },
+            effort: preferred?.efforts?.includes('medium')
+              ? 'medium'
+              : preferred?.efforts?.[0],
+          };
+        });
+      } catch {
+        if (active && request === modelRequest)
+          setModelError('Could not load chat settings.');
+      }
+    };
+    void refreshModels();
+    window.addEventListener('focus', refreshModels);
+    void window.supahelp
+      .getProjects(account.context)
+      .then((folders) => {
+        if (active && folders.ok) setProjects(folders.value);
       })
       .catch(() => {
         if (active) setError('Could not load chat settings.');
       });
     return () => {
       active = false;
+      window.removeEventListener('focus', refreshModels);
     };
     // Main rejects reads while signing in; status flips to 'ready' without a new
     // generation, so reload on status too or the composer never gets its models.
-  }, [account.context.generation, account.status]);
-  const selection = options.selection ?? settings?.selected;
+  }, [account.context.generation, account.status, onChange]);
+  const selection = options.selection;
   const selected = settings?.models.find(
     (model) =>
       model.provider === selection?.provider && model.model === selection.model,
@@ -352,9 +379,9 @@ export function ChatControls({
           ))}
         </ChatMenu>
       )}
-      {error && (
+      {(error || modelError) && (
         <p role="alert" className="m-0 basis-full px-2 text-bad">
-          {error}
+          {error ?? modelError}
         </p>
       )}
     </>

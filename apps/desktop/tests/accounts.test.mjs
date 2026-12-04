@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { AccountService } from '../src/main/features/accounts/service.ts';
+import { ChatModels } from '../src/main/features/chat/models.ts';
 import { AccountApi } from '../src/main/integrations/account-api.ts';
 
 function fixture() {
@@ -488,13 +491,25 @@ test('a browser sign-in that finishes after a same-account context rebuild still
     workspaceId: f.workspaceId,
   });
   assert.equal(service.authenticationGeneration(), authentication);
-  const settings = {
-    providers: [{ id: 'chatgpt', state: 'ready', message: '' }],
-    models: [],
-    selected: { provider: 'claude', model: 'sonnet' },
-  };
+  const models = new ChatModels(
+    join(tmpdir(), `supahelp-models-${randomUUID()}.json`),
+    { status: async () => ({ state: 'disconnected' }) },
+    {
+      status: async () => ({ id: 'chatgpt', state: 'ready' }),
+      models: async () => [{ model: 'gpt-ready', displayName: 'Ready GPT' }],
+    },
+    undefined,
+    undefined,
+    undefined,
+    service,
+  );
+  const settings = await models.settings();
   const value = await service.scopeSnapshot('models:settings', settings);
-  assert.equal(value.providers[0].state, 'ready');
+  assert.equal(
+    value.providers.find(({ id }) => id === 'chatgpt').state,
+    'ready',
+  );
+  assert.deepEqual(value.selected, { provider: 'chatgpt', model: 'gpt-ready' });
   assert.deepEqual(bound, [`model:chatgpt:${service.principal()}`]);
   const second = await service.beginConnection('model:chatgpt');
   service.finishConnection('model:chatgpt', second, true);

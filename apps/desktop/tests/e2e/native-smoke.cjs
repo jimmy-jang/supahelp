@@ -776,14 +776,23 @@ app.whenReady().then(async () => {
     const { ipcMain, dialog } = require('electron');
     const accountContext = (await evaluate('window.supahelp.getAccount()'))
       .value.context;
+    let readyProviders = [];
     ipcMain.removeHandler('models:settings');
     ipcMain.handle('models:settings', () => ({
       ok: true,
       value: {
         context: accountContext,
         providers: [
-          { id: 'claude', state: 'ready' },
-          { id: 'chatgpt', state: 'ready' },
+          {
+            id: 'claude',
+            state: readyProviders.includes('claude') ? 'ready' : 'disconnected',
+          },
+          {
+            id: 'chatgpt',
+            state: readyProviders.includes('chatgpt')
+              ? 'ready'
+              : 'disconnected',
+          },
         ],
         models: [
           {
@@ -794,18 +803,58 @@ app.whenReady().then(async () => {
           },
           {
             provider: 'chatgpt',
+            model: 'gpt-other',
+            label: 'Other GPT',
+          },
+          {
+            provider: 'chatgpt',
             model: 'gpt-test',
             label: 'Test GPT',
             efforts: ['medium', 'high'],
           },
-        ],
-        defaults: {
-          claude: { provider: 'claude', model: 'sonnet' },
-          chatgpt: { provider: 'chatgpt', model: 'gpt-test' },
-        },
-        selected: { provider: 'claude', model: 'sonnet' },
+        ].filter(({ provider }) => readyProviders.includes(provider)),
+        defaults: Object.fromEntries(
+          readyProviders.map((provider) => [
+            provider,
+            { provider, model: provider === 'claude' ? 'sonnet' : 'gpt-test' },
+          ]),
+        ),
+        selected:
+          readyProviders.includes('claude') || !readyProviders.length
+            ? { provider: 'claude', model: 'sonnet' }
+            : { provider: 'chatgpt', model: 'gpt-test' },
       },
     }));
+    await evaluate('window.location.reload()');
+    const modelButton = (label) =>
+      evaluate(
+        `[...document.querySelectorAll('button[popovertarget]')].some(button => button.checkVisibility() && button.textContent.trim() === ${JSON.stringify(label)})`,
+      );
+    const refreshModels = () =>
+      evaluate("window.dispatchEvent(new Event('focus'))");
+    await waitFor(() =>
+      evaluate(
+        `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].some(button => button.textContent.startsWith('Cases'))`,
+      ).catch(() => false),
+    );
+    await evaluate(
+      `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(button => button.textContent.startsWith('Cases')).click()`,
+    );
+    const caseRow = `[...document.querySelectorAll('main section button')].find(button => button.textContent.includes('Investigating database timeout'))`;
+    await waitFor(() => evaluate(`!!${caseRow}`));
+    await evaluate(`${caseRow}.click()`);
+    await waitFor(() =>
+      evaluate(
+        `document.querySelector('textarea')?.placeholder.startsWith('Ask about the attached case')`,
+      ),
+    );
+    readyProviders = ['chatgpt'];
+    await refreshModels();
+    await waitFor(() => modelButton('Test GPT'));
+    readyProviders = [];
+    await refreshModels();
+    await waitFor(() => modelButton('Select model'));
+    readyProviders = ['claude', 'chatgpt'];
     await evaluate('window.location.reload()');
     await waitFor(() =>
       evaluate(

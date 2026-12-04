@@ -118,6 +118,7 @@ export class ChatModels {
     generation(): number;
     authenticationGeneration?(): number;
     canUse(capability: string): Promise<boolean>;
+    canUseModel?(provider: ProviderId, ready: boolean): Promise<boolean>;
     canUseInBackground?(capability: string): Promise<boolean>;
   };
 
@@ -223,12 +224,13 @@ export class ChatModels {
     // Masking and drafting run with this selection, so prefer a provider the
     // current account may use; the saved choice can belong to another account.
     const defaults: ModelsSettings['defaults'] = {};
+    const account = this.accountContext;
     for (const provider of ['claude', 'chatgpt'] as const) {
       const candidates = models.filter((model) => model.provider === provider);
       if (!candidates.length) continue;
-      const allowed = canUseReadyProvider
-        ? await canUseReadyProvider(provider)
-        : await this.canUse(`model:${provider}`, background);
+      const allowed = await (canUseReadyProvider?.(provider) ??
+        (background ? undefined : account?.canUseModel?.(provider, true)) ??
+        this.canUse(`model:${provider}`, background));
       if (!allowed) continue;
       const saved = this.preferences.defaults[provider];
       const preferred = provider === 'claude' ? claude.model : codexDefault;
