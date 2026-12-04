@@ -169,21 +169,25 @@ export function checkedCaseEntry(input: unknown): EntryValue {
     return value;
   };
   const kind = v.kind as EntryValue['kind'];
-  const problem = section === 'problem' && kind === 'text';
+  const isRequestText = section === 'problem' && kind === 'text';
   const detail = text('detail', 2000);
-  const summary = text('text', caseEntryTextLimit(section), !problem) ?? '';
+  const summary =
+    text('text', caseEntryTextLimit(section), !isRequestText) ?? '';
   const value: EntryValue = {
     section,
     kind,
     label: text('label', 120, kind === 'row'),
-    text: problem && !summary.trim() ? '' : summary,
-    detail: problem && !detail?.trim() ? undefined : detail,
+    text: isRequestText && !summary.trim() ? '' : summary,
+    detail: isRequestText && !detail?.trim() ? undefined : detail,
     pill:
       section === 'questions'
         ? (text('pill', 40) ?? 'Open')
         : text('pill', 40, kind === 'item'),
   };
-  if (problem && (value.label !== undefined || (!value.text && !value.detail)))
+  if (
+    isRequestText &&
+    (value.label !== undefined || (!value.text && !value.detail))
+  )
     throw Error('invalid-entry');
   if (value.kind !== 'item' && value.pill !== undefined)
     throw Error('invalid-entry');

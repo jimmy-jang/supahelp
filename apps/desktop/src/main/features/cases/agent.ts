@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { CASE_REQUEST_TITLE } from '../../../contracts/cases.ts';
 import { documentId } from '../../../contracts/document-id.ts';
 import { changeQuestionAnswer, uuid } from '../collaboration/questions.ts';
 import { normalizeLookup } from '../playbooks/search-index.ts';
@@ -60,12 +61,12 @@ const RUN_REMOVED = [
   'review_resolution_draft',
 ];
 
-const entryInstructions =
-  'Use kind text for Summary, Customer information, Problem, Steps to reproduce and Next step. For Problem, use text for the optional short summary and detail for optional supporting details. Provide at least one. For Summary, Customer information, Steps to reproduce and Next step, provide only text. Use kind item and text for Open questions. Question state defaults to Open. Provide a pill only when explicitly asked to change the question state (Open or Answered). Use kind item with a pill for Findings and Actions. ';
+const entryInstructions = `Use kind text for Summary, Customer information, ${CASE_REQUEST_TITLE}, Steps to reproduce and Next step. For ${CASE_REQUEST_TITLE}, use text for the optional short summary and detail for optional supporting details. Provide at least one. For Summary, Customer information, Steps to reproduce and Next step, provide only text. Use kind item and text for Open questions. Question state defaults to Open. Provide a pill only when explicitly asked to change the question state (Open or Answered). Use kind item with a pill for Findings and Actions. `;
 
 const properties = {
   section: {
     type: 'string',
+    description: `Use the stored key “problem” for the ${CASE_REQUEST_TITLE} section.`,
     enum: [
       'summary',
       'customer',

@@ -1,5 +1,6 @@
 import { CASE_STATUS_LABELS } from '@supahelp/contracts/cases';
 import {
+  CASE_REQUEST_TITLE,
   caseEntryContent,
   caseEntryTextOnly,
   type CaseRecord,
@@ -7,7 +8,7 @@ import {
 
 // Same headings and order as the case panel (renderer caseDoc.ts BRIEF).
 const blocks = [
-  ['Problem', ['problem', 'reproduction']],
+  [CASE_REQUEST_TITLE, ['problem', 'reproduction']],
   ['What we know', ['findings']],
   ['What we tried', ['actions']],
   ['Open questions', ['questions']],

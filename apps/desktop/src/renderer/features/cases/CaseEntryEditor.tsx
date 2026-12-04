@@ -55,8 +55,8 @@ export function CaseEntryEditor({
   const confirm = useConfirmation();
   const [base, setBase] = useState(entry);
   const initial = valueOf(section, entry);
-  const problem = section === 'problem';
-  const DetailField = problem ? 'textarea' : 'input';
+  const isRequest = section === 'problem';
+  const DetailField = isRequest ? 'textarea' : 'input';
   const textOnly = caseEntryTextOnly(section);
   const [value, setValue] = useState(initial);
   const original = useRef(initial);
@@ -118,7 +118,7 @@ export function CaseEntryEditor({
     if (!accepted) return;
     if (state.current === before) onClose();
   };
-  const ready = !!(value.text.trim() || (problem && value.detail?.trim()));
+  const ready = !!(value.text.trim() || (isRequest && value.detail?.trim()));
   const questionState =
     section === 'questions' && base
       ? base.pill === 'Answered'
@@ -183,13 +183,15 @@ export function CaseEntryEditor({
           </label>
         )}
         <label className="block">
-          {problem ? 'Summary (optional)' : 'Text'}
+          {isRequest ? 'Summary (optional)' : 'Text'}
           <textarea
             autoFocus
-            aria-label={problem ? 'Problem summary' : 'Entry text'}
+            aria-label={
+              isRequest ? `${sectionTitle(section)} summary` : 'Entry text'
+            }
             className={`${field} min-h-32`}
             maxLength={caseEntryTextLimit(section)}
-            required={!problem}
+            required={!isRequest}
             value={value.text}
             disabled={busy}
             onChange={(e) => setValue({ ...value, text: e.target.value })}
@@ -201,7 +203,9 @@ export function CaseEntryEditor({
               ? 'Evidence link or reference'
               : 'Detail (optional)'}
             <DetailField
-              aria-label={problem ? 'Problem detail' : 'Entry detail'}
+              aria-label={
+                isRequest ? `${sectionTitle(section)} detail` : 'Entry detail'
+              }
               className={field}
               maxLength={2000}
               value={value.detail ?? ''}

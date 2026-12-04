@@ -12,6 +12,9 @@ export type {
   SectionKey,
 } from '@supahelp/contracts/cases';
 
+// The Request section keeps its stored and synced 'problem' key for compatibility.
+export const CASE_REQUEST_TITLE = 'Request';
+
 export const caseEntryKind: Record<SectionKey, EntryValue['kind']> = {
   summary: 'text',
   customer: 'text',

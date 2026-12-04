@@ -170,6 +170,14 @@ app.whenReady().then(async () => {
       },
     });
     await invoke('syncNow', stamp);
+    await invoke('editCaseEntry', {
+      context: stamp,
+      caseId: id,
+      requestId: randomUUID(),
+      action: 'add',
+      value: { section: 'problem', kind: 'text', text: 'Check the invoice' },
+    });
+    await invoke('syncNow', stamp);
     const statusMenu = `document.querySelector('button[title="Look up status"]')`;
     await waitFor(`!!${statusMenu}`);
     await evaluate(`${statusMenu}.click()`);
@@ -248,7 +256,10 @@ app.whenReady().then(async () => {
     stamp = await context();
     const cases = await invoke('getCases', stamp);
     assert.equal(cases.cases[0].id, id);
-    assert.equal(cases.cases[0].entries[0].text, 'PACKAGED_PRIVATE_MARKER');
+    assert.equal(
+      cases.cases[0].entries.find((entry) => entry.section === 'summary').text,
+      'PACKAGED_PRIVATE_MARKER',
+    );
     assert.equal(cases.cases[0].status, 'done');
     assert.equal(
       cases.cases[0].entries.find((e) => e.section === 'resolution').text,
@@ -273,6 +284,15 @@ app.whenReady().then(async () => {
     await waitFor(`!!${sharedCase}`);
     await evaluate(`${sharedCase}.click()`);
     await waitFor(`!!document.querySelector('[aria-label="Case properties"]')`);
+    await waitFor(
+      `document.querySelector('#case-sec-problem')?.textContent.includes('Check the invoice')`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('#case-sec-problem').previousElementSibling.textContent.trim()`,
+      ),
+      'Request',
+    );
     assert.equal(await evaluate(`!!${resolveButton('Reopen case')}`), false);
     const books = await invoke('getPlaybooks', { context: stamp });
     assert.equal(books.playbooks[0].id, book.id);
@@ -288,7 +308,9 @@ app.whenReady().then(async () => {
     await boot('owner');
     stamp = await context();
     assert.equal(
-      (await invoke('getCases', stamp)).cases[0].entries[0].text,
+      (await invoke('getCases', stamp)).cases[0].entries.find(
+        (entry) => entry.section === 'summary',
+      ).text,
       'PACKAGED_PRIVATE_MARKER',
     );
     for (const file of readdirSync(

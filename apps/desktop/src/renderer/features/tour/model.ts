@@ -64,7 +64,7 @@ export const TOUR_STEPS: TourStep[] = [
     view: 'chat',
     panel: true,
     title: 'Keep the case in one place',
-    body: 'Customer, problem, findings and next step stay in this document, ready to share with a developer.',
+    body: 'Customer, request, findings and next step stay in this document, ready to share with a developer.',
   },
   {
     n: 4,

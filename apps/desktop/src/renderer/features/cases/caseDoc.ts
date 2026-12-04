@@ -1,6 +1,9 @@
 // Pure case-document helpers: section order, undoable edits and Markdown.
-// Type-only imports (and .ts paths) so Node's test runner can load this file directly.
-import type { CaseRecord } from '../../../contracts/cases.ts';
+// Use .ts paths for runtime imports so Node's test runner can load this file directly.
+import {
+  CASE_REQUEST_TITLE,
+  type CaseRecord,
+} from '../../../contracts/cases.ts';
 import { shownStatus } from './casesModel.ts';
 import type {
   Case,
@@ -14,7 +17,7 @@ import type {
 export const SECTIONS: [SectionKey, string][] = [
   ['summary', 'Summary'],
   ['customer', 'Customer information'],
-  ['problem', 'Problem'],
+  ['problem', CASE_REQUEST_TITLE],
   ['reproduction', 'Steps to reproduce'],
   ['findings', 'What we know'],
   ['actions', 'What we tried'],
@@ -26,12 +29,16 @@ export const SECTIONS: [SectionKey, string][] = [
 // The hand-off brief: blocks after "Where it stands" (summary + next step),
 // in reading order. Customer rows live in Details.
 export type BriefBlock = {
-  id: 'problem' | 'known' | 'tried' | 'questions' | 'resolution';
+  id: 'request' | 'known' | 'tried' | 'questions' | 'resolution';
   title: string;
   sections: SectionKey[];
 };
 export const BRIEF: BriefBlock[] = [
-  { id: 'problem', title: 'Problem', sections: ['problem', 'reproduction'] },
+  {
+    id: 'request',
+    title: CASE_REQUEST_TITLE,
+    sections: ['problem', 'reproduction'],
+  },
   { id: 'known', title: 'What we know', sections: ['findings'] },
   { id: 'tried', title: 'What we tried', sections: ['actions'] },
   { id: 'questions', title: 'Open questions', sections: ['questions'] },

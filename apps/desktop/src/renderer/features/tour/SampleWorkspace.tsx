@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { CASE_REQUEST_TITLE } from '../../../contracts/cases';
 import { Avatar } from '../../components/Avatar';
 import { ConnectionLogo } from '../../components/ConnectionLogo';
 import { Icon, type IconName } from '../../components/Icon';
@@ -463,7 +464,7 @@ function SampleCase({ step }: { step: TourStep }) {
           second charge came from a Stripe webhook retry. A refund is drafted
           and waiting for approval.
         </CaseSection>
-        <CaseSection n={2} title="Problem">
+        <CaseSection n={2} title={CASE_REQUEST_TITLE}>
           <dl className="m-0 grid grid-cols-[104px_minmax(0,1fr)] gap-x-3 gap-y-1.5">
             <dt className="text-ink-3">Reported</dt>
             <dd className="m-0">“I was charged twice for my renewal.”</dd>

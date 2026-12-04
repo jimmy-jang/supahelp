@@ -97,13 +97,13 @@ test('Markdown leaves out Owner and Contributors when unset', () => {
   assert.ok(!out.includes('**Contributors:**'));
 });
 
-test('Markdown puts reproduction under Problem', () => {
+test('Markdown puts reproduction under Request', () => {
   const d = doc();
   d.sections.problem = { rows: [['Observed', 'Two charges']] };
   d.sections.reproduction = { rows: [['Expected', 'One invoice']] };
   assert.ok(
     md(d).includes(
-      '## Problem\n\n- **Observed:** Two charges\n\n### Steps to reproduce\n\n- **Expected:** One invoice',
+      '## Request\n\n- **Observed:** Two charges\n\n### Steps to reproduce\n\n- **Expected:** One invoice',
     ),
   );
 });

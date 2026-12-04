@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { caseEntryContent } from '../../../src/contracts/cases.ts';
 import { checkedCaseEntry } from '../../../src/main/features/cases/service.ts';
 
-test('Problem can be summary-only or detail-only, with no label', () => {
+test('Request can be summary-only or detail-only, with no label', () => {
   const problem = { section: 'problem', kind: 'text' };
   assert.equal(
     checkedCaseEntry({ ...problem, text: 'Double charge' }).text,

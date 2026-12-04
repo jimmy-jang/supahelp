@@ -509,9 +509,9 @@ app.whenReady().then(async () => {
       assert.equal(saved.changes.length, 4);
       assert.equal(
         await evaluate(
-          'document.querySelector("#case-sec-findings [aria-label^=Edit]")?.parentElement.firstElementChild.textContent',
+          'document.querySelector("#case-sec-findings [aria-label^=Edit]")?.parentElement.nextElementSibling.textContent',
         ),
-        'James Lee',
+        'by James Lee',
       );
 
       assert.equal(saved.changes.filter((change) => change.undoneAt).length, 2);
@@ -950,12 +950,18 @@ app.whenReady().then(async () => {
           `!!document.querySelector('button[aria-label="Edit entry ${rows[1]}"]')`,
         ),
       );
+      assert.equal(
+        await evaluate(
+          `document.querySelector('#case-sec-problem').previousElementSibling.textContent.trim()`,
+        ),
+        'Request',
+      );
       await evaluate(
         `document.querySelector('button[aria-label="Edit entry ${rows[1]}"]').click()`,
       );
       assert.equal(
         await evaluate(
-          `document.querySelector('dialog [aria-label="Problem summary"]').value`,
+          `document.querySelector('dialog [aria-label="Request summary"]').value`,
         ),
         'Observed: Second row',
       );
@@ -965,8 +971,8 @@ app.whenReady().then(async () => {
         ),
         false,
       );
-      await fillEntry('', 'Problem summary');
-      await fillEntry('Corrected second row', 'Problem detail');
+      await fillEntry('', 'Request summary');
+      await fillEntry('Corrected second row', 'Request detail');
       await click('Save entry');
       await waitFor(() => evaluate('!document.querySelector("dialog[open]")'));
       const rowState = (await state()).cases[0].entries;
@@ -978,9 +984,9 @@ app.whenReady().then(async () => {
       );
       assert.equal(
         await evaluate(
-          `document.querySelector('[aria-label="Edit entry ${rows[1]}"]').parentElement.firstElementChild.textContent`,
+          `document.querySelector('[aria-label="Edit entry ${rows[1]}"]').parentElement.nextElementSibling.textContent`,
         ),
-        'James Lee',
+        'by James Lee',
       );
       for (const entryId of rows) {
         const row = rowState.find((e) => e.id === entryId);

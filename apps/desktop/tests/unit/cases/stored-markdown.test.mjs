@@ -46,7 +46,7 @@ test('stored Markdown follows the brief order', () => {
   const md = storedCaseMarkdown(record());
   const order = [
     '## Where it stands',
-    '## Problem',
+    '## Request',
     '### Steps to reproduce',
     '## What we know',
     '## What we tried',
@@ -68,7 +68,7 @@ test('stored Markdown follows the brief order', () => {
 test('stored Markdown lists Auto run Not done under Where it stands', () => {
   const md = storedCaseMarkdown(record());
   assert.ok(md.includes('- **Not done (Auto run):** Couldn’t read New Relic'));
-  assert.ok(md.indexOf('Not done') < md.indexOf('## Problem'));
+  assert.ok(md.indexOf('Not done') < md.indexOf('## Request'));
 });
 
 test('stored Markdown keeps every entry text', () => {
@@ -93,7 +93,7 @@ test('stored Markdown keeps the Next step detail', () => {
   );
 });
 
-test('stored Markdown displays a detail-only problem and names the person behind AI edits', () => {
+test('stored Markdown displays a detail-only request and names the person behind AI edits', () => {
   const r = record({
     entries: [
       entry('problem', 'text', '', {
@@ -107,7 +107,7 @@ test('stored Markdown displays a detail-only problem and names the person behind
   const md = storedCaseMarkdown(r, [{ id: 'person', name: 'James Lee' }]);
   assert.ok(
     md.includes(
-      '## Problem\n\nThe retry charged both invoices.\n\n_James Lee_',
+      '## Request\n\nThe retry charged both invoices.\n\n_James Lee_',
     ),
   );
   assert.ok(md.includes('### Customer information\n\nUses annual billing.'));
