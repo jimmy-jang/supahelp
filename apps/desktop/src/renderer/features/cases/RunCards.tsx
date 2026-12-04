@@ -108,19 +108,20 @@ export function RunCards({
       );
     if (record.status === 'resume')
       return (
-        <Card
-          record={record}
-          title={limitTitle(
-            undefined,
-            team ? record.ownerName : account.view?.account.name,
-          )}
-          error={error}
-        >
+        <Card record={record} title="Resume investigation" error={error}>
           <p className="m-0 text-ink-2">
             {claim.resume && onConnectModel
               ? 'Connect the AI model for Auto run before resuming.'
-              : 'Resume queues the case again. Try it after the usage limit resets.'}
+              : limitTitle(
+                  undefined,
+                  team ? record.ownerName : account.view?.account.name,
+                )}
           </p>
+          {!onConnectModel && (
+            <p className="m-0 text-meta text-ink-2">
+              Resume queues the case again. Try it after the usage limit resets.
+            </p>
+          )}
           {claim.resume && (
             <Actions>
               <Button
