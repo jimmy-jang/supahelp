@@ -6,6 +6,7 @@ import type {
 } from '../../../contracts/auto-run';
 import { Avatar } from '../../components/Avatar';
 import { Button } from '../../components/Button';
+import { PageSkeleton, SkeletonLine } from '../../components/PageSkeleton';
 import { Select } from '../../components/controls';
 import { useAccount } from '../accounts/AccountProvider';
 import {
@@ -26,16 +27,31 @@ function Stat({
   note,
 }: {
   label: string;
-  value: string | number;
+  value?: string | number;
   note: string;
 }) {
+  const loading = value === undefined;
+  const textVisibility = loading ? 'invisible' : undefined;
   return (
     <div className={`${card} px-4 py-3.5`}>
-      <dt className="text-meta text-ink-2">{label}</dt>
-      <dd className="m-0 mt-0.5 text-[22px] font-semibold tabular-nums">
-        {value}
+      <dt className="relative text-meta text-ink-2">
+        <span className={textVisibility}>{label}</span>
+        {loading && (
+          <SkeletonLine className="absolute top-1.5 left-0 h-2 w-2/3" />
+        )}
+      </dt>
+      <dd className="relative m-0 mt-0.5 text-[22px] font-semibold tabular-nums">
+        {value ?? '\u00a0'}
+        {loading && (
+          <SkeletonLine className="absolute top-2 left-0 h-4 w-2/5" />
+        )}
       </dd>
-      <dd className="m-0 text-meta text-ink-3">{note}</dd>
+      <dd className="relative m-0 text-meta text-ink-3">
+        <span className={textVisibility}>{note}</span>
+        {loading && (
+          <SkeletonLine className="absolute top-1.5 left-0 h-2 w-5/6" />
+        )}
+      </dd>
     </div>
   );
 }
@@ -103,37 +119,35 @@ function ByPerson({ people }: { people: PersonInsights[] }) {
   );
 }
 
-function Numbers({ value }: { value: InsightsResult | TeamInsights }) {
-  const bars = resolutionBars(value.perWeek);
-  const most = Math.max(1, ...bars.map((bar) => bar.resolved));
+function Summary({ value }: { value?: InsightsResult }) {
   return (
     <>
       <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3">
         <Stat
           label="Cases resolved"
-          value={value.resolved}
+          value={value?.resolved}
           note="Marked Resolved in Supahelp"
         />
         <Stat
           label="Median time to Run"
-          value={formatDuration(value.medianToRun)}
+          value={value && formatDuration(value.medianToRun)}
           note="Request arrives → Run clicked"
         />
         <Stat
           label="Median time to hand off"
-          value={formatDuration(value.medianToHandoff)}
+          value={value && formatDuration(value.medianToHandoff)}
           note="Run clicked → hand-off"
         />
         <Stat
           label="Median time to resolve"
-          value={formatDuration(value.medianToResolve)}
+          value={value && formatDuration(value.medianToResolve)}
           note="Request arrives → Resolved"
         />
         <Stat
           label="Reopened"
-          value={value.reopened}
+          value={value?.reopened}
           note={
-            value.resolved
+            value?.resolved
               ? `${((value.reopened / value.resolved) * 100).toFixed(1)}% of resolved cases`
               : 'Resolved, then reopened'
           }
@@ -144,16 +158,25 @@ function Numbers({ value }: { value: InsightsResult | TeamInsights }) {
       <dl className="m-0 grid grid-cols-2 gap-3">
         <Stat
           label="Auto run"
-          value={formatDuration(value.medianToResolveAutoRun)}
+          value={value && formatDuration(value.medianToResolveAutoRun)}
           note="Cases where Run was clicked"
         />
         <Stat
           label="By hand"
-          value={formatDuration(value.medianToResolveManual)}
+          value={value && formatDuration(value.medianToResolveManual)}
           note="Cases where Run was never clicked"
         />
       </dl>
+    </>
+  );
+}
 
+function Numbers({ value }: { value: InsightsResult | TeamInsights }) {
+  const bars = resolutionBars(value.perWeek);
+  const most = Math.max(1, ...bars.map((bar) => bar.resolved));
+  return (
+    <>
+      <Summary value={value} />
       {bars.length > 1 && (
         <>
           <h2 className={heading}>
@@ -258,9 +281,9 @@ export function InsightsView() {
         ) : value ? (
           <Numbers value={value} />
         ) : (
-          <p role="status" className="m-0 text-ink-3">
-            Loading…
-          </p>
+          <PageSkeleton label="Loading insights…">
+            <Summary />
+          </PageSkeleton>
         )}
       </div>
     </div>
