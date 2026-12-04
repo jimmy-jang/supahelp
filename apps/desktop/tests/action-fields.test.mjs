@@ -40,3 +40,45 @@ test('labels and splits fields by value type', () => {
     ],
   );
 });
+
+test('Outlook draft and approval display the mailbox and message in the same order', () => {
+  const message = {
+    body: 'Reply',
+    subject: 'Update',
+    to: ['customer@example.test'],
+  };
+  const draft = actionFields('send_mail', {
+    ...message,
+    mailbox: 'help@example.test',
+  });
+  const approval = actionFields('send_mail', {
+    ...message,
+    from: 'help@example.test',
+  });
+  assert.deepEqual(draft, approval);
+  assert.deepEqual(
+    draft.map(({ label }) => label),
+    ['From', 'To', 'Subject', 'Message'],
+  );
+});
+
+test('Front approval prominently shows the frozen recipients and message', () => {
+  const fields = actionFields('send_message', {
+    draftId: 'msg_1',
+    _review: {
+      id: 'msg_1',
+      draft_version: 'v1',
+      recipients: [
+        { handle: 'customer@example.test', role: 'to' },
+        { handle: 'colleague@example.test', role: 'cc' },
+      ],
+      body: 'Reviewed reply',
+    },
+  });
+  assert.deepEqual(fields, [
+    { label: 'To', items: ['customer@example.test'] },
+    { label: 'Cc', items: ['colleague@example.test'] },
+    { label: 'Message', text: 'Reviewed reply', long: true },
+    { label: 'Draft ID', text: 'msg_1', long: false },
+  ]);
+});

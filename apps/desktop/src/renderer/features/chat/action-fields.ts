@@ -27,7 +27,8 @@ export const toolTitle = (tool: string) =>
 const LABELS: Record<string, Record<string, string>> = {
   create_google_doc: { name: 'Title', text: 'Content' },
   send_mail: { cc: 'Cc', bcc: 'Bcc', body: 'Message' },
-  reply_to_mail: { body: 'Message' },
+  reply_to_mail: { body: 'Message', cc: 'Cc', bcc: 'Bcc' },
+  send_message: { body: 'Message', cc: 'Cc', bcc: 'Bcc' },
 };
 
 // "file_id" -> "File ID"
@@ -58,7 +59,8 @@ function field(
   if (isPlain(value)) {
     const text = plain(value);
     const mailBody =
-      key === 'body' && (tool === 'send_mail' || tool === 'reply_to_mail');
+      key === 'body' &&
+      ['send_mail', 'reply_to_mail', 'send_message'].includes(tool);
     return {
       label,
       text,
@@ -79,11 +81,48 @@ function field(
 }
 
 export const actionFields = (tool: string, args: Record<string, unknown>) => {
-  const entries =
-    (tool === 'send_mail' || tool === 'reply_to_mail') && args.from
-      ? ['from', 'to', 'cc', 'bcc', 'subject', 'body'].map(
-          (key) => [key, args[key]] as const,
-        )
-      : Object.entries(args);
-  return entries.flatMap(([key, value]) => field(tool, key, value, 1) ?? []);
+  let entries = Object.entries(args);
+  if (tool === 'send_mail' || tool === 'reply_to_mail') {
+    const mail = { ...args, from: args.from ?? args.mailbox };
+    entries = ['from', 'to', 'cc', 'bcc', 'subject', 'body'].map((key) => [
+      key,
+      (mail as Record<string, unknown>)[key],
+    ]);
+    if (args.messageId && !args.subject)
+      entries.unshift(['messageId', args.messageId]);
+  } else if (
+    tool === 'send_message' &&
+    args._review &&
+    typeof args._review === 'object'
+  ) {
+    const review = args._review as Record<string, unknown>;
+    const recipients = Array.isArray(review.recipients)
+      ? review.recipients
+      : [];
+    const handles = (role: string) =>
+      recipients.flatMap((recipient) =>
+        typeof recipient?.handle === 'string' &&
+        String(recipient.role).toLowerCase() === role
+          ? [recipient.handle]
+          : [],
+      );
+    const other = recipients.filter(
+      (recipient) =>
+        !['to', 'cc', 'bcc'].includes(String(recipient?.role).toLowerCase()),
+    );
+    entries = [
+      ['to', handles('to')],
+      ['cc', handles('cc')],
+      ['bcc', handles('bcc')],
+      ['recipients', other],
+      ['subject', review.subject],
+      ['body', review.body],
+      ['draftId', args.draftId],
+    ];
+  }
+  return entries.flatMap(([key, value]) =>
+    Array.isArray(value) && value.length === 0
+      ? []
+      : (field(tool, key, value, 1) ?? []),
+  );
 };

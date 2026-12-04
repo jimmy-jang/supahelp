@@ -6,38 +6,8 @@ import type {
   ZendeskDecision,
 } from '../../../contracts/connections';
 import { Button } from '../../components/Button';
-import { actionFields, toolTitle, type ActionField } from './action-fields';
-
-function Fields({ fields }: { fields: ActionField[] }) {
-  return (
-    <dl className="m-0 flex flex-col gap-2.5">
-      {fields.map((f) => (
-        <div key={f.label} className="flex flex-col gap-1">
-          <dt className="text-label text-ink-3">{f.label}</dt>
-          <dd className="m-0 min-w-0 select-text">
-            {f.fields ? (
-              <div className="border-l border-line pl-3">
-                <Fields fields={f.fields} />
-              </div>
-            ) : f.items ? (
-              <ul className="m-0 list-disc pl-4">
-                {f.items.map((item, i) => (
-                  <li key={i}>{item}</li>
-                ))}
-              </ul>
-            ) : f.long ? (
-              <p className="m-0 max-h-48 overflow-auto rounded-item bg-canvas p-3 whitespace-pre-wrap break-words">
-                {f.text}
-              </p>
-            ) : (
-              <span className="break-words">{f.text}</span>
-            )}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
+import { ActionFields } from './ActionFields';
+import { actionFields, toolTitle } from './action-fields';
 
 export function ConnectionReceipts({
   name,
@@ -180,7 +150,7 @@ function ConnectionReceipt({
         ) : undefined
       }
     >
-      <Fields fields={actionFields(action.tool, action.arguments)} />
+      <ActionFields fields={actionFields(action.tool, action.arguments)} />
       <details className="text-meta text-ink-3">
         <summary className="cursor-pointer">Technical details</summary>
         <pre className="mt-2 mb-0 max-h-64 overflow-auto rounded-item bg-canvas p-3 font-mono whitespace-pre-wrap break-words select-text">
