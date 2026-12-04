@@ -7,6 +7,7 @@ import {
 import type { ModelsSettings } from '../../../contracts/chat';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
+import { PageSkeleton, SkeletonLine } from '../../components/PageSkeleton';
 import { useAccount } from '../accounts/AccountProvider';
 import {
   cardClass,
@@ -48,6 +49,40 @@ const linkStatus = (state?: string): LinkStatus =>
         : 'off';
 
 const lockClass = 'm-0 flex items-center gap-2 text-meta text-ink-2';
+
+function AutoRunSkeleton({ team }: { team: boolean }) {
+  return (
+    <PageSkeleton label="Loading Auto run settings…">
+      <div className="flex flex-col gap-[22px]">
+        <Group label="Default model">
+          <Card>
+            <Row
+              title={<SkeletonLine className="my-1.5 h-2 w-28 max-w-full" />}
+              description={
+                <SkeletonLine className="mt-2 h-2 w-52 max-w-full" />
+              }
+            >
+              <SkeletonLine className="h-7 w-24" />
+            </Row>
+          </Card>
+        </Group>
+        <Group label={sourcesHeading(team)}>
+          <div className="grid grid-cols-2 gap-2">
+            {['w-16', 'w-20'].map((width) => (
+              <div key={width} className={cardClass}>
+                <SkeletonLine className="size-8 shrink-0" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2 py-1">
+                  <SkeletonLine className={`h-2 max-w-full ${width}`} />
+                  <SkeletonLine className="h-2 w-24 max-w-full" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Group>
+      </div>
+    </PageSkeleton>
+  );
+}
 
 // Settings › Auto run (docs/mockups/auto-run-sources-v2.html). In a team only
 // owners and admins change it; the server enforces that and members read it.
@@ -207,11 +242,7 @@ export function AutoRun({
         description="New requests from the sources below appear in Cases. When someone clicks Run, Supahelp investigates in the background on their Mac and hands the case back with what it found. It doesn't reply to customers or change anything in other tools."
       />
       {notice}
-      {!state && !error && (
-        <p role="status" className="m-0 text-ink-2">
-          Loading…
-        </p>
-      )}
+      {!state && !error && <AutoRunSkeleton team={team} />}
       {state && (
         <>
           <Group label="Default model">

@@ -154,6 +154,10 @@ function server() {
         r.handoff = op.handoff;
         if (op.runLog) r.runLog = op.runLog;
       }
+    } else if (op.type === 'title') {
+      if (op.base !== s.versions.get(op.documentId))
+        throw apiError(409, 'case-changed');
+      r.title = op.title;
     } else if (op.type === 'case-status') {
       if (r.ownerId !== me) throw apiError(403, 'case-status-owner');
       if (
@@ -344,9 +348,9 @@ async function mac(
         caseId,
         chatId,
         stopped: false,
-        finish: async (handoff) => {
+        finish: async (handoff, title) => {
           step('zendesk', 'get_ticket');
-          await handOff(handoff);
+          await handOff(handoff, title);
           end();
         },
         fail: (code) => fail(Error(code)),
@@ -442,7 +446,7 @@ test('a claimed case runs once and reaches handoff on both Macs', async (t) => {
   assert.deepEqual(await run(a, caseId(1)), { status: 'queued' });
   await until(() => a.turns.length === 1, 'the run chat');
   assert.equal(api.records.get(caseId(1)).status, 'running');
-  await a.turns[0].finish(done);
+  await a.turns[0].finish(done, 'Duplicate charge');
   await until(
     () => api.records.get(caseId(1)).status === 'handoff',
     'the hand-off',
@@ -455,6 +459,7 @@ test('a claimed case runs once and reaches handoff on both Macs', async (t) => {
   assert.equal(a.record(caseId(1)).status, 'handoff');
   await b.sync.sync();
   assert.equal(b.record(caseId(1)).status, 'handoff');
+  assert.equal(b.record(caseId(1)).title, 'Duplicate charge');
   assert.deepEqual(b.record(caseId(1)).handoff.found, done.found);
   // Once: one `running`, one hand-off, one chat; nothing ran on the other Mac.
   assert.equal(api.ops('run-status', 'running').length, 1);
@@ -463,7 +468,7 @@ test('a claimed case runs once and reaches handoff on both Macs', async (t) => {
   assert.equal(b.turns.length, 0);
   // The notification belongs to that team workspace.
   assert.equal(a.notes.length, 1);
-  assert.equal(a.notes[0][1], 'Case 1 is handed off');
+  assert.equal(a.notes[0][1], 'Duplicate charge is handed off');
   assert.equal(
     autoRunScope(a.notes[0][2]),
     `${a.lease.accountId}/team/${WORKSPACE}`,

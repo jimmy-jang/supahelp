@@ -1,5 +1,6 @@
 // Package first with SUPAHELP_AUTO_RUN=1 SUPAHELP_ZENDESK_CLIENT_ID=public-client.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -46,10 +47,18 @@ const [alpha, beta] = api.teams;
 const zendesk = await zendeskFixture();
 const codex = join(root, 'tests/support/case-codex.mjs');
 chmodSync(codex, 0o700);
+const slackUrl = 'https://slack.com/archives/C02GHIJKL/p1764230400000100';
+const opened = [];
 const guard = require('../support/offline-guard.cjs')({
   codex,
   origins: { 'https://acme.zendesk.com': zendesk.origin },
-  openExternal: (url) => zendesk.authorize(url),
+  openExternal: (url) => {
+    if (url === slackUrl) {
+      opened.push(url);
+      return;
+    }
+    return zendesk.authorize(url);
+  },
 });
 const offlineFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
@@ -65,8 +74,8 @@ app
   .whenReady()
   .then(async () => {
     const bundle = join(
-      root,
-      `out/Supahelp-${process.platform}-${process.arch}`,
+      process.env.SUPAHELP_TEST_PACKAGE_DIR ?? join(root, 'out'),
+      `Supahelp-${process.platform}-${process.arch}`,
       ...(process.platform === 'darwin'
         ? ['Supahelp.app', 'Contents', 'Resources']
         : ['resources']),
@@ -175,6 +184,50 @@ app
       'case in Alpha',
     );
     assert.equal(origin.status, 'new');
+    const slackId = randomUUID();
+    const slackTitle = 'Slack fixture request';
+    alpha.records.set(slackId, {
+      ...alpha.records.get(origin.id),
+      id: slackId,
+      number: 2,
+      title: slackTitle,
+      ticket: '#support',
+      requestKey: 'sl:T01ABCDEF:C02GHIJKL:1764230400.000100',
+      updatedVersion: ++alpha.sequence,
+    });
+    await call('syncNow', await current());
+    await waitFor(
+      async () => (await cases()).some((record) => record.id === slackId),
+      'stored Slack case in Alpha',
+    );
+    const openCases = () =>
+      evaluate(
+        `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find((b) => b.textContent.startsWith('Cases')).click()`,
+      );
+    await openCases();
+    const slackRow = `[...document.querySelectorAll('main section button')].find((b) => b.textContent.trim() === ${JSON.stringify(slackTitle)})`;
+    await waitFor(() => evaluate(`!!(${slackRow})`), 'Slack case row');
+    await evaluate(`(${slackRow}).click()`);
+    const slackLink =
+      'document.querySelector(\'[aria-label="Case properties"] button[aria-label="Open Slack message"]\')';
+    await waitFor(() => evaluate(`!!(${slackLink})`), 'Slack case source link');
+    await evaluate(`(${slackLink}).click()`);
+    await waitFor(() => opened.length, 'Slack message to open');
+    assert.deepEqual(opened, [slackUrl]);
+    await openCases();
+    const caseRow = `[...document.querySelectorAll('main section button')].find((b) => b.textContent.trim() === ${JSON.stringify(subject)})`;
+    await waitFor(() => evaluate(`!!(${caseRow})`), 'New case row in Alpha');
+    await evaluate(`(${caseRow}).click()`);
+    await waitFor(
+      () =>
+        evaluate(`(() => {
+        const panel = document.querySelector('aside[aria-label^="Case #"]');
+        const properties = panel?.querySelector('[aria-label="Case properties"]')?.textContent;
+        return properties?.includes('New') && properties.includes('Nobody yet') &&
+          panel.querySelector('[aria-label="Where it stands"]')?.textContent.includes('Request received from Zendesk.');
+      })()`),
+      'hand-off brief on the unowned New case in Alpha',
+    );
     await call('runAutoRunCase', origin.id);
     const marker = await waitFor(
       () =>

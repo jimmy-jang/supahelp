@@ -286,12 +286,9 @@ function handlersFor(deps: Deps) {
     },
     // The renderer names a case, never a URL.
     'open-source': async (input, guard, context) => {
-      if (context.context.kind !== 'personal') throw Error('unavailable');
       const { caseId, op } = caseInput(input, context);
       const key = deps.cases.requestKey(caseId, op);
       const ref = parseRequestKey(key);
-      if (!available() && (!ref || ref.kind === 'slack'))
-        throw Error('unavailable');
       const url =
         ref?.kind === 'gmail' || ref?.kind === 'outlook'
           ? await deps.connections.mailLink(
@@ -303,6 +300,7 @@ function handlersFor(deps: Deps) {
           : sourceUrl(key);
       if (!url) throw Error('invalid-input');
       guard();
+      op.signal.throwIfAborted();
       await deps.openExternal(url);
     },
     // Ships to everyone, with or without Auto run (T13).

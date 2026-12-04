@@ -541,7 +541,11 @@ function ipc(
           if (caseId === 'unconfirmed') throw Error('claim-unconfirmed');
         },
         requestKey: (caseId) =>
-          caseId === 'manual' ? undefined : 'zd:acme:48213',
+          caseId === 'manual'
+            ? undefined
+            : caseId === 'slack'
+              ? 'sl:T01ABCDEF:C02GHIJKL:1764230400.000100'
+              : 'zd:acme:48213',
         async insightEvents(op) {
           calls.push(['insights', op]);
           return [
@@ -974,6 +978,15 @@ test('a stored Zendesk ticket opens with Auto run off', async (t) => {
   assert.equal((await call('get')).value.available, false);
   assert.equal((await call('open-source', { caseId: 'c1' })).ok, true);
   assert.deepEqual(opened, ['https://acme.zendesk.com/agent/tickets/48213']);
+});
+
+test('a stored Slack message opens with Auto run off', async (t) => {
+  const { call, opened } = ipc(t, { flag: false });
+  assert.equal((await call('get')).value.available, false);
+  assert.equal((await call('open-source', { caseId: 'slack' })).ok, true);
+  assert.deepEqual(opened, [
+    'https://slack.com/archives/C02GHIJKL/p1764230400000100',
+  ]);
 });
 
 test('auto run run is Personal only', async (t) => {

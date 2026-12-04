@@ -342,21 +342,44 @@ app
     await call("window.supahelp.disconnectProvider('chatgpt')");
     assert.equal((await autoRun()).modelReady, false);
     await rail('Cases');
-    const connectRow = labelled(
-      'Connect AI model for Refund for double charge',
-    );
+    const connectModel = button('Connect AI model');
+    const newCases = 'document.querySelector(\'section[aria-label="New"]\')';
     await see(
-      `!!(${connectRow}) && !(${labelled('Run Refund for double charge')})`,
+      `!!(${connectModel}) && !(${labelled('Run Refund for double charge')}) &&
+        ${newCases}?.textContent.includes('Fixture Requester · please help.')`,
+    );
+    assert.equal(
+      await evaluate(
+        `(${newCases}).contains(${connectModel}) || (${newCases}).textContent.includes('Customer ·')`,
+      ),
+      false,
     );
     assert.equal(
       await evaluate(`!!(${labelled('Dismiss Refund for double charge')})`),
       false,
     );
-    await press(connectRow);
+    await press(connectModel);
     await heading('Models');
     await press(labelled('Back (Esc)'));
     await press(button('Refund for double charge'));
     const newCard = `document.querySelector('section[aria-label="Nobody has run this yet"]')`;
+    const casePanel = `document.querySelector('aside[aria-label^="Case #"]')`;
+    const caseProperties = `${casePanel}?.querySelector('[aria-label="Case properties"]')`;
+    const stand = `${casePanel}?.querySelector('[aria-label="Where it stands"]')`;
+    await see(
+      `${caseProperties}?.textContent.includes('New') && ${stand}?.textContent.includes('Request received from Zendesk.')`,
+      'hand-off brief with intake context on an unrun case',
+    );
+    assert.equal(
+      await evaluate(
+        `${casePanel}.querySelector('#case-sec-problem').textContent.includes('Refund for double charge: please help.')`,
+      ),
+      true,
+    );
+    assert.equal(
+      (await caseTitled('Refund for double charge')).runStartedAt,
+      undefined,
+    );
     await see(
       `!!(${newCard}) && !!(${button('Connect AI model', newCard)}) && !(${button('Run', newCard)})`,
     );
@@ -398,12 +421,13 @@ app
     );
     await shot('cases-new');
     await press(labelled('Run Refund for double charge'));
+    const renamedTitle = 'Refund request for duplicate charge';
     await waitFor(
-      async () =>
-        (await caseTitled('Refund for double charge')).status === 'handoff',
-      'the run to hand off',
+      async () => (await caseTitled(renamedTitle))?.status === 'handoff',
+      'the run to hand off with its new title',
     );
-    const { handoff } = await caseTitled('Refund for double charge');
+    const { handoff, ticket } = await caseTitled(renamedTitle);
+    assert.equal(ticket, 'ZD #124');
     assert.equal(handoff.next, 'Reply to the customer with the refund status.');
     // The controlled model tried add_internal_note first: refused by the gate,
     // with no approval card (no pending action or receipt).
@@ -419,12 +443,24 @@ app
     );
     assert.equal(handoff.stoppedReason, undefined, 'the run was not stopped');
     await see(
-      `(${section('Handed off')}).includes('Refund for double charge')`,
+      `(${section('Handed off')}).includes(${JSON.stringify(renamedTitle)})`,
     );
     assert.ok(guard.spawned.length > 0, 'the controlled model ran');
 
     // Signed out, the owner is the OS user.
     await see(`(${section('Handed off')}).includes('Fixture Person')`);
+    await press(button(renamedTitle));
+    await see(
+      `${caseProperties}?.textContent.includes('Handed off') && ${stand}?.textContent.includes(${JSON.stringify(handoff.notDone[0])})`,
+      'the same brief with the completed run’s hand-off notes',
+    );
+    assert.equal(
+      await evaluate(
+        `${stand}.textContent.includes('Request received from Zendesk.')`,
+      ),
+      false,
+    );
+    await rail('Cases');
 
     // Dismiss is an explicit action inside the case.
     assert.equal(
@@ -456,6 +492,21 @@ app
     await see(
       `(${section('Handed off')}).includes('Closed before investigation')`,
     );
+    const importedCase = await caseTitled('Closed before investigation');
+    const directory = await call(
+      'window.supahelp.getAccount().then((r) => window.supahelp.getCustomers(r.value.context))',
+    );
+    const savedRequester = directory.customers.find(
+      (customer) => customer.name === 'Fixture Requester',
+    );
+    assert.ok(
+      savedRequester,
+      'intake saves the requester in the customer directory',
+    );
+    assert.deepEqual(
+      directory.links.find((link) => link.caseId === importedCase.id),
+      { caseId: importedCase.id, customerId: savedRequester.id },
+    );
     await press(button('Closed before investigation'));
     await see(
       `document.querySelector('section[aria-label="Stopped early: Closed in Zendesk"] > div:first-child > span')?.innerText === 'Handed off'`,
@@ -469,6 +520,39 @@ app
       `${customerField}?.textContent.trim() === 'Fixture Requester'`,
       'Zendesk requester in the Customer field',
     );
+    assert.equal(
+      await evaluate(
+        `[...${casePanel}.querySelectorAll('#case-sec-problem span')].some((span) =>
+          ['Customer', 'Protected result'].includes(span.textContent.trim())
+        )`,
+      ),
+      false,
+      'the original request has no duplicate customer label or protection badge',
+    );
+    const properties =
+      'document.querySelector(\'[aria-label="Case properties"]\')';
+    assert.equal(
+      await evaluate(
+        `(${properties}).textContent.includes('Zendesk requester')`,
+      ),
+      false,
+    );
+    await see(
+      `document.querySelector('button[title="Look up ticket"]')?.textContent.trim() === 'ZD #126'`,
+      'the ticket reference appears in the header',
+    );
+    assert.ok(
+      await evaluate(`(() => {
+        const fields = [...(${properties}).querySelectorAll('button[title^="Look up"]')];
+        const centers = fields.map((field) => {
+          const { top, height } = field.getBoundingClientRect();
+          return top + height / 2;
+        });
+        return fields.length === 3 && Math.max(...centers) - Math.min(...centers) < 1;
+      })()`),
+      'status, customer and ticket share a line in the case panel',
+    );
+    await shot('case-header');
     await press(labelled('Open requester in Zendesk'));
     await waitFor(() => openedProfiles.length, 'Zendesk requester to open');
     assert.deepEqual(openedProfiles, [
@@ -505,14 +589,29 @@ app
       'https://acme.zendesk.com/agent/tickets/126',
     ]);
     assert.equal(
-      await evaluate(`(${ticketLookup})?.textContent.trim()`),
-      'Closed before investigation',
-    );
-    assert.equal(
       await evaluate(
         '!!document.querySelector(\':popover-open input[aria-label="Search ticket"]\')',
       ),
       false,
+    );
+    const renameCase = labelled('Rename case title');
+    await press(renameCase);
+    await evaluate(`(() => {
+      const field = document.querySelector('input[aria-label="Case title"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(
+        field,
+        'Customer cannot access their account after resetting their password and completing two-factor authentication',
+      );
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await press(labelled('Save case title'));
+    await see(
+      `(() => {
+        const title = (${renameCase})?.firstElementChild;
+        return title?.textContent.startsWith('Customer cannot access') &&
+          title.getBoundingClientRect().height > parseFloat(getComputedStyle(title).lineHeight);
+      })()`,
+      'the long case title wraps onto multiple lines',
     );
     await shot('stopped-early-handoff');
 

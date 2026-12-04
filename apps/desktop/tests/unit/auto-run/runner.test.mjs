@@ -96,7 +96,8 @@ function setup(t, store = new CaseStore(':memory:')) {
             if (signal.aborted) return;
             for (const [server, tool] of outcome.steps ?? [])
               yield { type: 'step', server, tool };
-            if (outcome.handoff) await run.handOff(outcome.handoff);
+            if (outcome.handoff)
+              await run.handOff(outcome.handoff, outcome.title);
             if (outcome.second) await run.handOff(outcome.second);
             if (outcome.error) throw Error(outcome.error);
             yield { type: 'text', text: 'Done.' };
@@ -251,6 +252,26 @@ test('a 4th run waits until a slot frees', async (t) => {
       accountId: null,
     },
   ]);
+});
+
+test('a hand-off renames the source case and preserves a title edited mid-run', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const ids = [await s.add(), await s.add()];
+  ids.forEach(s.run);
+  await started(s, 2);
+  const original = s.read(ids[0]);
+  await s.cases.rename(ids[1], 'My case title', s.read(ids[1]).title, s.op());
+  for (const id of ids)
+    s.replyFor(id).end({
+      handoff: HANDOFF,
+      title: 'Duplicate charge for customer@example.com',
+    });
+  await until(() => ids.every((id) => s.status(id) === 'handoff'));
+  assert.equal(s.read(ids[0]).title, 'Duplicate charge for [EMAIL]');
+  assert.equal(s.read(ids[0]).ticket, original.ticket);
+  assert.equal(s.read(ids[0]).requestKey, original.requestKey);
+  assert.equal(s.read(ids[1]).title, 'My case title');
 });
 
 test('a write tool is denied and never runs', async (t) => {
@@ -791,7 +812,7 @@ test('the prompt is the masked case, within 12000 characters', async (t) => {
   assert.match(prompt, /^Charged twice 48201\n/);
   assert.match(
     prompt,
-    /Investigate with read-only tools\. Call hand_off when done\.$/,
+    /Investigate with read-only tools\..*caseTitle\. Call hand_off when done\.$/,
   );
   assert.doesNotMatch(prompt, /pat@example\.com/);
 });

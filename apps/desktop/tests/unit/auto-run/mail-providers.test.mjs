@@ -130,15 +130,18 @@ test('Gmail lists labels and reads incoming messages from the selected label onl
     await raw.mailLink(target, 'incoming', signal),
     /^https:\/\/mail\.google\.com\/mail\/\?authuser=.*#all\/thread$/,
   );
+  assert.deepEqual(await raw.mailSender(target, 'incoming', signal), {
+    name: 'Example, Pat',
+    email: 'pat@example.test',
+  });
   assert.equal(
-    await raw.mailSender(target, 'incoming', signal),
-    'Example, Pat',
+    (await raw.mailSender(target, 'encoded', signal)).name,
+    'José Example',
   );
-  assert.equal(await raw.mailSender(target, 'encoded', signal), 'José Example');
-  assert.equal(
-    await raw.mailSender(target, 'address', signal),
-    'sender@example.test',
-  );
+  assert.deepEqual(await raw.mailSender(target, 'address', signal), {
+    name: 'sender@example.test',
+    email: 'sender@example.test',
+  });
   await assert.rejects(
     raw.mailSender({ ...target, key: 'different' }, 'incoming', signal),
     /Invalid Gmail message/,
@@ -258,5 +261,8 @@ test('Outlook lists nested shared folders and keeps pagination and original link
     await raw.mailLink(target, 'incoming', signal),
     'https://outlook.office.com/mail/inbox/id/incoming',
   );
-  assert.equal(await raw.mailSender(target, 'incoming', signal), 'Pat Example');
+  assert.deepEqual(await raw.mailSender(target, 'incoming', signal), {
+    name: 'Pat Example',
+    email: 'pat@example.test',
+  });
 });

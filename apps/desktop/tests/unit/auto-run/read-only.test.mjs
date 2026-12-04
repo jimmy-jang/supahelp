@@ -155,6 +155,11 @@ test('auto-run agent has hand_off and no set_case_status', async (t) => {
     'create_case',
     'set_case_status',
     'assign_person',
+    'rename_case',
+    'set_case_customer',
+    'find_case_customers',
+    'undo_case_change',
+    'reopen_case',
     'save_resolution_draft',
     'review_resolution_draft',
   ]) {

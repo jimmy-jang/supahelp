@@ -417,9 +417,12 @@ export class OutlookConnection {
     );
     if (message.id !== id) return;
     const sender = message.from?.emailAddress;
-    return [sender?.name, sender?.address].find(
+    const email =
+      typeof sender?.address === 'string' ? sender.address.trim() : '';
+    const name = [sender?.name, email].find(
       (value): value is string => typeof value === 'string' && !!value.trim(),
     );
+    return name ? { name, email } : undefined;
   }
 
   async listTools(): Promise<Tool[]> {

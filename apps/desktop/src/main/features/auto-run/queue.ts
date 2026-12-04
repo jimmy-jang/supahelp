@@ -469,12 +469,12 @@ export class RunQueue {
             : run.provider
               ? this.slots.pause(run.provider)
               : this.pauseForLimit(context);
-        const { handoff, log } = result;
+        const { handoff, log, titleEdit } = result;
         const applied = await this.deps.cases.setRunStatus(
           id,
           'handoff',
           this.op(context),
-          { handoff, log },
+          { handoff, log, titleEdit },
         );
         await paused;
         if (applied && current())

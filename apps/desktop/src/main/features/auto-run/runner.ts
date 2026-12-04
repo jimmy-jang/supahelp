@@ -8,6 +8,7 @@ import {
 } from '../../../contracts/auto-run.ts';
 import type { CaseRecord } from '../../../contracts/cases';
 import type { ModelSelection, ProviderId } from '../../../contracts/chat';
+import type { TitleEdit } from '../../../contracts/titles';
 import { zendeskSubdomain } from '../../integrations/zendesk.ts';
 import { storedCaseMarkdown } from '../cases/markdown.ts';
 import type { CaseOperation, CaseService } from '../cases/service';
@@ -23,6 +24,7 @@ import type { AutoRunSettingsStore } from './settings.ts';
 export type RunResult = {
   kind: 'handoff' | 'limit';
   handoff: Handoff;
+  titleEdit?: TitleEdit;
   log?: RunLogItem[];
 };
 
@@ -31,7 +33,8 @@ export const RUN_LIMIT = 10 * 60_000;
 export const CHECK_EVERY = 5_000;
 export const USAGE_LIMIT_DETAIL = 'Stopped at the provider’s usage limit';
 const SOURCE_READ_LIMIT = 15_000;
-const TAIL = '\n\nInvestigate with read-only tools. Call hand_off when done.';
+const TAIL =
+  '\n\nInvestigate with read-only tools. If the case needs a clearer title, include a concise issue title in caseTitle. Call hand_off when done.';
 const MAX_PROMPT = 12000;
 const MAX_LOG = 100;
 
@@ -237,6 +240,7 @@ export class Runner {
       throw Error('case-changed');
     const log: RunLogItem[] = [];
     let given: Handoff | undefined;
+    let titleEdit: TitleEdit | undefined;
     let stop: { reason: 'time-limit' | 'stopped'; detail?: string } | undefined;
     let outcome: unknown;
     let selection: ModelSelection | undefined;
@@ -272,8 +276,11 @@ export class Runner {
           ? { ownerRevision: c.ownerRevision ?? 0 }
           : {}),
         // Only the first hand-off counts.
-        handOff: async (h) => {
-          if (!signal.aborted && !stop) given ??= h;
+        handOff: async (h, title) => {
+          if (signal.aborted || stop || given) return;
+          given = h;
+          if (ref && title && title !== c.title)
+            titleEdit = { title, expectedTitle: c.title };
         },
         step: (server, tool) => {
           if (!signal.aborted && !stop && log.length < MAX_LOG)
@@ -366,7 +373,7 @@ export class Runner {
     signal.throwIfAborted();
     if (note)
       result = { ...result, found: [note, ...result.found].slice(0, 10) };
-    return handoff(result, log);
+    return { ...handoff(result, log), ...(titleEdit ? { titleEdit } : {}) };
   }
 
   // Source lookups can wait on connection setup as well as the request itself.

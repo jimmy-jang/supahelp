@@ -1215,6 +1215,7 @@ test('auto-run IPC claims in a team and queues only a won run', async (t) => {
   api.add('c1');
   api.add('c2', { requestKey: 'zd:acme:6' });
   api.add('c3', { requestKey: 'zd:acme:7' });
+  api.add('slack', { requestKey: 'sl:T01ABCDEF:C02GHIJKL:1764230400.000100' });
   const a = mac(t, api, { id: '1', name: 'Ana Lee' });
   const b = mac(t, api, { id: '2', name: 'Ben Ode' });
   for (const m of [a, b]) {
@@ -1225,6 +1226,7 @@ test('auto-run IPC claims in a team and queues only a won run', async (t) => {
   const handlers = new Map();
   const webContents = { mainFrame: {}, getURL: () => 'file:///app/index.html' };
   const enqueued = [];
+  const opened = [];
   registerAutoRunIpc(
     { handle: (name, run) => handlers.set(name, run) },
     () => ({ webContents }),
@@ -1247,7 +1249,7 @@ test('auto-run IPC claims in a team and queues only a won run', async (t) => {
       connections: {},
       cases: b.cases,
       queue: { enqueue: (id) => enqueued.push(id), resume: async () => {} },
-      openExternal: async () => {},
+      openExternal: async (url) => void opened.push(url),
     },
   );
   const call = (name, caseId) =>
@@ -1265,8 +1267,17 @@ test('auto-run IPC claims in a team and queues only a won run', async (t) => {
     value: { status: 'queued' },
   });
   assert.deepEqual(enqueued, ['c1']);
-  // Open source stays Personal only.
-  assert.equal((await call('open-source', 'c1')).ok, false);
+  assert.equal(
+    b.cases.snapshot().cases.find((c) => c.id === 'slack').requestSource,
+    'slack',
+  );
+  assert.equal((await call('open-source', 'slack')).ok, true);
+  assert.equal((await call('open-source', 'c1')).ok, true);
+  assert.equal((await call('open-source', 'missing')).ok, false);
+  assert.deepEqual(opened, [
+    'https://slack.com/archives/C02GHIJKL/p1764230400000100',
+    'https://acme.zendesk.com/agent/tickets/5',
+  ]);
   b.sync.options.transport.authorize = async () => {
     throw new TypeError('fetch failed');
   };
