@@ -1,3 +1,4 @@
+import { DecisionCard } from '../../components/DecisionCard';
 import { useState } from 'react';
 import type {
   PlaybookChatAction,
@@ -86,11 +87,49 @@ export function PlaybookChatCard({
     });
 
   return (
-    <section
-      aria-label="Playbook action"
-      className="flex flex-col gap-2.5 rounded-card bg-surface px-3.5 py-3 shadow-1"
+    <DecisionCard
+      title={title}
+      label="Playbook action"
+      busy={pending}
+      error={error}
+      actions={
+        !action.completed &&
+        !shot && (
+          <>
+            {' '}
+            <Button
+              disabled={pending || busy}
+              onClick={() =>
+                void perform(async () => {
+                  if (
+                    (kind === 'open' || kind === 'saved') &&
+                    !(await onOpen(id))
+                  )
+                    return;
+                  const result = await run();
+                  if (result && result !== true) setShot(result);
+                })
+              }
+            >
+              {labels[kind]}
+            </Button>
+            {kind !== 'saved' && (
+              <Button
+                kind="ghost"
+                disabled={pending || busy}
+                onClick={() =>
+                  void perform(async () => {
+                    await run(true);
+                  })
+                }
+              >
+                Cancel
+              </Button>
+            )}
+          </>
+        )
+      }
     >
-      <b>{title}</b>
       {action.completed && kind !== 'open' && kind !== 'saved' && (
         <p role="status" className="m-0 text-ink-2">
           {completed[kind]}
@@ -101,12 +140,7 @@ export function PlaybookChatCard({
         (kind === 'publish' || kind === 'discard' || kind === 'delete') && (
           <p className="m-0 text-ink-2">{effects[kind]}</p>
         )}
-      {error && (
-        <p role="alert" className="m-0 text-bad">
-          {error}
-        </p>
-      )}
-      {action.completed ? null : shot ? (
+      {!action.completed && shot && (
         <ScreenshotReview
           inline
           shot={shot}
@@ -114,39 +148,7 @@ export function PlaybookChatCard({
           onConfirm={() => reviewScreenshot(true)}
           onCancel={() => reviewScreenshot(false)}
         />
-      ) : (
-        <div className="flex gap-1.5">
-          <Button
-            disabled={pending || busy}
-            onClick={() =>
-              void perform(async () => {
-                if (
-                  (kind === 'open' || kind === 'saved') &&
-                  !(await onOpen(id))
-                )
-                  return;
-                const result = await run();
-                if (result && result !== true) setShot(result);
-              })
-            }
-          >
-            {labels[kind]}
-          </Button>
-          {kind !== 'saved' && (
-            <Button
-              kind="ghost"
-              disabled={pending || busy}
-              onClick={() =>
-                void perform(async () => {
-                  await run(true);
-                })
-              }
-            >
-              Cancel
-            </Button>
-          )}
-        </div>
       )}
-    </section>
+    </DecisionCard>
   );
 }

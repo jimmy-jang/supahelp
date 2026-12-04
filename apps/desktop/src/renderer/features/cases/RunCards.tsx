@@ -1,3 +1,4 @@
+import { DecisionCard } from '../../components/DecisionCard';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Handoff } from '../../../contracts/auto-run';
 import {
@@ -314,21 +315,14 @@ function Card({
   children: ReactNode;
 }) {
   return (
-    <section
-      aria-label={title}
-      className="flex flex-col gap-2.5 rounded-card bg-surface px-4 py-3.5 shadow-1"
+    <DecisionCard
+      label={title}
+      title={title}
+      context={<StatusPill status={shownStatus(record)} />}
+      error={error}
     >
-      <div className="flex items-center gap-2.5">
-        <StatusPill status={shownStatus(record)} />
-        <b className="min-w-0 font-semibold break-words">{title}</b>
-      </div>
       {children}
-      {error && (
-        <p role="alert" className="m-0 text-meta text-bad">
-          {error}
-        </p>
-      )}
-    </section>
+    </DecisionCard>
   );
 }
 

@@ -1,3 +1,4 @@
+import { DecisionCard } from '../../components/DecisionCard';
 import { useState } from 'react';
 import type { ResolutionDraft } from '../../../contracts/playbooks';
 import { Button } from '../../components/Button';
@@ -35,14 +36,40 @@ export function ResolutionReview({
     });
   };
   return (
-    <section
-      aria-label="Resolution draft"
-      className="flex flex-col gap-2.5 rounded-card bg-surface px-3.5 py-3 shadow-1"
+    <DecisionCard
+      title="Resolution draft"
+      label="Resolution draft"
+      context={
+        <>
+          Case #{kase.number} · {kase.title}
+        </>
+      }
+      busy={busy && expanded}
+      actions={
+        <>
+          {' '}
+          <Button
+            kind={expanded ? 'ghost' : 'secondary'}
+            aria-expanded={expanded}
+            disabled={busy && expanded}
+            onClick={() => {
+              setReviewing(!expanded);
+              if (offered) answer(true);
+            }}
+          >
+            {expanded ? 'Decide later' : 'Review draft'}
+          </Button>
+          {expanded && (
+            <Button
+              disabled={busy || !canConfirm}
+              onClick={() => answer(false)}
+            >
+              Confirm Resolve
+            </Button>
+          )}
+        </>
+      }
     >
-      <h2 className="m-0 text-body font-semibold">Resolution draft</h2>
-      <p className="m-0 text-meta text-ink-2">
-        Case #{kase.number} · {kase.title}
-      </p>
       {expanded && (
         <>
           <p className="m-0 whitespace-pre-wrap break-words select-text">
@@ -58,24 +85,6 @@ export function ResolutionReview({
           </p>
         </>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          kind={expanded ? 'ghost' : 'secondary'}
-          aria-expanded={expanded}
-          disabled={busy && expanded}
-          onClick={() => {
-            setReviewing(!expanded);
-            if (offered) answer(true);
-          }}
-        >
-          {expanded ? 'Decide later' : 'Review draft'}
-        </Button>
-        {expanded && (
-          <Button disabled={busy || !canConfirm} onClick={() => answer(false)}>
-            Confirm Resolve
-          </Button>
-        )}
-      </div>
-    </section>
+    </DecisionCard>
   );
 }

@@ -1,3 +1,4 @@
+import { DecisionCard } from '../../components/DecisionCard';
 import { useEffect, useRef, useState } from 'react';
 import type { CaseEntry } from '../../../contracts/cases';
 import { Button } from '../../components/Button';
@@ -167,27 +168,33 @@ export function QuestionControls({
         </Modal>
       )}
       {pending.map((a) => (
-        <div key={a.id} className="flex flex-wrap items-center gap-2">
-          <span role="status">Answer waiting for masking</span>
-          {c.canEdit && (
-            <Button
-              disabled={c.busy}
-              kind="secondary"
-              onClick={() => void c.check(a.id)}
-            >
-              Check and publish answer
-            </Button>
-          )}
-          {entry.recipientId === c.accountId && (
-            <Button
-              disabled={c.busy}
-              kind="secondary"
-              onClick={() => void c.cancel(a.id)}
-            >
-              Cancel answer
-            </Button>
-          )}
-        </div>
+        <DecisionCard
+          key={a.id}
+          title="Answer waiting for masking"
+          busy={c.busy}
+          actions={
+            <>
+              {c.canEdit && (
+                <Button
+                  disabled={c.busy}
+                  kind="secondary"
+                  onClick={() => void c.check(a.id)}
+                >
+                  Check and publish answer
+                </Button>
+              )}
+              {entry.recipientId === c.accountId && (
+                <Button
+                  disabled={c.busy}
+                  kind="secondary"
+                  onClick={() => void c.cancel(a.id)}
+                >
+                  Cancel answer
+                </Button>
+              )}
+            </>
+          }
+        />
       ))}
     </div>
   );
