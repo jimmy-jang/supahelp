@@ -6,6 +6,18 @@ export function stepLabel({
   server,
   tool,
 }: NonNullable<Conversation['step']>): { text: string; logo: string } {
+  if (server === 'supahelp-chat') {
+    switch (tool) {
+      case 'get_chat_work':
+        return { text: 'Checking your draft…', logo: '' };
+      case 'save_zendesk_reply':
+        return { text: 'Saving your reply draft…', logo: '' };
+      case 'propose_zendesk_reply':
+        return { text: 'Preparing your reply for approval…', logo: '' };
+      default:
+        return { text: 'Working on your request…', logo: '' };
+    }
+  }
   if (server === 'supahelp-case')
     return {
       text: tool === 'read_case' ? 'Reading the case…' : 'Updating the case…',
