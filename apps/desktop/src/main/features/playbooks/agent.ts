@@ -89,7 +89,7 @@ export function playbookAgent(
           await books.cases.prepare(current);
           const matches = kind
             ? books.lookup(kind, args.query, current)
-            : books.search(args.query, undefined, current);
+            : books.search(args.query, current);
           const ambiguous =
             'matches' in matches &&
             (matches.matches.length > 1 || matches.overflow);

@@ -52,7 +52,7 @@ test('keyword matching is bounded, Unicode aware, title weighted and determinist
 });
 
 test('search uses current accessible saved content, survives restart and rechecks permissions for AI', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'seen-before-')),
+  const dir = await mkdtemp(join(tmpdir(), 'saved-work-')),
     file = join(dir, 'cases.db');
   const state = caseEnvironment(),
     op = caseOperation();
@@ -128,7 +128,7 @@ test('search uses current accessible saved content, survives restart and recheck
     { ...p, id: 'foreign-book', ownerId: 'other', version: 1 },
     0,
   );
-  const result = books.search(undefined, current, op);
+  const result = books.search('invoice retry', op);
   assert.deepEqual(
     result.cases.map((d) => d.id),
     [resolved],
@@ -146,16 +146,11 @@ test('search uses current accessible saved content, survives restart and recheck
     'the and how',
     'no-match',
   ])
-    assert.deepEqual(books.search(query, undefined, op), {
+    assert.deepEqual(books.search(query, op), {
       cases: [],
       playbooks: [],
     });
-  assert.throws(
-    () => books.search('x'.repeat(2001), undefined, op),
-    /invalid-entry/,
-  );
-  assert.throws(() => books.search({}, undefined, op), /invalid-entry/);
-  assert.throws(() => books.search('invoice', 'foreign', op), /unknown-case/);
+  assert.throws(() => books.search('x'.repeat(2001), op), /invalid-entry/);
   assert.equal(cases.read(current, op).playbookId, undefined);
   const choice = await resolve.save(
     current,
@@ -164,14 +159,14 @@ test('search uses current accessible saved content, survives restart and recheck
     p.id,
     op,
   );
-  books.search('no-match', current, op);
+  books.search('no-match', op);
   assert.equal(
     cases.store.books.resolutions().find((r) => r.id === choice.id).playbookId,
     p.id,
   );
   cases.close();
   await open();
-  assert.deepEqual(books.search(undefined, current, op), result);
+  assert.deepEqual(books.search('invoice retry', op), result);
   assert.equal(
     cases.store.books.resolutions().find((r) => r.id === choice.id).playbookId,
     p.id,
@@ -217,12 +212,12 @@ test('search uses current accessible saved content, survives restart and recheck
   assert.equal((await agent.call('read_playbook', { id: p.id })).isError, true);
   cases.remove(resolved, op);
   books.remove(p.id, books.read(p.id, op).version, op);
-  assert.deepEqual(books.search('invoice', undefined, op), {
+  assert.deepEqual(books.search('invoice', op), {
     cases: [],
     playbooks: [],
   });
   state.switchContext();
-  assert.throws(() => books.search('invoice', undefined, op), /case-context/);
+  assert.throws(() => books.search('invoice', op), /case-context/);
   assert.equal(
     (await agent.call('search_saved_work', { query: 'invoice' })).isError,
     true,
@@ -328,10 +323,7 @@ test('team search follows queued edits, authorization, quarantine, correction an
   const op = caseOperation(context);
   assert.equal(books.lookup('case_number', '#4821', op).matches[0].id, caseA);
   assert.deepEqual(books.lookup('case_number', '#48210', op).matches, []);
-  assert.equal(
-    books.search('Originalmarker', undefined, op).cases[0].id,
-    caseA,
-  );
+  assert.equal(books.search('Originalmarker', op).cases[0].id, caseA);
 
   let decryptedDocuments = 0;
   const get = sync.store.get.bind(sync.store);
@@ -340,24 +332,18 @@ test('team search follows queued edits, authorization, quarantine, correction an
     return get(key);
   });
   assert.equal(cases.read(caseA, op).id, caseA);
-  assert.equal(
-    books.search('Originalmarker', undefined, op).cases[0].id,
-    caseA,
-  );
+  assert.equal(books.search('Originalmarker', op).cases[0].id, caseA);
   assert.equal(decryptedDocuments, 0);
   sync.queue('entry', caseA, {
     entryId: 'text',
     value: { section: 'summary', text: 'Queuedmarker' },
   });
-  assert.equal(books.search('Queuedmarker', undefined, op).cases[0].id, caseA);
+  assert.equal(books.search('Queuedmarker', op).cases[0].id, caseA);
   await new Promise((resolve) => setImmediate(resolve));
   rejectEdit(Object.assign(Error('case-changed'), { code: 'case-changed' }));
   await sync.sync();
-  assert.deepEqual(books.search('Queuedmarker', undefined, op).cases, []);
-  assert.equal(
-    books.search('Originalmarker', undefined, op).cases[0].id,
-    caseA,
-  );
+  assert.deepEqual(books.search('Queuedmarker', op).cases, []);
+  assert.equal(books.search('Originalmarker', op).cases[0].id, caseA);
 
   let acceptEdit;
   operation = () =>
@@ -372,26 +358,20 @@ test('team search follows queued edits, authorization, quarantine, correction an
   offline = true;
   acceptEdit({ sequence: 2 });
   await sync.sync();
-  assert.equal(
-    books.search('Acceptedmarker', undefined, op).cases[0].id,
-    caseA,
-  );
-  assert.deepEqual(books.search('Originalmarker', undefined, op).cases, []);
+  assert.equal(books.search('Acceptedmarker', op).cases[0].id, caseA);
+  assert.deepEqual(books.search('Originalmarker', op).cases, []);
   offline = false;
   sequence++;
   documents = [ref(caseA, workspaceA, 'Acceptedmarker')];
   await sync.sync();
   assert.equal(sync.snapshot().pending, 0);
-  assert.equal(
-    books.search('Acceptedmarker', undefined, op).cases[0].id,
-    caseA,
-  );
+  assert.equal(books.search('Acceptedmarker', op).cases[0].id, caseA);
 
   sequence++;
   quarantined = [caseA];
   documents = [];
   await sync.sync();
-  assert.deepEqual(books.search('Acceptedmarker', undefined, op).cases, []);
+  assert.deepEqual(books.search('Acceptedmarker', op).cases, []);
   assert.throws(() => cases.read(caseA, op), /unknown-case/);
   sequence++;
   quarantined = [];
@@ -400,10 +380,7 @@ test('team search follows queued edits, authorization, quarantine, correction an
     ref(caseB, workspaceB, 'Otherworkspace'),
   ];
   await sync.sync();
-  assert.equal(
-    books.search('Correctedmarker', undefined, op).cases[0].id,
-    caseA,
-  );
+  assert.equal(books.search('Correctedmarker', op).cases[0].id, caseA);
   assert.ok(
     (await readdir(join(directory, accountId, workspaceA))).every((name) =>
       /^(?:key\.enc|team\.db(?:-shm|-wal)?)$/.test(name),
@@ -418,35 +395,26 @@ test('team search follows queued edits, authorization, quarantine, correction an
   const next = caseOperation(context);
   const switching = sync.activate(context);
   assert.throws(
-    () => books.search('Correctedmarker', undefined, next),
+    () => books.search('Correctedmarker', next),
     /case-context|sync-locked/,
   );
   const pollingFromAnotherCaller = sync.activate(context);
   await Promise.all([switching, pollingFromAnotherCaller]);
-  assert.throws(
-    () => books.search('Correctedmarker', undefined, op),
-    /case-context/,
-  );
+  assert.throws(() => books.search('Correctedmarker', op), /case-context/);
   assert.equal(books.lookup('case_number', '#4821', next).matches[0].id, caseB);
-  assert.deepEqual(books.search('Correctedmarker', undefined, next).cases, []);
+  assert.deepEqual(books.search('Correctedmarker', next).cases, []);
 
   offline = true;
   await sync.sync();
-  assert.equal(
-    books.search('Otherworkspace', undefined, next).cases[0].id,
-    caseB,
-  );
+  assert.equal(books.search('Otherworkspace', next).cases[0].id, caseB);
   const stale = sync.searchIndex();
   now += 15 * day;
   sync.checkExpiry();
-  assert.throws(
-    () => books.search('Otherworkspace', undefined, next),
-    /sync-locked/,
-  );
+  assert.throws(() => books.search('Otherworkspace', next), /sync-locked/);
   assert.throws(() => stale.search('Otherworkspace'), /closed|not open/i);
   await sync.reconcile(null, true);
   assert.throws(
-    () => books.search('Otherworkspace', undefined, next),
+    () => books.search('Otherworkspace', next),
     /sync-locked|case-context/,
   );
 });
@@ -511,11 +479,8 @@ test('personal searches and direct reads use current changes without scanning th
       books.lookup('playbook_title', 'Invoice Recovery', op).matches[0].id,
       saved.id,
     );
-    assert.equal(
-      books.search('QXZ-7291', undefined, op).playbooks[0].id,
-      saved.id,
-    );
-    assert.deepEqual(books.search('Invoice', undefined, op).cases, []);
+    assert.equal(books.search('QXZ-7291', op).playbooks[0].id, saved.id);
+    assert.deepEqual(books.search('Invoice', op).cases, []);
     assert.equal(cases.read(id, op).title, 'Invoice retry');
     assert.equal(books.read(saved.id, op).id, saved.id);
   } finally {
@@ -538,7 +503,7 @@ test('personal searches and direct reads use current changes without scanning th
     op,
   );
   resolve.confirm(draft.id, draft.version, op);
-  assert.equal(books.search('Originalword', undefined, op).cases[0].id, id);
+  assert.equal(books.search('Originalword', op).cases[0].id, id);
   const edit = await cases.edit(
     id,
     entryId,
@@ -546,13 +511,13 @@ test('personal searches and direct reads use current changes without scanning th
     op,
     version,
   );
-  assert.deepEqual(books.search('Originalword', undefined, op).cases, []);
-  assert.equal(books.search('Updatedword', undefined, op).cases[0].id, id);
+  assert.deepEqual(books.search('Originalword', op).cases, []);
+  assert.equal(books.search('Updatedword', op).cases[0].id, id);
   cases.undo(id, edit.changeId, op);
-  assert.deepEqual(books.search('Updatedword', undefined, op).cases, []);
-  assert.equal(books.search('Originalword', undefined, op).cases[0].id, id);
+  assert.deepEqual(books.search('Updatedword', op).cases, []);
+  assert.equal(books.search('Originalword', op).cases[0].id, id);
   resolve.reopen(id, op);
-  assert.deepEqual(books.search('Originalword', undefined, op).cases, []);
+  assert.deepEqual(books.search('Originalword', op).cases, []);
   assert.equal(
     books.lookup('case_number', String(number), op).matches[0].id,
     id,
@@ -564,17 +529,11 @@ test('personal searches and direct reads use current changes without scanning th
     { title: 'Invoice Guide', markdown: 'Newword' },
     op,
   );
-  assert.equal(
-    books.search('QXZ-7291', undefined, op).playbooks[0].id,
-    saved.id,
-  );
+  assert.equal(books.search('QXZ-7291', op).playbooks[0].id, saved.id);
   assert.equal(books.management(op)[0].draftTitle, 'Invoice Guide');
   books.publish(saved.id, replacement.version, op);
-  assert.deepEqual(books.search('QXZ-7291', undefined, op).playbooks, []);
-  assert.equal(
-    books.search('Newword', undefined, op).playbooks[0].id,
-    saved.id,
-  );
+  assert.deepEqual(books.search('QXZ-7291', op).playbooks, []);
+  assert.equal(books.search('Newword', op).playbooks[0].id, saved.id);
 });
 
 test('Personal backfill resumes across accounts and restart, and failed writes leave source and dirty state intact', async (t) => {
@@ -607,10 +566,7 @@ test('Personal backfill resumes across accounts and restart, and failed writes l
       store.setResolved(id, true, '2026-11-25');
     }
   });
-  assert.throws(
-    () => books.search('Shared word', undefined, op),
-    /search-preparing/,
-  );
+  assert.throws(() => books.search('Shared word', op), /search-preparing/);
   const first = new DatabaseSync(file);
   assert.equal(
     first.prepare('SELECT count(*) AS total FROM saved_work_metadata').get()
@@ -620,21 +576,15 @@ test('Personal backfill resumes across accounts and restart, and failed writes l
   first.close();
   state.switchContext({ ...op.context, generation: 2, accountId: 'account-B' });
   await cases.activate(join(dir, 'second.db'));
-  assert.throws(
-    () => books.search('Shared word', undefined, op),
-    /case-context/,
-  );
+  assert.throws(() => books.search('Shared word', op), /case-context/);
   op = caseOperation(state.environment.context());
   await cases.prepare(op);
-  assert.deepEqual(books.search('Shared word', undefined, op).cases, []);
+  assert.deepEqual(books.search('Shared word', op).cases, []);
   state.switchContext({ ...op.context, generation: 3, accountId: 'account-A' });
   await cases.activate(file);
   op = caseOperation(state.environment.context());
   await cases.prepare(op);
-  assert.throws(
-    () => books.search('Shared word', undefined, op),
-    /search-preparing/,
-  );
+  assert.throws(() => books.search('Shared word', op), /search-preparing/);
   resumed = new DatabaseSync(file);
   assert.equal(
     resumed.prepare('SELECT count(*) AS total FROM saved_work_metadata').get()
@@ -644,7 +594,7 @@ test('Personal backfill resumes across accounts and restart, and failed writes l
   let hits;
   for (let attempt = 0; attempt < 8; attempt++) {
     try {
-      hits = books.search('Shared word', undefined, op).cases;
+      hits = books.search('Shared word', op).cases;
       break;
     } catch (error) {
       if (error.message !== 'search-preparing') throw error;
@@ -658,7 +608,7 @@ test('Personal backfill resumes across accounts and restart, and failed writes l
       store.transaction(() => {
         store.setResolved(id, false, '2026-11-26');
         assert.throws(
-          () => books.search('Shared word', undefined, op),
+          () => books.search('Shared word', op),
           /search-preparing/,
         );
         throw Error('rollback fixture');
@@ -676,10 +626,7 @@ test('Personal backfill resumes across accounts and restart, and failed writes l
   store.case = () => {
     throw Error('interrupted fixture');
   };
-  assert.throws(
-    () => books.search('Shared word', undefined, op),
-    /search-unavailable/,
-  );
+  assert.throws(() => books.search('Shared word', op), /search-unavailable/);
   assert.equal(
     resumed.prepare('SELECT count(*) AS total FROM saved_work_dirty').get()
       .total,
@@ -687,9 +634,7 @@ test('Personal backfill resumes across accounts and restart, and failed writes l
   );
   store.case = original;
   assert.ok(
-    books
-      .search('Shared word', undefined, op)
-      .cases.every((record) => record.id !== id),
+    books.search('Shared word', op).cases.every((record) => record.id !== id),
   );
   assert.equal(
     resumed.prepare('SELECT count(*) AS total FROM saved_work_dirty').get()

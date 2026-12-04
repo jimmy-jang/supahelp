@@ -27,7 +27,6 @@ export type ResolutionDraft = {
 };
 export type PlaybookSnapshot = {
   revision: number;
-  searchRevision?: number;
   playbooks: PlaybookRecord[];
   resolutions: ResolutionDraft[];
 };
@@ -82,7 +81,6 @@ export type DocumentSearch = {
 };
 export type DocumentResults = {
   runPlaybookChatAction: true | ScreenshotPreview | undefined;
-  searchDocuments: DocumentSearch;
   exportPlaybook: boolean;
   openPlaybookLink: void;
   cancelDocumentWork: void;
@@ -102,7 +100,6 @@ export type DocumentResults = {
   // Null: a locked source case with no chat, which opening never creates.
   resumeCase: string | null;
   resumePlaybook: string;
-  draftResolution: ResolutionDraft;
   confirmResolve: ResolutionDraft | undefined;
   reopenCase: void;
   draftCasePlaybook: PlaybookRecord;

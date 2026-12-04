@@ -63,22 +63,24 @@ app.whenReady().then(async () => {
           pathToFileURL(join(root, 'tests/support/zendesk-server.mjs')).href
         )
       ).zendeskFixture();
-    running = await require(join(tmpdir(), 'supahelp-case-e2e/app.cjs')).boot(
-      profile,
-      join(
-        root,
-        `out/Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar`,
-      ),
-      executable,
-      {
-        image,
-        zendeskOrigin: fixture?.origin,
-        authorize: fixture?.authorize,
-        playbookExport: join(profile, 'playbook.md'),
-        copyMarkdown: (markdown) =>
-          writeFileSync(join(profile, 'copied.md'), markdown),
-      },
-    );
+    const boot = () =>
+      require(join(tmpdir(), 'supahelp-case-e2e/app.cjs')).boot(
+        profile,
+        join(
+          root,
+          `out/Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar`,
+        ),
+        executable,
+        {
+          image,
+          zendeskOrigin: fixture?.origin,
+          authorize: fixture?.authorize,
+          playbookExport: join(profile, 'playbook.md'),
+          copyMarkdown: (markdown) =>
+            writeFileSync(join(profile, 'copied.md'), markdown),
+        },
+      );
+    running = await boot();
     const evaluate = (code) =>
       running.window.webContents
         .executeJavaScript(code, true)
@@ -189,7 +191,9 @@ app.whenReady().then(async () => {
         false,
       );
       const title = (book.draft ?? book.published).title;
-      const link = `${field}.querySelector('dl').querySelectorAll('button')`;
+      const details = `[...${field}.querySelectorAll('summary')].find(s => s.textContent.trim() === 'Details')`;
+      await evaluate(`if (!${details}.parentElement.open) ${details}.click()`);
+      const link = `${details}.parentElement.querySelectorAll('button')`;
       await wait(() =>
         evaluate(
           `[...${link}].some(b => b.textContent.includes(${JSON.stringify(title)}))`,
@@ -231,16 +235,6 @@ app.whenReady().then(async () => {
       assert.equal(p.draft, undefined);
       assert.equal((await cases())[0].status, 'done');
       await openCreatedPlaybook(p);
-      const matches = await api('searchDocuments', { text: 'invoice retry' });
-      assert.equal(matches.playbooks[0].id, p.id);
-      assert.equal(matches.cases[0].id, (await cases())[0].id);
-      assert.deepEqual(
-        await api('searchDocuments', { text: 'nomatchingword' }),
-        {
-          cases: [],
-          playbooks: [],
-        },
-      );
       const shot = await api('getPlaybookScreenshot', {
         id: p.id,
         screenshotId: (/playbook-image:([a-zA-Z0-9-]+)/.exec(
@@ -419,6 +413,16 @@ app.whenReady().then(async () => {
         );
         return reply.value;
       };
+      const sendResolutionPrompt = async (prompt) => {
+        await evaluate(`(() => {
+          const el = document.querySelector('main textarea:not([aria-label])');
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(prompt)});
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        const button = `document.querySelector('main button[aria-label="Send"]')`;
+        await wait(() => evaluate(`${button}?.disabled === false`));
+        await evaluate(`${button}.click()`);
+      };
       await send(
         'Investigate duplicate invoices caused by retrying requests after HTTP 409.',
       );
@@ -445,32 +449,72 @@ app.whenReady().then(async () => {
         chatId: resolutionChat,
       });
       await wait(async () => (await cases())[0].chatIds.length === 0);
-      await wait(() =>
-        evaluate(
-          `[...document.querySelectorAll('aside[aria-label^="Case #"] button')].some(b => b.textContent.trim() === 'Draft Resolution' && !b.disabled)`,
-        ),
-      );
-      await api('attachCase', {
-        caseId: resolutionCase,
-        chatId: resolutionChat,
-      });
-      const review = `document.querySelector('section[aria-label="Review resolution"]')`;
+      await openCase((await cases())[0].title);
+      const casePanel = `document.querySelector('aside[aria-label^="Case #"]')`;
+      await wait(() => evaluate(`!!${casePanel}`));
+      await wait(async () => (await cases())[0].chatIds.length === 1);
+      const [draftChat] = (await cases())[0].chatIds;
+      assert.notEqual(draftChat, resolutionChat);
+      const review = `document.querySelector('main section[aria-label="Resolution draft"]')`;
       const resolutionButton = (label) =>
         evaluate(
           `[...${review}.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`,
         );
-      await send('Can you resolve this case?', resolutionChat);
-      await wait(() => evaluate(`!!${review}`));
+      assert.equal(
+        await evaluate(
+          `[...${casePanel}.querySelectorAll('button')].some(b => b.textContent.trim() === 'Draft Resolution')`,
+        ),
+        false,
+      );
+      running.window.setSize(1200, 900);
+      await wait(() => evaluate(`matchMedia('(max-width: 1279px)').matches`));
+      await evaluate(
+        `${casePanel}.querySelector('button[aria-label="Close"]').click()`,
+      );
+      await wait(() => evaluate(`!${casePanel}`));
+      const draftPrompt =
+        'Draft a resolution for this case and show it for my review.';
+      await sendResolutionPrompt(draftPrompt);
+      await wait(() =>
+        evaluate(
+          `${review}?.innerText.includes('Confirm Resolve') || !!document.querySelector('dialog[open]')`,
+        ),
+      );
+      assert.equal(
+        await evaluate(`!!document.querySelector('dialog[open]')`),
+        false,
+      );
+      assert.ok(await evaluate(`${review}.innerText.includes('retry guard')`));
+      assert.ok(
+        await evaluate(
+          `!document.querySelector('main textarea:not([aria-label])').closest('[inert]')`,
+        ),
+      );
       const original = (await snapshot()).resolutions[0];
       assert.equal((await cases())[0].status, 'new');
-      await resolutionButton('Cancel');
-      await wait(() => evaluate(`!${review}`));
-      assert.equal((await snapshot()).resolutions[0].id, original.id);
-      await send('Can you resolve this case?', resolutionChat);
-      await wait(() => evaluate(`!!${review}`));
-      await send(
+      await resolutionButton('Decide later');
+      await wait(() =>
+        evaluate(`${review}?.innerText.includes('Review draft')`),
+      );
+      assert.deepEqual((await snapshot()).resolutions[0], original);
+      await running.close();
+      running = await boot();
+      await openCase((await cases())[0].title);
+      await wait(() =>
+        evaluate(`${review}?.innerText.includes('Review draft')`),
+      );
+      await resolutionButton('Review draft');
+      await wait(() =>
+        evaluate(`${review}?.innerText.includes('retry guard')`),
+      );
+      await resolutionButton('Decide later');
+      await sendResolutionPrompt('Can you resolve this case?');
+      await wait(() =>
+        evaluate(`${review}?.innerText.includes('Confirm Resolve')`),
+      );
+      await resolutionButton('Decide later');
+      await sendResolutionPrompt(
         'Revise the resolution to mention testing three retries',
-        resolutionChat,
       );
       await wait(() =>
         evaluate(`${review}?.textContent.includes('tested three retries')`),
@@ -480,14 +524,22 @@ app.whenReady().then(async () => {
       assert.equal(revised.version, original.version + 1);
       await resolutionButton('Confirm Resolve');
       await wait(async () => (await cases())[0].status === 'done');
-      assert.equal(
-        (await cases())[0].entries.filter((e) => e.section === 'resolution')
-          .length,
-        1,
+      assert.deepEqual(
+        (await cases())[0].entries
+          .filter((e) => e.section === 'resolution')
+          .map((e) => e.text),
+        ['Added a retry guard and tested three retries.'],
       );
       assert.equal((await snapshot()).resolutions[0].committed, true);
+      running.window.setSize(1440, 1000);
+      await openCase((await cases())[0].title);
+      await wait(() =>
+        evaluate(
+          `${casePanel}?.textContent.includes('Added a retry guard and tested three retries.')`,
+        ),
+      );
       console.log(
-        'PASS: case chat drafts, cancels, reopens review, revises and confirms the same saved resolution.',
+        'PASS: inline resolution review can be deferred, reopened after reload, revised and confirmed from the case chat.',
       );
       if (process.argv.includes('--resolution-chat')) {
         await running.close();
@@ -507,17 +559,13 @@ app.whenReady().then(async () => {
       await evaluate(
         `[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Ticket #123 needs investigation')).click()`,
       );
-      await wait(() =>
-        evaluate(
-          `!!document.querySelector('[aria-label="Resolve and Playbooks"]')`,
-        ),
-      );
+      await wait(() => evaluate(`!!${casePanel}`));
       await evaluate(
         `document.querySelector('button[title="Look up status"]').click()`,
       );
       await click('Ready to resolve');
       await wait(async () => (await cases())[0].status === 'ready');
-      await click('Draft Resolution');
+      await sendResolutionPrompt(draftPrompt);
       await wait(async () => (await snapshot()).resolutions.length === 1);
       await wait(async () => (await caseDraft('Ticket #123')).every(Boolean));
       await sidebarShot('case-draft');
@@ -528,15 +576,7 @@ app.whenReady().then(async () => {
       // Masking is pattern-only: names stay; emails and secrets are masked.
       assert.ok(draft.text.includes('Alex Example'));
       assert.equal((await cases())[0].status, 'ready');
-      await wait(() =>
-        evaluate(`!!document.querySelector('[aria-label="Resolution draft"]')`),
-      );
-      await setText(
-        'Resolution draft',
-        'A retry guard fixed duplicate invoice requests.',
-      );
-      await click('Save Resolution draft');
-      await wait(async () => (await snapshot()).resolutions[0].version === 2);
+      await wait(() => evaluate(`!!${review}`));
       await wait(() =>
         evaluate(
           "![...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Confirm Resolve').disabled",
@@ -864,9 +904,6 @@ app.whenReady().then(async () => {
         [...nativeImage.createFromPath(image).toBitmap().subarray(0, 4)],
         [255, 255, 255, 255],
       );
-      const matches = await api('searchDocuments', { text: 'invoice retry' });
-      assert.equal(matches.playbooks[0].id, p.id);
-      assert.equal(matches.cases[0].id, caseId);
       assert.equal((await cases())[0].playbookId, undefined);
       const transcript = async () =>
         (await evaluate('window.supahelp.getChats()')).value.chats
@@ -882,37 +919,7 @@ app.whenReady().then(async () => {
         await transcript(),
         `Related saved work: ${p.published.title}`,
       );
-      await evaluate(
-        `[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Ticket #123 needs investigation')).click()`,
-      );
-      await wait(() =>
-        evaluate(
-          `!!document.querySelector('input[type="search"][placeholder="Match this case, or type keywords…"]')`,
-        ),
-      );
-      await evaluate(
-        `(()=>{const el=document.querySelector('input[type="search"][placeholder="Match this case, or type keywords…"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'invoice retry');el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
-      );
-      await wait(() =>
-        evaluate(
-          `document.body.textContent.includes('Suggested Playbooks') && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Attach Playbook')`,
-        ),
-      );
-      await click('Attach Playbook');
-      await wait(async () =>
-        (await evaluate('window.supahelp.getChats()')).value.chats
-          .find((c) => c.id === chatId)
-          .playbookIds?.includes(p.id),
-      );
-      assert.equal((await cases())[0].playbookId, undefined);
-      await evaluate(
-        `(()=>{const el=document.querySelector('input[type="search"][placeholder="Match this case, or type keywords…"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'nomatchingword');el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
-      );
-      await wait(() =>
-        evaluate(
-          `document.body.textContent.includes('No matching published Playbooks.') && document.body.textContent.includes('No matching resolved cases.')`,
-        ),
-      );
+      await api('setChatPlaybooks', { chatId, playbookIds: [p.id] });
       await send('Read Playbook', chatId);
       assert.ok(
         (await evaluate('window.supahelp.getChats()')).value.chats
@@ -943,7 +950,7 @@ app.whenReady().then(async () => {
       assert.equal(action.arguments.ticket_id, 123);
       assert.equal(
         action.arguments.body,
-        'What fixed it\n\nA retry guard fixed duplicate invoice requests.',
+        'What fixed it\n\nAlex Example confirmed a retry guard fixed duplicate invoice requests.',
       );
       await evaluate(
         `window.supahelp.decideZendeskAction(${JSON.stringify(action.id)},'approve')`,

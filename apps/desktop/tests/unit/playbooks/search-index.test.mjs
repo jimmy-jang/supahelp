@@ -57,7 +57,6 @@ test('FTS5 ranks descriptions and titles, with independent limits and rare body 
     cases: [],
     playbooks: [],
   });
-  assert.ok(index.search('409', { excludeCaseId: 'code' }).cases.length === 0);
 });
 
 test('exact references use separate identities and include open cases and published title duplicates', (t) => {

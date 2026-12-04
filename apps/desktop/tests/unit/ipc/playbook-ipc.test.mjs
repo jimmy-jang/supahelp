@@ -86,26 +86,10 @@ test('document IPC rejects hostile senders/fields and resumes a retained case wi
   });
   const call = (name, input, e = event) => handlers.get(name)(e, input),
     context = state.environment.context();
-  assert.deepEqual(
-    (await call('playbooks:search', { context, text: '' })).value,
-    { cases: [], playbooks: [] },
-  );
-  for (const input of [
-    { context, text: 42 },
-    { context, text: 'x'.repeat(2001) },
-    { context, text: 'Case', ownerId: 'other' },
-    { context: { ...context, generation: 99 }, text: 'Case' },
-  ])
-    assert.equal((await call('playbooks:search', input)).ok, false);
   assert.equal(
-    (
-      await call(
-        'playbooks:search',
-        { context, text: 'Case' },
-        { ...event, senderFrame: {} },
-      )
-    ).ok,
+    handlers.has('cases:draftResolution'),
     false,
+    'the renderer has no direct resolution-draft operation',
   );
   assert.equal(
     (await call('playbooks:list', { context }, { ...event, senderFrame: {} }))
@@ -199,57 +183,20 @@ test('document IPC rejects hostile senders/fields and resumes a retained case wi
   reopened.close();
   assert.equal((await call('chat:attachCase', detach)).ok, true);
   assert.equal(cases.caseForChat(resumed.value), id);
-  const original = await cases.edit(
+  const resolution = await resolve.save(
     id,
+    'resolution-fixture',
+    'Fixed with the retry guard.',
     undefined,
-    { section: 'summary', kind: 'text', text: 'HTTP 409 after 30 seconds' },
     caseOperation(),
   );
-  const correction = await cases.edit(
-    id,
-    original.entryId,
-    { section: 'summary', kind: 'text', text: 'Incorrect 45 seconds' },
-    caseOperation(),
-    original.version,
-  );
-  cases.undo(id, correction.changeId, caseOperation());
-  models.draftDocument = async (kind, data) => {
-    assert.equal(kind, 'resolution');
-    assert.equal(Object.hasOwn(data.case, 'changes'), false);
-    assert.equal(data.case.entries[0].text, 'HTTP 409 after 30 seconds');
-    assert.ok(!JSON.stringify(data).includes('45 seconds'));
-    return { resolution: 'Current facts only' };
-  };
-  const resolution = await call('cases:draftResolution', {
-    context,
-    caseId: id,
-    requestId: 'current-facts-regression',
-  });
-  assert.equal(resolution.ok, true, resolution.error);
-  models.draftDocument = async () => ({ notes: 'wrong shape' });
-  const unreadable = await call('cases:draftResolution', {
-    context,
-    caseId: id,
-    chatId: resumed.value,
-    requestId: 'unreadable-draft',
-  });
-  assert.equal(unreadable.ok, false);
-  assert.match(unreadable.error, /could not read/);
-  models.draftDocument = async () => ({ resolution: 'Extra ok', notes: 'x' });
-  const extra = await call('cases:draftResolution', {
-    context,
-    caseId: id,
-    chatId: resumed.value,
-    requestId: 'extra-field-draft',
-  });
-  assert.equal(extra.ok, true, extra.error);
-  resolve.confirm(extra.value.id, extra.value.version, caseOperation());
+  resolve.confirm(resolution.id, resolution.version, caseOperation());
   let playbookDrafts = 0;
   models.draftDocument = async () => {
     playbookDrafts++;
     return { title: 'Case procedure', markdown: 'Use the retry guard.' };
   };
-  const draftInput = { context, id: extra.value.id };
+  const draftInput = { context, id: resolution.id };
   const concurrent = await Promise.all([
     call('cases:draftPlaybook', draftInput),
     call('cases:draftPlaybook', draftInput),

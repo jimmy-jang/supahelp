@@ -8,7 +8,6 @@ import type {
   PlaybookSnapshot,
 } from '../../../contracts/playbooks';
 import type { CaseOperation, CaseService } from '../cases/service';
-import { caseSearchText } from './search.ts';
 import { lookupCaseNumber, type LookupKind } from './search-index.ts';
 import type { PlaybookStore } from './store';
 
@@ -52,7 +51,6 @@ export class PlaybookService {
         revision: this.revision,
         playbooks: this.list(op),
         resolutions: this.cases.team!.sync.resolutionDrafts(),
-        searchRevision: this.cases.team!.sync.searchRevision(),
       };
     return {
       revision: this.revision,
@@ -76,7 +74,6 @@ export class PlaybookService {
       revision: this.revision,
       playbooks: this.cases.team?.sync.books() ?? [],
       resolutions: this.cases.team?.sync.resolutionDrafts() ?? [],
-      searchRevision: this.cases.team?.sync.searchRevision(),
     });
   }
   read(id: string, op: CaseOperation) {
@@ -123,19 +120,10 @@ export class PlaybookService {
     this.guard(op);
     return { matches: matches.slice(0, 10), overflow: matches.length > 10 };
   }
-  search(text: unknown, caseId: unknown, op: CaseOperation) {
+  search(query: string, op: CaseOperation) {
     this.guard(op);
-    if (text !== undefined && (typeof text !== 'string' || text.length > 2000))
-      throw Error('invalid-entry');
-    const source =
-      caseId === undefined
-        ? undefined
-        : this.cases.read(documentId(caseId), op);
-    const query =
-      (text as string | undefined) ?? (source ? caseSearchText(source) : '');
-    const result = this.searchIndex(op).search(query, {
-      excludeCaseId: source?.id,
-    });
+    if (query.length > 2000) throw Error('invalid-entry');
+    const result = this.searchIndex(op).search(query);
     this.guard(op);
     return result;
   }

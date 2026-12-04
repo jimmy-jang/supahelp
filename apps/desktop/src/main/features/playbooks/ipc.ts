@@ -1,4 +1,3 @@
-import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { composerState, latestRunChat } from '../../../contracts/cases.ts';
 import { documentId } from '../../../contracts/document-id.ts';
 import type { BrowserWindow, IpcMain } from 'electron';
@@ -129,63 +128,14 @@ export function registerPlaybooksIpc(
           );
         await recovered;
         books.guard(op);
-        const teamSearch =
-          channel === 'playbooks:search' && a.context.context.kind === 'team'
-            ? cases.team!.sync
-            : undefined;
-        let result: unknown;
-        for (;;) {
-          books.guard(op);
-          const revision = teamSearch?.searchRevision();
-          try {
-            result = await run(a, op);
-            books.guard(op);
-            if (teamSearch && revision !== teamSearch.searchRevision())
-              throw Error('case-changed');
-            break;
-          } catch (error) {
-            if (
-              channel !== 'playbooks:search' ||
-              !(error instanceof Error) ||
-              error.message !== 'search-preparing'
-            )
-              throw error;
-            await yieldToEventLoop(undefined, { signal: op.signal });
-          }
-        }
+        const result = await run(a, op);
+        books.guard(op);
         return { ok: true, value: result };
       } catch (error) {
         return { ok: false, error: publicCaseError(error) };
       }
     });
-  const selected = async (a: DocumentRequest, op: CaseOperation) => {
-    const chat = a.chatId
-      ? chats.snapshot().chats.find((c) => c.id === a.chatId)
-      : undefined;
-    if (a.chatId && (!chat || cases.caseForChat(chat.id) !== a.caseId))
-      throw Error('unknown-chat');
-    if (chat && chat.status !== 'idle') throw Error('case-turn-ended');
-    const selection =
-      chat?.options?.selection ?? (await models.settings()).selected;
-    return {
-      ...op,
-      selection,
-      guard: () => {
-        if (chat && cases.caseForChat(chat.id) !== a.caseId)
-          throw Error('case-context');
-        if (
-          chat &&
-          chats.snapshot().chats.find((c) => c.id === chat.id)?.status !==
-            'idle'
-        )
-          throw Error('case-turn-ended');
-      },
-    };
-  };
   handle('playbooks:list', [], (_a, op) => books.snapshot(op));
-  handle('playbooks:search', ['text', 'caseId'], (a, op) =>
-    books.search(a.text, a.caseId, op),
-  );
   handle('playbooks:openLink', ['text'], async (a) => {
     const url = typeof a.text === 'string' && safePlaybookLink(a.text);
     if (!url || !files) throw Error('invalid-entry');
@@ -493,53 +443,6 @@ export function registerPlaybooksIpc(
     return chatId;
   });
   handle(
-    'cases:draftResolution',
-    ['caseId', 'chatId', 'requestId', 'id', 'version', 'text', 'playbookId'],
-    async (a, op) => {
-      const current = await selected(a, op),
-        c = cases.read(a.caseId!, current);
-      if (!resolve.canResolve(c, current)) throw Error('resolve-owner');
-      if (c.status === 'done') throw Error('case-resolved');
-      const existing = resolve.latest(c.id, current);
-      const generated = a.text === undefined;
-      const id = documentId(
-        a.id ?? (generated ? existing?.id : undefined) ?? a.requestId,
-      );
-      const version =
-        a.version ?? (generated ? existing?.version : undefined) ?? 0;
-      let text = a.text;
-      if (text === undefined) {
-        const { changes: _changes, ...currentCase } = c;
-        const chat = chats
-          .snapshot()
-          .chats.find((chat) => chat.id === a.chatId);
-        const result = (await models.draftDocument(
-          'resolution',
-          {
-            case: currentCase,
-            chat: chat?.messages.filter((m) => m.role !== 'case'),
-          },
-          current.selection!,
-          current.signal,
-        )) as { resolution?: unknown };
-        if (typeof result?.resolution !== 'string')
-          throw rejectedDraft('resolution', result);
-        text = result.resolution;
-      }
-      if (JSON.stringify(cases.read(c.id, current)) !== JSON.stringify(c))
-        throw Error('case-changed');
-      return resolve.save(
-        c.id,
-        id,
-        text,
-        generated ? existing?.playbookId : a.playbookId,
-        current,
-        version,
-        generated,
-      );
-    },
-  );
-  handle(
     'cases:confirmResolve',
     ['id', 'version', 'chatId', 'cancel'],
     async (a, op) => {
@@ -596,7 +499,6 @@ export function registerPlaybooksIpc(
     if (p?.draft) throw Error('existing-draft');
     const selection = (await models.settings()).selected;
     const reply = (await models.draftDocument(
-      'playbook',
       { resolution: r.text, published: p?.published },
       selection,
       op.signal,

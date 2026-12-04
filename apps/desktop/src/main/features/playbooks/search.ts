@@ -1,4 +1,3 @@
-import type { CaseRecord } from '../../../contracts/cases';
 import type { DocumentMatch } from '../../../contracts/playbooks';
 
 const stop = new Set(
@@ -14,15 +13,6 @@ export function words(text: string) {
       .match(/[\p{L}\p{N}]+/gu) ?? []
   );
 }
-export function caseSearchText(c: CaseRecord) {
-  return [
-    c.title,
-    ...c.entries
-      .filter((e) => ['summary', 'problem', 'reproduction'].includes(e.section))
-      .map((e) => e.text),
-  ].join('\n');
-}
-
 export function searchTerms(text: string) {
   return [
     ...new Set(words(text.slice(0, 2000)).filter((term) => !stop.has(term))),

@@ -340,10 +340,7 @@ export class SearchIndex {
     });
   }
 
-  search(
-    query: string,
-    { excludeCaseId }: { excludeCaseId?: string } = {},
-  ): DocumentSearch {
+  search(query: string): DocumentSearch {
     const terms = searchTerms(query);
     if (!terms.length) return { cases: [], playbooks: [] };
     const match = terms.map((term) => `"${term}"`).join(' OR ');
@@ -364,17 +361,16 @@ export class SearchIndex {
         SELECT m.id, json_extract(m.value,'$.title') AS title, m.number,
           m.updated_at AS updatedAt, f.source
         FROM ${this.textTable} f JOIN saved_work_metadata m ON m.rowid=f.rowid
-        WHERE m.kind=? AND m.id<>?
+        WHERE m.kind=?
       `;
-      const excluded = kind === 'case' ? (excludeCaseId ?? '') : '';
       const rows = (
         this.fts
           ? this.db
               .prepare(
                 `${sql} AND saved_work_fts MATCH ? ORDER BY bm25(saved_work_fts,4,2,1), m.updated_at DESC, m.id LIMIT 5`,
               )
-              .all(kind, excluded, match)
-          : this.db.prepare(sql).all(kind, excluded)
+              .all(kind, match)
+          : this.db.prepare(sql).all(kind)
       ) as (TextRow & { number: number | null })[];
       const documents = rows.map(
         ({ id, title, number, updatedAt, source }) => ({
