@@ -22,7 +22,8 @@ const read = {
 };
 const label = readLabel(read, 'Stripe');
 
-async function setup(t) {
+async function setup(t, own = read) {
+  const ownLabel = own === read ? label : readLabel(own, 'Stripe');
   const { environment } = caseEnvironment();
   const cases = new CaseService(
     new CaseStore(':memory:'),
@@ -35,8 +36,14 @@ async function setup(t) {
     { id: 'chat-1', title: 'Refund', messages: [] },
     op(),
   );
-  const agent = caseAgent(cases, 'chat-1', op(), undefined, undefined, (ev) =>
-    ev === read.id ? { label } : undefined,
+  const agent = caseAgent(
+    cases,
+    'chat-1',
+    op(),
+    undefined,
+    undefined,
+    (ev) => (ev === read.id ? { label: ownLabel } : undefined),
+    (value) => value === ownLabel,
   );
   const add = async (pill, detail) => {
     const result = await agent.call('add_entry', {
@@ -156,4 +163,70 @@ test('model update with a typed reference becomes Guess', async (t) => {
   });
   const after = cases.read(id, op()).entries.find((e) => e.id === entry.id);
   assert.equal(after.pill, 'Guess');
+});
+
+const stored = async (s, detail) => {
+  const { entryId } = await s.cases.edit(
+    s.id,
+    undefined,
+    {
+      section: 'findings',
+      kind: 'item',
+      text: 'Two charges',
+      pill: 'Confirmed',
+      detail,
+    },
+    s.op(),
+  );
+  return s.cases.read(s.id, s.op()).entries.find((e) => e.id === entryId);
+};
+for (const [name, detail] of [
+  ['person-typed reference', 'Stripe ch_123'],
+  [
+    'Read: label from another chat',
+    'Read: Stripe retrieve_charge ch_999 at 2026-12-06T00:00:00.000Z',
+  ],
+])
+  test(`model rewrite of a ${name} finding becomes Guess`, async (t) => {
+    const s = await setup(t);
+    const entry = await stored(s, detail);
+    assert.equal(entry.pill, 'Confirmed');
+    const result = await s.agent.call('update_entry', {
+      entryId: entry.id,
+      version: entry.version,
+      value: {
+        section: 'findings',
+        kind: 'item',
+        text: 'Rewritten',
+        pill: 'Confirmed',
+        detail,
+      },
+    });
+    assert.equal(result.isError, undefined, result.content[0].text);
+    const after = s.cases
+      .read(s.id, s.op())
+      .entries.find((e) => e.id === entry.id);
+    assert.equal(after.pill, 'Guess');
+  });
+
+for (const record of [
+  '[EMAIL]',
+  'Refund for double charge',
+  'ch_' + 'a'.repeat(107),
+  'José',
+])
+  test(`read with record ${record.slice(0, 20)} keeps a valid label`, async (t) => {
+    const odd = { ...read, record };
+    const value = readLabel(odd, 'Stripe');
+    assert.equal(caseEvidence(value), value);
+    assert.ok(!value.includes(record));
+    const s = await setup(t, odd);
+    const entry = await s.add('Confirmed', 'ev_00000001');
+    assert.equal(entry.pill, 'Confirmed');
+    assert.equal(entry.detail, value);
+  });
+
+test('long tool names pass', () => {
+  const value = readLabel({ ...read, tool: 'a'.repeat(120) }, 'Stripe');
+  assert.equal(caseEvidence(value), value);
 });

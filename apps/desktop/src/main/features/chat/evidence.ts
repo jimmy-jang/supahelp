@@ -56,7 +56,12 @@ export function evidenceRecord(
 }
 
 export function readLabel(read: EvidenceRead, connectorName: string): string {
-  return `Read: ${connectorName} ${read.tool}${read.record ? ' ' + read.record : ''} at ${read.checkedAt}`;
+  // A record caseEvidence would refuse is left out, so the label stays valid.
+  const record =
+    read.record && /^[\w:#./@-]{1,100}$/.test(read.record)
+      ? ' ' + read.record
+      : '';
+  return `Read: ${connectorName} ${read.tool}${record} at ${read.checkedAt}`;
 }
 
 // `start` runs before the call and returns the turn's work, or nothing to skip.

@@ -10,6 +10,7 @@ import type {
   ModelSelection,
   ModelsSettings,
   ProviderId,
+  EvidenceRead,
 } from '../../../contracts/chat';
 import type { ClaudeCode } from '../../integrations/claude-code';
 import type { Codex } from '../../integrations/codex';
@@ -576,6 +577,19 @@ export class ChatModels {
             ['linear', 'Linear'],
             ['zendesk', 'Zendesk'],
           ]);
+          const named = (name?: string) =>
+            name && /^[A-Za-z][\w .-]{0,30}$/.test(name) ? name : undefined;
+          const labelOf = (read: EvidenceRead) =>
+            readLabel(
+              read,
+              named(names.get(read.connector)) ??
+                named(
+                  read.connector[0].toUpperCase() + read.connector.slice(1),
+                ) ??
+                'Connector',
+            );
+          // Runs cite reads too, so use the run-capable work handle.
+          const reads = () => this.work?.chats.chatWork(chatId).reads ?? [];
           if (cases && originContext && currentTurn) {
             const resolution = run ? undefined : this.resolution;
             const agent = caseAgent(
@@ -601,23 +615,11 @@ export class ChatModels {
                   resolution.chats.offerResolutionReview(chatId, draft),
               },
               run,
-              // Runs cite reads too, so use the run-capable work handle.
               (id) => {
-                const read = this.work?.chats
-                  .chatWork(chatId)
-                  .reads?.find((item) => item.id === id);
-                if (!read) return undefined;
-                const name = names.get(read.connector);
-                return {
-                  label: readLabel(
-                    read,
-                    name && /^[A-Za-z][\w .-]{0,30}$/.test(name)
-                      ? name
-                      : read.connector[0].toUpperCase() +
-                          read.connector.slice(1),
-                  ),
-                };
+                const read = reads().find((item) => item.id === id);
+                return read && { label: labelOf(read) };
               },
+              (label) => reads().some((read) => labelOf(read) === label),
             );
             if (agent)
               connections.push(

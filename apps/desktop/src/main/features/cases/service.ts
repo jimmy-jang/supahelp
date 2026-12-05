@@ -208,7 +208,7 @@ export function caseEvidence(input?: string): string | undefined {
       value,
     ) ||
     // A recorded read's label (`readLabel` in chat/evidence.ts).
-    /^Read: [A-Za-z][\w .-]{0,30} [A-Za-z0-9_.-]{1,80}(?: [\w:#./@-]{1,100})? at \d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(
+    /^Read: [A-Za-z][\w .-]{0,30} [A-Za-z0-9_.-]{1,120}(?: [\w:#./@-]{1,100})? at \d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(
       value,
     )
   )

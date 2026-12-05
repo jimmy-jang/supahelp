@@ -214,6 +214,8 @@ export function caseAgent(
   },
   // Resolves an evidence ID from a read recorded in this chat or run.
   evidence?: (id: string) => { label: string } | undefined,
+  // Whether a label is that of a read recorded in this chat or run.
+  ownLabel?: (label: string) => boolean,
 ): AgentTools | undefined {
   let target = cases.caseForChat(chatId);
   const team = op.context.context.kind === 'team';
@@ -243,8 +245,8 @@ export function caseAgent(
       op.committed?.(update);
     },
   };
-  // Model findings are Confirmed or Ruled out only on a recorded read, or on
-  // the evidence the entry already carries (`stored`), else Guess.
+  // Model findings are Confirmed or Ruled out only on a read recorded in this
+  // chat, cited by ID or already stored on the entry (`stored`), else Guess.
   const cited = <T>(
     value: T,
     stored?: { pill?: string | null; detail?: string | null },
@@ -254,7 +256,7 @@ export function caseAgent(
     if (
       entry.section !== 'findings' ||
       typeof entry.pill !== 'string' ||
-      !/^\s*(Confirmed|Ruled out)\s*$/.test(entry.pill)
+      !/^(Confirmed|Ruled out)$/.test(entry.pill)
     )
       return value;
     const id =
@@ -266,7 +268,8 @@ export function caseAgent(
     if (
       stored?.detail &&
       stored.pill === entry.pill &&
-      stored.detail === entry.detail
+      stored.detail === entry.detail &&
+      ownLabel?.(stored.detail)
     )
       return value;
     const { detail, ...rest } = entry;
