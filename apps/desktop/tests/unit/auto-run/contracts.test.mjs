@@ -206,6 +206,8 @@ test('checkedDecision limits', () => {
     { options: [{ ...a, id: 'Bad Id' }, b] },
     { conclusion: 'x'.repeat(501) },
     { evidence: Array(11).fill('e') },
+    { evidence: ['x'.repeat(301)] },
+    { options: [a, { ...b, id: 'refund' }] },
     {
       options: [{ ...a, action: { ...a.action, draftVersion: 0 } }, b],
     },
@@ -216,6 +218,11 @@ test('checkedDecision limits', () => {
       () => checkedDecision({ ...DECISION, ...change }),
       /invalid-input/,
     );
+});
+
+test('checkedDecision allows 300-character evidence', () => {
+  const decision = { ...DECISION, evidence: ['x'.repeat(300)] };
+  assert.deepEqual(checkedDecision(decision), decision);
 });
 
 test('checkedHandoff keeps a valid decision', () => {

@@ -167,7 +167,8 @@ export function checkedDecision(input) {
   const options = list(value.options, 4, checkedOption);
   if (
     options.length < 2 ||
-    options.filter((option) => option.recommended).length !== 1
+    options.filter((option) => option.recommended).length !== 1 ||
+    new Set(options.map((option) => option.id)).size !== options.length
   )
     fail();
   return {
@@ -180,7 +181,7 @@ export function checkedDecision(input) {
     confidence: ['high', 'medium', 'low'].includes(value.confidence)
       ? value.confidence
       : fail(),
-    evidence: list(value.evidence, 10, (item) => text(item, 200)),
+    evidence: list(value.evidence, 10, (item) => text(item, 300)),
     notChecked: list(value.notChecked, 10, (item) => text(item, 300)),
     options,
     ...(outcome === undefined ? {} : { outcome: checkedOutcome(outcome) }),
