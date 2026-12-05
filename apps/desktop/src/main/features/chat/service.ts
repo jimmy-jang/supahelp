@@ -2,7 +2,11 @@ import { connectorDraftTextField } from '../../../contracts/connector-draft.ts';
 import type { CaseOperation, CaseService } from '../cases/service';
 import type { PlaybookService } from '../playbooks/service';
 import { randomUUID } from 'node:crypto';
-import type { Handoff } from '../../../contracts/auto-run';
+import type {
+  Decision,
+  DecisionOutcome,
+  Handoff,
+} from '../../../contracts/auto-run';
 import type { CaseUpdate } from '../../../contracts/cases';
 import type { PlaybookChatAction } from '../../../contracts/playbooks';
 import type {
@@ -127,6 +131,8 @@ const errors: Record<string, string> = {
     'Check the existing action receipt before requesting another review.',
   'reply-draft-changed':
     'This draft changed. Review the latest version and try again.',
+  'decision-changed':
+    'This decision was already answered or replaced. Review the latest one.',
   'codex-failure':
     'OpenAI could not finish this reply. Check your connection, balance and usage limits, then start a new chat.',
   'codex-limit':
@@ -324,12 +330,7 @@ export class ChatService {
         !chat.clarification.options.includes(input.text))
     )
       throw Error('This question has already been answered.');
-    // A person writing takes the chat back from Auto run: its next session
-    // gets the normal tools and approvals.
-    if (readOnlyChats.delete(id)) {
-      this.sessions.get(id)?.close();
-      this.sessions.delete(id);
-    }
+    this.takeBack(id);
     const options = input.options ?? chat.options;
     let session = this.sessions.get(id);
     const text = input.text.trim() ? input.text : '';
@@ -574,6 +575,67 @@ export class ChatService {
 
   decision(chatId: string) {
     return this.chats.get(chatId)?.decision;
+  }
+
+  /**
+   * A person takes the chat back from Auto run: its next session gets the
+   * normal tools and approvals.
+   */
+  takeBack(chatId: string) {
+    if (readOnlyChats.delete(chatId)) {
+      this.sessions.get(chatId)?.close();
+      this.sessions.delete(chatId);
+    }
+  }
+
+  /**
+   * Records a person's answer, once. Every check runs before the outcome is
+   * stored, and nothing awaits in between: a second answer finds it.
+   */
+  decide(
+    chatId: string,
+    decisionId: string,
+    outcome: Omit<DecisionOutcome, 'at' | 'hadToDig'>,
+  ): Decision {
+    const chat = this.chats.get(chatId);
+    const decision = chat?.decision;
+    if (!chat || !decision || decision.id !== decisionId || decision.outcome)
+      throw Error('decision-changed');
+    const option =
+      outcome.kind === 'declined'
+        ? undefined
+        : decision.options.find((item) => item.id === outcome.optionId);
+    if (
+      outcome.kind !== 'declined' &&
+      (!option || (outcome.kind === 'accepted') !== !!option.recommended)
+    )
+      throw Error('decision-changed');
+    const action = option?.action;
+    const draft = chat.connectorDraft;
+    // Only the exact draft the decision was made on.
+    if (
+      action &&
+      (this.turns.has(chatId) ||
+        draft?.version !== action.draftVersion ||
+        draft.connection !== action.connection ||
+        draft.operation !== action.operation)
+    )
+      throw Error('reply-draft-changed');
+    if (this.turns.has(chatId)) throw Error('reply-running');
+    decision.outcome = { ...outcome, at: new Date().toISOString() };
+    this.publish(chat);
+    return structuredClone(decision);
+  }
+
+  /** Marks an answered decision as one the person had to dig into. */
+  markDug(chatId: string, decisionId: string): Decision {
+    const chat = this.chats.get(chatId);
+    const decision = chat?.decision;
+    if (!chat || decision?.id !== decisionId || !decision.outcome)
+      throw Error('decision-changed');
+    decision.outcome.hadToDig = true;
+    this.publish(chat);
+    return structuredClone(decision);
   }
 
   stop(id: string) {

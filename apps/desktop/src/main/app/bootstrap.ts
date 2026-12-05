@@ -1049,6 +1049,23 @@ export async function startApplication() {
     ipcMain: featureIpc,
     removalBlocked: (chatId) => hasUnsettledActions([chatId]),
     sent: (chatId) => cases.chatSent(chatId),
+    decided: async (chatId, decision) => {
+      try {
+        const caseId = cases.caseForChat(chatId);
+        if (caseId && decision.outcome)
+          await cases.setDecisionOutcome(
+            caseId,
+            decision.id,
+            decision.outcome,
+            {
+              context: cases.context(),
+              signal: cases.operationSignal(),
+            },
+          );
+      } catch {
+        // The chat keeps the outcome; a team case has none until R18.
+      }
+    },
     resources,
     choosePaths: async (kind) => {
       if (!window) return [];

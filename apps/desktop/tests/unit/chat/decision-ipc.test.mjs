@@ -1,0 +1,391 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { registerChatIpc } from '../../../src/main/features/chat/ipc.ts';
+import {
+  ChatService,
+  publicChatError,
+} from '../../../src/main/features/chat/service.ts';
+import { readOnlyChats } from '../../../src/main/features/connections/actions.ts';
+import { CaseStore } from '../../../src/main/features/cases/store.ts';
+import { CaseService } from '../../../src/main/features/cases/service.ts';
+import {
+  caseEnvironment,
+  caseOperation,
+} from '../../support/case-environment.mjs';
+
+const DRAFT = {
+  connection: 'stripe',
+  destination: 'Stripe',
+  binding: 'b',
+  operation: 'refund_charge',
+  parameters: {
+    charge_id: 'ch_Bbbb2222',
+    amount: 14900,
+    currency: 'usd',
+    description: 'Duplicate charge',
+  },
+  version: 1,
+};
+const DECISION = {
+  id: '7d0f8c1e-3b2a-4c5d-9e6f-0a1b2c3d4e5f',
+  requestType: 'billing',
+  conclusion: 'The customer was charged twice for the same plan.',
+  confidence: 'high',
+  evidence: ['Read: Stripe list_charges cus_Aaaa1111'],
+  notChecked: ['Disputes'],
+  options: [
+    {
+      id: 'refund',
+      label: 'Refund the duplicate charge',
+      reason: 'Two identical charges on one day.',
+      recommended: true,
+      action: {
+        connection: 'stripe',
+        operation: 'refund_charge',
+        draftVersion: 1,
+      },
+    },
+    { id: 'ask', label: 'Ask the customer first', reason: 'Confirm first.' },
+  ],
+};
+const changed = publicChatError(Error('decision-changed'));
+
+async function until(check) {
+  for (let i = 0; i < 400; i++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw Error('timed out');
+}
+
+// An in-memory ChatStore: it outlives the ChatService, as the file does.
+function memoryStore() {
+  const records = new Map();
+  return {
+    list: (prefix) =>
+      [...records]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([, value]) => structuredClone(value)),
+    put: (key, value) => records.set(key, structuredClone(value)),
+    remove: (key) => records.delete(key),
+  };
+}
+
+function setup(t, { store, cases } = {}) {
+  const s = { reviews: [], sent: [], decided: [] };
+  s.provider = {
+    open: (_options, chatId) => ({
+      provider: 'claude',
+      close() {},
+      async *reply() {
+        // The model's work this turn, as its tools would save it.
+        if (s.work) s.chats.chatWork(chatId, s.work);
+        s.work = undefined;
+        yield { type: 'text', text: 'Done.' };
+      },
+    }),
+    linkCase() {},
+  };
+  s.chats = new ChatService(s.provider, () => {}, store);
+  s.models = {
+    async reviewConnectorDraft(chatId, read, guard) {
+      // As the real one does: it reads the draft before opening the approval.
+      const draft = read();
+      guard();
+      s.reviews.push({ chatId, version: draft.version });
+      await s.approval;
+    },
+  };
+  const handlers = new Map(),
+    frame = {},
+    webContents = { mainFrame: frame, getURL: () => 'file:///app/index.html' };
+  registerChatIpc({
+    ipcMain: { handle: (name, run) => handlers.set(name, run) },
+    getWindow: () => ({ webContents }),
+    location: 'file:///app/index.html',
+    chats: s.chats,
+    models: s.models,
+    resources: { resolve: () => [], consume() {} },
+    sent: (chatId) => s.sent.push(chatId),
+    decided: async (chatId, decision) => {
+      s.decided.push(structuredClone(decision));
+      await cases?.(chatId, decision);
+    },
+  });
+  s.call = (name, input) =>
+    handlers.get(name)({ sender: webContents, senderFrame: frame }, input);
+  s.confirm = (chatId, optionId, decisionId = DECISION.id) =>
+    s.call('chat:decision-confirm', { chatId, decisionId, optionId });
+  s.chat = (id) => s.chats.snapshot().chats.find((c) => c.id === id);
+  s.prepared = () => ({
+    decision: structuredClone(DECISION),
+    connectorDraft: structuredClone(DRAFT),
+  });
+  // An Auto run that ends with a decision and draft v1.
+  s.run = async () => {
+    s.work = s.prepared();
+    const run = s.chats.startBackground({
+      text: 'Investigate',
+      options: {},
+      caseId: 'case-1',
+      handOff: async () => {},
+    });
+    await run.done;
+    assert.ok(readOnlyChats.has(run.id));
+    return run.id;
+  };
+  t.after(async () => {
+    await s.chats.close();
+    for (const chat of s.chats.snapshot().chats) readOnlyChats.delete(chat.id);
+  });
+  return s;
+}
+
+test('confirm opens one approval for the prepared draft', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  const result = await s.confirm(id, 'refund');
+  assert.deepEqual(result, { ok: true, value: undefined });
+  assert.deepEqual(s.reviews, [{ chatId: id, version: 1 }]);
+  const { outcome } = s.chat(id).decision;
+  assert.equal(outcome.kind, 'accepted');
+  assert.equal(outcome.optionId, 'refund');
+  assert.ok(!Number.isNaN(Date.parse(outcome.at)));
+  // An approval is not a chat turn.
+  assert.equal(s.chat(id).messages.length, 2);
+  // The case is told the same outcome.
+  assert.deepEqual(
+    s.decided.map((d) => d.outcome),
+    [outcome],
+  );
+});
+
+test('double confirm opens one approval', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  let approve;
+  s.approval = new Promise((resolve) => (approve = resolve));
+  const first = s.confirm(id, 'refund');
+  const second = await s.confirm(id, 'refund');
+  assert.deepEqual(second, { ok: false, error: changed });
+  approve();
+  assert.equal((await first).ok, true);
+  assert.equal(s.reviews.length, 1);
+});
+
+test('confirm after draft edit is refused', async (t) => {
+  const s = setup(t);
+  // An ordinary chat: a person may edit its draft.
+  s.work = s.prepared();
+  const chatId = s.chats.send({ text: 'Refund them?' });
+  await until(() => s.chat(chatId).status === 'idle');
+  s.chats.editConnectorDraft(chatId, 1, 'Refund for the second charge');
+  const edited = s.chat(chatId).connectorDraft;
+  assert.equal(edited.version, 2);
+  const result = await s.confirm(chatId, 'refund');
+  assert.deepEqual(result, {
+    ok: false,
+    error: publicChatError(Error('reply-draft-changed')),
+  });
+  assert.equal(s.chat(chatId).decision.outcome, undefined);
+  assert.deepEqual(s.chat(chatId).connectorDraft, edited);
+  assert.deepEqual(s.reviews, []);
+  assert.deepEqual(s.decided, []);
+});
+
+test('decision and draft survive restart', async (t) => {
+  const store = memoryStore();
+  const before = setup(t, { store });
+  const id = await before.run();
+  await before.chats.close();
+  const after = setup(t, { store });
+  // A new process starts with no read-only chats.
+  readOnlyChats.delete(id);
+  assert.deepEqual(after.chat(id).decision, DECISION);
+  assert.deepEqual(after.chat(id).connectorDraft, DRAFT);
+  assert.equal((await after.confirm(id, 'refund')).ok, true);
+  assert.deepEqual(after.reviews, [{ chatId: id, version: 1 }]);
+  assert.equal(after.chat(id).decision.outcome.kind, 'accepted');
+});
+
+test('choosing another option sends one turn', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  assert.equal((await s.confirm(id, 'ask')).ok, true);
+  await until(() => s.chat(id).status === 'idle');
+  const users = s.chat(id).messages.filter((m) => m.role === 'user');
+  assert.equal(users.length, 2);
+  assert.equal(users.at(-1).text, 'Go with: Ask the customer first');
+  assert.equal(s.chat(id).decision.outcome.kind, 'other');
+  assert.equal(s.chat(id).decision.outcome.optionId, 'ask');
+  assert.deepEqual(s.reviews, []);
+  assert.deepEqual(s.sent, [id]);
+});
+
+test('decline needs a reason and starts no turn', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  const decline = (input) =>
+    s.call('chat:decision-decline', {
+      chatId: id,
+      decisionId: DECISION.id,
+      ...input,
+    });
+  for (const reason of [undefined, '', '   ', 'x'.repeat(501), 7])
+    assert.equal((await decline({ reason })).ok, false);
+  assert.equal(s.chat(id).decision.outcome, undefined);
+  assert.equal(
+    (await decline({ reason: 'Already refunded by phone' })).ok,
+    true,
+  );
+  const { outcome } = s.chat(id).decision;
+  assert.equal(outcome.kind, 'declined');
+  assert.equal(outcome.reason, 'Already refunded by phone');
+  assert.equal(outcome.optionId, undefined);
+  assert.equal(s.chat(id).messages.length, 2);
+  assert.equal(s.chat(id).status, 'idle');
+  assert.deepEqual(s.reviews, []);
+  assert.deepEqual(s.sent, []);
+  // A second answer is stale.
+  assert.deepEqual(await s.confirm(id, 'refund'), {
+    ok: false,
+    error: changed,
+  });
+});
+
+test('confirm takes the chat out of read-only', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  assert.equal((await s.confirm(id, 'refund')).ok, true);
+  assert.equal(readOnlyChats.has(id), false);
+});
+
+test('a stale or unknown decision is refused', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  const other = '00000000-0000-4000-8000-000000000000';
+  assert.deepEqual(await s.confirm(id, 'refund', other), {
+    ok: false,
+    error: changed,
+  });
+  assert.deepEqual(await s.confirm(id, 'missing'), {
+    ok: false,
+    error: changed,
+  });
+  // Dig needs an outcome first.
+  assert.deepEqual(
+    await s.call('chat:decision-dig', { chatId: id, decisionId: DECISION.id }),
+    { ok: false, error: changed },
+  );
+  // Extra keys are refused.
+  assert.equal(
+    (
+      await s.call('chat:decision-confirm', {
+        chatId: id,
+        decisionId: DECISION.id,
+        optionId: 'refund',
+        kind: 'accepted',
+      })
+    ).ok,
+    false,
+  );
+  assert.equal(readOnlyChats.has(id), true);
+  assert.deepEqual(s.reviews, []);
+});
+
+test('outcome reaches the case hand-off', async (t) => {
+  const { environment } = caseEnvironment();
+  const cases = new CaseService(
+    new CaseStore(':memory:'),
+    () => {},
+    environment,
+  );
+  t.after(() => cases.close());
+  const op = () => caseOperation(environment.context());
+  await cases.prepare(op());
+  const { caseId } = await cases.intake(
+    {
+      requestKey: 'zd:acme:48201',
+      title: 'Charged twice',
+      ticket: 'ZD #48201',
+      text: 'I was charged twice.',
+      receivedAt: '2026-11-27T09:00:00Z',
+    },
+    op(),
+  );
+  // As bootstrap wires it.
+  const s = setup(t, {
+    cases: async (chatId, decision) => {
+      const linked = cases.caseForChat(chatId);
+      if (linked)
+        await cases.setDecisionOutcome(
+          linked,
+          decision.id,
+          decision.outcome,
+          op(),
+        );
+    },
+  });
+  const id = await s.run();
+  cases.linkChat(caseId, id, op());
+  cases.run(caseId, op());
+  const handoff = {
+    found: ['Two charges'],
+    notDone: [],
+    next: 'Refund',
+    decision: DECISION,
+  };
+  assert.equal(
+    await cases.setRunStatus(caseId, 'handoff', op(), { handoff }),
+    true,
+  );
+  const decline = await s.call('chat:decision-decline', {
+    chatId: id,
+    decisionId: DECISION.id,
+    reason: 'pat@example.com was refunded by phone',
+  });
+  assert.equal(decline.ok, true);
+  const stored = () => cases.read(caseId, op()).handoff;
+  let outcome = stored().decision.outcome;
+  assert.equal(outcome.kind, 'declined');
+  // The case store masks it like the rest of the hand-off.
+  assert.equal(outcome.reason, '[EMAIL] was refunded by phone');
+  assert.equal(
+    (
+      await s.call('chat:decision-dig', {
+        chatId: id,
+        decisionId: DECISION.id,
+      })
+    ).ok,
+    true,
+  );
+  outcome = stored().decision.outcome;
+  assert.equal(outcome.hadToDig, true);
+  assert.equal(outcome.kind, 'declined');
+  assert.equal(s.chat(id).decision.outcome.hadToDig, true);
+  // The rest of the hand-off is unchanged.
+  const { decision, ...rest } = stored();
+  assert.deepEqual(rest, {
+    found: ['Two charges'],
+    notDone: [],
+    next: 'Refund',
+  });
+  assert.deepEqual(
+    { ...decision, outcome: undefined },
+    {
+      ...DECISION,
+      outcome: undefined,
+    },
+  );
+  // A different decision on the case is left alone.
+  assert.equal(
+    await cases.setDecisionOutcome(
+      caseId,
+      '00000000-0000-4000-8000-000000000000',
+      { kind: 'accepted', optionId: 'refund', at: new Date().toISOString() },
+      op(),
+    ),
+    false,
+  );
+  assert.equal(stored().decision.outcome.kind, 'declined');
+});

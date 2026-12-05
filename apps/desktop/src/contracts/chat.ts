@@ -427,6 +427,21 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
       chatId: string;
       version: number;
     }): Promise<Reply<void>>;
+    /** Resolves after the approval it opens is answered and the write ends. */
+    confirmDecision(input: {
+      chatId: string;
+      decisionId: string;
+      optionId: string;
+    }): Promise<Reply<void>>;
+    declineDecision(input: {
+      chatId: string;
+      decisionId: string;
+      reason: string;
+    }): Promise<Reply<void>>;
+    markHadToDig(input: {
+      chatId: string;
+      decisionId: string;
+    }): Promise<Reply<void>>;
     openChatEvidence(input: {
       chatId: string;
       ticketId: number;

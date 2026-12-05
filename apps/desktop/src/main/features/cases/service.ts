@@ -9,6 +9,7 @@ import {
   checkedHandoff,
   parseRequestKey,
   type Decision,
+  type DecisionOutcome,
   type Handoff,
   type RequestKey,
   type RequestRef,
@@ -946,6 +947,46 @@ export class CaseService {
               { startedAt: null, handoff, log: log ?? null }
             : { handoff, log },
       );
+      return true;
+    });
+    if (applied) this.emit();
+    return applied;
+  }
+
+  /**
+   * A person's answer to the hand-off's decision, when it is still that
+   * decision. False otherwise.
+   * ponytail: team outcome sync arrives with R18
+   */
+  async setDecisionOutcome(
+    caseId: string,
+    decisionId: string,
+    outcome: DecisionOutcome,
+    op: CaseOperation,
+  ): Promise<boolean> {
+    this.personalOnly(op);
+    this.authorize(caseId, op);
+    const current = this.store.case(caseId)!.handoff;
+    if (current?.decision?.id !== decisionId) return false;
+    // Masked like the rest of the hand-off.
+    const { handoff } = await this.cleanRun(
+      { handoff: { ...current, decision: { ...current.decision, outcome } } },
+      op,
+      200,
+    );
+    const decision = handoff?.decision;
+    if (!decision) return false;
+    // Check again: masking yields, and the case may have moved on.
+    this.authorize(caseId, op);
+    const applied = this.store.transaction(() => {
+      const latest = this.store.case(caseId)!.handoff;
+      if (latest?.decision?.id !== decisionId) return false;
+      this.store.setRun(caseId, {
+        handoff: {
+          ...latest,
+          decision: { ...latest.decision, outcome: decision.outcome },
+        },
+      });
       return true;
     });
     if (applied) this.emit();

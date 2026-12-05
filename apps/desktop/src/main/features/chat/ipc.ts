@@ -1,4 +1,5 @@
 import type { BrowserWindow, IpcMain } from 'electron';
+import type { Decision } from '../../../contracts/auto-run';
 import type { Reply, SendMessage } from '../../../contracts/chat';
 import type { TitleEdit } from '../../../contracts/titles';
 import type { ClaudeCode } from '../../integrations/claude-code';
@@ -25,6 +26,7 @@ export function registerChatIpc({
   choosePaths,
   removalBlocked,
   sent,
+  decided,
 }: {
   ipcMain: Pick<IpcMain, 'handle'>;
   getWindow: () => BrowserWindow | undefined;
@@ -42,6 +44,8 @@ export function registerChatIpc({
   removalBlocked?: (chatId: string) => boolean;
   /** A person sent a message; background runs do not pass through here. */
   sent?: (chatId: string) => void;
+  /** A person answered a decision; the case keeps the outcome. */
+  decided?: (chatId: string, decision: Decision) => Promise<void>;
 }) {
   const handle = (
     name: string,
@@ -207,6 +211,71 @@ export function registerChatIpc({
       () => chats.readConnectorDraft(chatId, version),
       guard,
     );
+  });
+  // Exactly these keys, with a chat ID and a decision ID.
+  const decisionInput = (input: unknown, keys: string[]) => {
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      Array.isArray(input) ||
+      Object.keys(input).sort().join(',') !==
+        ['chatId', 'decisionId', ...keys].sort().join(',')
+    )
+      throw Error('invalid-message');
+    const value = input as Record<string, unknown>;
+    if (
+      typeof value.chatId !== 'string' ||
+      !/^[a-zA-Z0-9-]{1,100}$/.test(value.chatId) ||
+      typeof value.decisionId !== 'string' ||
+      !/^[0-9a-f-]{36}$/.test(value.decisionId)
+    )
+      throw Error('invalid-message');
+    return value as { chatId: string; decisionId: string } & Record<
+      string,
+      unknown
+    >;
+  };
+  handle('chat:decision-confirm', async (input, guard) => {
+    const { chatId, decisionId, optionId } = decisionInput(input, ['optionId']);
+    if (typeof optionId !== 'string' || !/^[a-z0-9-]{1,40}$/.test(optionId))
+      throw Error('invalid-message');
+    const recommended = chats
+      .decision(chatId)
+      ?.options.find((item) => item.id === optionId)?.recommended;
+    const decision = chats.decide(chatId, decisionId, {
+      kind: recommended ? 'accepted' : 'other',
+      optionId,
+    });
+    chats.takeBack(chatId);
+    const option = decision.options.find((item) => item.id === optionId)!;
+    const action = option.action;
+    let review: Promise<void> | undefined;
+    // Nothing awaits between the checks and here: the approval reads the
+    // reviewed draft before a person can send or edit.
+    if (action)
+      review = models.reviewConnectorDraft(
+        chatId,
+        () => chats.readConnectorDraft(chatId, action.draftVersion),
+        guard,
+      );
+    else {
+      chats.send({ chatId, text: `Go with: ${option.label}` });
+      sent?.(chatId);
+    }
+    await Promise.all([review, decided?.(chatId, decision)]);
+  });
+  handle('chat:decision-decline', async (input) => {
+    const { chatId, decisionId, reason } = decisionInput(input, ['reason']);
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 500)
+      throw Error('invalid-message');
+    await decided?.(
+      chatId,
+      chats.decide(chatId, decisionId, { kind: 'declined', reason }),
+    );
+  });
+  handle('chat:decision-dig', async (input) => {
+    const { chatId, decisionId } = decisionInput(input, []);
+    await decided?.(chatId, chats.markDug(chatId, decisionId));
   });
   handle('chat:edit-customer-reply', (input) => {
     const { chatId, version, body } = (input ?? {}) as Record<string, unknown>;
