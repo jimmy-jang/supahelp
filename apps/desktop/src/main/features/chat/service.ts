@@ -18,6 +18,14 @@ import { checkedTitle } from '../../../contracts/titles.ts';
 import type { ChatStore } from '../../platform/chat-store';
 import { readOnlyChats } from '../connections/actions.ts';
 
+const RUN_WORK = [
+  'investigation',
+  'reads',
+  'decision',
+  'connectorDraft',
+  'connectorChecks',
+];
+
 export type BackgroundCase = {
   cases: CaseService;
   playbooks: PlaybookService;
@@ -689,6 +697,9 @@ export class ChatService {
         | 'evidence'
         | 'connectorDraft'
         | 'connectorChecks'
+        | 'investigation'
+        | 'reads'
+        | 'decision'
       >
     >,
   ) {
@@ -698,7 +709,10 @@ export class ChatService {
       !chat ||
       !turn ||
       turn.controller.signal.aborted ||
-      readOnlyChats.has(chatId)
+      // An Auto run may read, and store its plan, evidence and prepared action.
+      (readOnlyChats.has(chatId) &&
+        update &&
+        Object.keys(update).some((key) => !RUN_WORK.includes(key)))
     )
       throw Error('chat-closed');
     if (update) {
@@ -711,6 +725,9 @@ export class ChatService {
       evidence: chat.evidence,
       connectorDraft: chat.connectorDraft,
       connectorChecks: chat.connectorChecks,
+      investigation: chat.investigation,
+      reads: chat.reads,
+      decision: chat.decision,
     };
   }
 

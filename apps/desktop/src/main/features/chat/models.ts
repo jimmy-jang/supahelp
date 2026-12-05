@@ -660,6 +660,8 @@ export class ChatModels {
               );
           }
           const work = run ? undefined : this.work;
+          // Runs get supahelp-chat too, to plan and prepare a write.
+          const chatWork = this.work;
           const destinations: NonNullable<
             Parameters<typeof chatWorkAgent>[0]['destinations']
           > = new Map();
@@ -717,7 +719,7 @@ export class ChatModels {
                 site &&
                 agent.tools.some((tool) => tool.name === 'reply_to_ticket');
               if (
-                work &&
+                chatWork &&
                 connector.name === 'linear' &&
                 'binding' in agent &&
                 typeof agent.binding === 'string'
@@ -867,7 +869,7 @@ export class ChatModels {
               !(await this.canUse(`catalog:${connection.id}`, !!background))
             )
               continue;
-            if (work)
+            if (chatWork)
               destinations.set(connection.id, {
                 binding: connection.binding,
                 destination: connection.destination,
@@ -883,7 +885,7 @@ export class ChatModels {
               ),
             );
           }
-          if (work)
+          if (chatWork)
             connections.push(
               await connectorAgent(
                 'supahelp-chat',
@@ -892,15 +894,16 @@ export class ChatModels {
                   chatWorkAgent({
                     current: () => {
                       turnSignal().throwIfAborted();
-                      return work.chats.chatWork(chatId);
+                      return chatWork.chats.chatWork(chatId);
                     },
                     save: (update) => {
                       turnSignal().throwIfAborted();
-                      work.chats.chatWork(chatId, update);
+                      chatWork.chats.chatWork(chatId, update);
                     },
-                    receipts: () => work.receipts(chatId),
+                    receipts: () => chatWork.receipts(chatId),
                     destinations,
                     zendesk: draftZendesk,
+                    run: !!run,
                   }),
                 ),
               ),
