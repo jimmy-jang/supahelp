@@ -5,8 +5,10 @@ import {
 import { normalizeLookup } from '../playbooks/search-index.ts';
 import { randomUUID } from 'node:crypto';
 import {
+  checkedDecision,
   checkedHandoff,
   parseRequestKey,
+  type Decision,
   type Handoff,
   type RequestKey,
   type RequestRef,
@@ -960,9 +962,47 @@ export class CaseService {
       (await this.mask([{ id: 'run', text }], op))[0].text
         .slice(0, max)
         .toWellFormed();
-    const lines = (list: string[]) =>
-      Promise.all(list.map((line) => clean(line, 500)));
+    const lines = (list: string[], max = 500) =>
+      Promise.all(list.map((line) => clean(line, max)));
+    // Masked like the rest; one that no longer validates is dropped.
+    const decision = async (d: Decision) => {
+      try {
+        return checkedDecision({
+          ...d,
+          conclusion: await clean(d.conclusion, 500),
+          ...(d.rootCause === undefined
+            ? {}
+            : { rootCause: await clean(d.rootCause, 500) }),
+          evidence: await lines(d.evidence, 300),
+          notChecked: await lines(d.notChecked, 300),
+          options: await Promise.all(
+            d.options.map(async (o) => ({
+              ...o,
+              label: await clean(o.label, 80),
+              reason: await clean(o.reason, 300),
+              ...(o.risk === undefined
+                ? {}
+                : { risk: await clean(o.risk, 300) }),
+              ...(o.reply === undefined
+                ? {}
+                : { reply: await clean(o.reply, 4000) }),
+            })),
+          ),
+          ...(d.outcome?.reason === undefined
+            ? {}
+            : {
+                outcome: {
+                  ...d.outcome,
+                  reason: await clean(d.outcome.reason, 500),
+                },
+              }),
+        });
+      } catch {
+        return undefined;
+      }
+    };
     const raw = extra.handoff;
+    const masked = raw?.decision && (await decision(raw.decision));
     const handoff: Handoff | undefined = raw && {
       found: await lines(raw.found),
       notDone: await lines(raw.notDone),
@@ -974,7 +1014,7 @@ export class CaseService {
       ...(raw.stoppedDetail === undefined
         ? {}
         : { stoppedDetail: await clean(raw.stoppedDetail, 500) }),
-      ...(raw.decision ? { decision: raw.decision } : {}),
+      ...(masked ? { decision: masked } : {}),
     };
     const log =
       extra.log &&
@@ -1208,7 +1248,9 @@ export class CaseService {
           expectedStatus: expected,
           ownerRevision: c.ownerRevision ?? 0,
           device,
-          handoff: maskedHandoff(checkedHandoff(handoff(c)), maskForTeam),
+          handoff: withoutDecision(
+            maskedHandoff(checkedHandoff(handoff(c)), maskForTeam),
+          ),
         });
         this.written.delete(id);
         this.unconfirmed.delete(id);

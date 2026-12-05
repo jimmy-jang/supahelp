@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { checkedDecision } from '@supahelp/contracts/auto-run';
 import { RunQueue } from '../../../src/main/features/auto-run/queue.ts';
 import {
   CHECK_EVERY,
@@ -1060,6 +1061,62 @@ test('a decision passed to hand_off is ignored', async (t) => {
   s.run(id);
   await started(s, 1);
   s.replies[0].end({ handoff: { ...HANDOFF, decision: DECISION } });
+  await until(() => s.status(id) === 'handoff');
+  assert.deepEqual(s.read(id).handoff, HANDOFF);
+});
+
+test('the stored decision is masked and still valid', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const id = await s.add();
+  s.run(id);
+  await started(s, 1);
+  const card = '4242 4242 4242 4242';
+  const decision = {
+    ...DECISION,
+    conclusion: `pat@example.com paid twice with ${card}`,
+    options: [
+      { ...DECISION.options[0], reason: `Refund ${card} for pat@example.com` },
+      DECISION.options[1],
+    ],
+  };
+  s.chats.chatWork(s.replies[0].chatId, { decision });
+  s.replies[0].end({ handoff: HANDOFF });
+  await until(() => s.status(id) === 'handoff');
+  const stored = s.read(id).handoff.decision;
+  assert.equal(stored.conclusion, '[EMAIL] paid twice with [CARD]');
+  assert.equal(stored.options[0].reason, 'Refund [CARD] for [EMAIL]');
+  assert.deepEqual(checkedDecision(stored), stored);
+  assert.equal(stored.id, DECISION.id);
+  assert.deepEqual(stored.options[1], DECISION.options[1]);
+});
+
+test('stop and provider-error hand-offs keep the proposed decision', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const ids = [await s.add(), await s.add()];
+  ids.forEach(s.run);
+  await started(s, 2);
+  for (const reply of s.replies)
+    s.chats.chatWork(reply.chatId, { decision: DECISION });
+  s.chats.stop(s.replyFor(ids[0]).chatId);
+  s.replyFor(ids[1]).end({ error: 'codex-failure' });
+  await until(() => ids.every((id) => s.status(id) === 'handoff'));
+  assert.equal(s.read(ids[0]).handoff.stoppedReason, 'stopped');
+  assert.equal(s.read(ids[1]).handoff.stoppedReason, 'provider-error');
+  for (const id of ids) assert.deepEqual(s.read(id).handoff.decision, DECISION);
+});
+
+test('a decision that fails its check is dropped, not the hand-off', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const id = await s.add();
+  s.run(id);
+  await started(s, 1);
+  s.chats.chatWork(s.replies[0].chatId, {
+    decision: { ...DECISION, options: [DECISION.options[0]] },
+  });
+  s.replies[0].end({ handoff: HANDOFF });
   await until(() => s.status(id) === 'handoff');
   assert.deepEqual(s.read(id).handoff, HANDOFF);
 });

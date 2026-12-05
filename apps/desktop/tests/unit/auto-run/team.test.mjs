@@ -1394,6 +1394,6 @@ test('team op omits decision', async (t) => {
   assert.equal(op.status, 'handoff');
   assert.deepEqual(op.handoff, handoff);
   assert.equal('decision' in op.handoff, false);
-  // The run's own hand-off still holds it.
+  // Stripping the op does not change the caller's hand-off.
   assert.deepEqual(given.decision, decision);
 });
