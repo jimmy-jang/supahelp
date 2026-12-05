@@ -29,6 +29,8 @@ const REQUEST_TYPES = [
   'needs-info',
   'other',
 ];
+const DECISION_RULES =
+  'Use 2–4 options with unique ids, exactly one with recommended: true; text limits: conclusion and rootCause 500, reason/risk 300, label 80, reply 4000.';
 const STATUSES = ['pending', 'active', 'done', 'skipped'];
 const RUN_TOOLS = new Set([
   'get_chat_work',
@@ -432,8 +434,7 @@ export function chatWorkAgent(input: {
           } catch {
             return result(
               {
-                error:
-                  'Use a known request type, 2 to 4 options with unique IDs and exactly one recommended, and stay within the field limits.',
+                error: DECISION_RULES,
               },
               true,
             );

@@ -211,6 +211,7 @@ test('checkedDecision limits', () => {
     {
       options: [{ ...a, action: { ...a.action, draftVersion: 0 } }, b],
     },
+    { options: [{ ...a, action: { ...a.action, operation: 'bad op' } }, b] },
     { extra: true },
   ];
   for (const change of bad)
@@ -222,6 +223,13 @@ test('checkedDecision limits', () => {
 
 test('checkedDecision allows 300-character evidence', () => {
   const decision = { ...DECISION, evidence: ['x'.repeat(300)] };
+  assert.deepEqual(checkedDecision(decision), decision);
+});
+
+test('checkedDecision accepts any connector operation name', () => {
+  const [a, b] = DECISION.options;
+  const action = { ...a.action, operation: 'createRefund' };
+  const decision = { ...DECISION, options: [{ ...a, action }, b] };
   assert.deepEqual(checkedDecision(decision), decision);
 });
 

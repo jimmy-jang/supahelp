@@ -105,7 +105,7 @@ function checkedAction(input) {
     fail();
   return {
     connection: token(value.connection, /^[a-z0-9-]{1,60}$/),
-    operation: token(value.operation, /^[a-z_]{1,80}$/),
+    operation: token(value.operation, /^[A-Za-z0-9_.-]{1,120}$/),
     draftVersion: value.draftVersion,
   };
 }

@@ -160,3 +160,18 @@ test('invalid decision is refused and keeps the earlier one', async () => {
   assert.equal(result.isError, true);
   assert.equal(work().decision, before);
 });
+
+test('two recommended options are refused with the rules', async () => {
+  const { tools, work } = agent();
+  const [a, b] = PROPOSAL.options;
+  const result = await tools.call('propose_decision', {
+    ...PROPOSAL,
+    options: [a, { ...b, recommended: true }],
+  });
+  assert.equal(result.isError, true);
+  assert.equal(
+    parse(result).error,
+    'Use 2–4 options with unique ids, exactly one with recommended: true; text limits: conclusion and rootCause 500, reason/risk 300, label 80, reply 4000.',
+  );
+  assert.equal(work().decision, undefined);
+});
