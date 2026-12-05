@@ -50,8 +50,10 @@ const PROPOSAL = {
   ],
 };
 
+const BEFORE = { id: 'earlier' };
+
 function agent(work = {}) {
-  work = { reads: [READ], connectorDraft: DRAFT, ...work };
+  work = { reads: [READ], connectorDraft: DRAFT, decision: BEFORE, ...work };
   const tools = chatWorkAgent({
     current: () => work,
     save: (update) => {
@@ -87,7 +89,7 @@ test('unknown evidence id is refused', async () => {
     parse(result).error,
     'Unknown evidence ID ev_deadbeef. Cite only IDs returned by reads in this chat.',
   );
-  assert.equal(work().decision, undefined);
+  assert.equal(work().decision, BEFORE);
 });
 
 test('action must match draft version', async () => {
@@ -98,7 +100,7 @@ test('action must match draft version', async () => {
     parse(result).error,
     'The prepared action does not match the saved draft. Save it again.',
   );
-  assert.equal(work().decision, undefined);
+  assert.equal(work().decision, BEFORE);
   const none = agent({ connectorDraft: undefined });
   assert.equal(
     parse(await none.tools.call('propose_decision', PROPOSAL)).error,
@@ -119,7 +121,7 @@ test('unread target is refused', async () => {
     parse(result).error,
     'The prepared action targets ch_Zzzz9999, which no read in this chat returned.',
   );
-  assert.equal(work().decision, undefined);
+  assert.equal(work().decision, BEFORE);
 });
 
 test('new proposal replaces old', async () => {
@@ -171,7 +173,51 @@ test('two recommended options are refused with the rules', async () => {
   assert.equal(result.isError, true);
   assert.equal(
     parse(result).error,
-    'Use 2–4 options with unique ids, exactly one with recommended: true; text limits: conclusion and rootCause 500, reason/risk 300, label 80, reply 4000.',
+    'Use 2–4 options with unique ids, exactly one with recommended: true and the others omitting recommended (do not send false); evidence and notChecked up to 10 items each; text limits: conclusion and rootCause 500, reason/risk and each notChecked item 300, label 80, reply 4000.',
   );
-  assert.equal(work().decision, undefined);
+  assert.equal(work().decision, BEFORE);
+});
+
+const CREDIT = {
+  connection: 'stripe',
+  destination: 'Stripe',
+  binding: 'b',
+  operation: 'add_credit',
+  parameters: { id: 'cus_Zzzz9999', amount: 14900, currency: 'usd' },
+  version: 1,
+};
+const CREDIT_PROPOSAL = {
+  ...PROPOSAL,
+  options: [
+    {
+      ...PROPOSAL.options[0],
+      action: {
+        connection: 'stripe',
+        operation: 'add_credit',
+        draftVersion: 1,
+      },
+    },
+    PROPOSAL.options[1],
+  ],
+};
+
+test('unread id target is refused', async () => {
+  const { tools, work } = agent({ connectorDraft: CREDIT });
+  const result = await tools.call('propose_decision', CREDIT_PROPOSAL);
+  assert.equal(result.isError, true);
+  assert.equal(
+    parse(result).error,
+    'The prepared action targets cus_Zzzz9999, which no read in this chat returned.',
+  );
+  assert.equal(work().decision, BEFORE);
+});
+
+test('read id target is accepted', async () => {
+  const { tools, work } = agent({
+    connectorDraft: CREDIT,
+    reads: [{ ...READ, ids: [...READ.ids, 'cus_Zzzz9999'] }],
+  });
+  const result = await tools.call('propose_decision', CREDIT_PROPOSAL);
+  assert.notEqual(result.isError, true, result.content[0].text);
+  assert.equal(work().decision.options[0].action.operation, 'add_credit');
 });

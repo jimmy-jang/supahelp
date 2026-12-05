@@ -30,7 +30,7 @@ const REQUEST_TYPES = [
   'other',
 ];
 const DECISION_RULES =
-  'Use 2–4 options with unique ids, exactly one with recommended: true; text limits: conclusion and rootCause 500, reason/risk 300, label 80, reply 4000.';
+  'Use 2–4 options with unique ids, exactly one with recommended: true and the others omitting recommended (do not send false); evidence and notChecked up to 10 items each; text limits: conclusion and rootCause 500, reason/risk and each notChecked item 300, label 80, reply 4000.';
 const STATUSES = ['pending', 'active', 'done', 'skipped'];
 const RUN_TOOLS = new Set([
   'get_chat_work',
@@ -410,7 +410,7 @@ export function chatWorkAgent(input: {
           if (saved && actions.length)
             for (const [key, target] of Object.entries(saved.parameters))
               if (
-                key.endsWith('_id') &&
+                (key === 'id' || key.endsWith('_id')) &&
                 typeof target === 'string' &&
                 !reads.some(
                   (read) =>
