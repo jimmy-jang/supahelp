@@ -34,7 +34,7 @@ export const CHECK_EVERY = 5_000;
 export const USAGE_LIMIT_DETAIL = 'Stopped at the provider’s usage limit';
 const SOURCE_READ_LIMIT = 15_000;
 const TAIL =
-  '\n\nInvestigate with read-only tools. If the case needs a clearer title, include a concise issue title in caseTitle. Call hand_off when done.';
+  '\n\nFollow the investigation method: call start_investigation first, read with the available tools, prepare any write with save_connector_draft, call propose_decision, then hand_off once. If the case needs a clearer title, include it in caseTitle.';
 const MAX_PROMPT = 12000;
 const MAX_LOG = 100;
 

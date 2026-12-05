@@ -812,9 +812,17 @@ test('the prompt is the masked case, within 12000 characters', async (t) => {
   assert.match(prompt, /^Charged twice 48201\n/);
   assert.match(
     prompt,
-    /Investigate with read-only tools\..*caseTitle\. Call hand_off when done\.$/,
+    /Follow the investigation method: call start_investigation first.*propose_decision.*hand_off once\..*caseTitle\.$/s,
   );
   assert.doesNotMatch(prompt, /pat@example\.com/);
+});
+
+test('run prompt asks for a decision', async (t) => {
+  const s = setup(t);
+  const prompt = runPrompt(s.read(await s.add()), undefined);
+  for (const word of ['start_investigation', 'propose_decision', 'hand_off'])
+    assert.ok(prompt.includes(word), word);
+  assert.ok(prompt.length <= 12000);
 });
 
 test('usage limits are read from codes, never from public text', () => {
