@@ -199,12 +199,16 @@ export function checkedCaseEntry(input: unknown): EntryValue {
   return value;
 }
 
-// Only stable pilot-provider object links/references count as evidence.
+// Only stable pilot-provider object links/references and recorded reads count as evidence.
 export function caseEvidence(input?: string): string | undefined {
   if (!input) return;
   const value = input.trim();
   if (
     /^(?:Stripe (?:in|ch|pi|cus|sub|re)_[A-Za-z0-9_]+|(?:Zendesk|ZD) #?\d+|Linear [A-Z][A-Z0-9_]*-\d+)$/.test(
+      value,
+    ) ||
+    // A recorded read's label (`readLabel` in chat/evidence.ts).
+    /^Read: [A-Za-z][\w .-]{0,30} [A-Za-z0-9_.-]{1,80}(?: [\w:#./@-]{1,100})? at \d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(
       value,
     )
   )

@@ -212,6 +212,8 @@ export function caseAgent(
     handOff(h: Handoff, caseTitle?: string): Promise<void>;
     ownerRevision?: number;
   },
+  // Resolves an evidence ID from a read recorded in this chat or run.
+  evidence?: (id: string) => { label: string } | undefined,
 ): AgentTools | undefined {
   let target = cases.caseForChat(chatId);
   const team = op.context.context.kind === 'team';
@@ -240,6 +242,35 @@ export function caseAgent(
       writes++;
       op.committed?.(update);
     },
+  };
+  // Model findings are Confirmed or Ruled out only on a recorded read, or on
+  // the evidence the entry already carries (`stored`), else Guess.
+  const cited = <T>(
+    value: T,
+    stored?: { pill?: string | null; detail?: string | null },
+  ): T => {
+    if (!value || typeof value !== 'object') return value;
+    const entry = value as Record<string, unknown>;
+    if (
+      entry.section !== 'findings' ||
+      typeof entry.pill !== 'string' ||
+      !/^\s*(Confirmed|Ruled out)\s*$/.test(entry.pill)
+    )
+      return value;
+    const id =
+      typeof entry.detail === 'string' && /^ev_[a-f0-9]{8}$/.test(entry.detail)
+        ? entry.detail
+        : undefined;
+    const label = id && evidence?.(id)?.label;
+    if (label) return { ...entry, detail: label } as T;
+    if (
+      stored?.detail &&
+      stored.pill === entry.pill &&
+      stored.detail === entry.detail
+    )
+      return value;
+    const { detail, ...rest } = entry;
+    return { ...rest, pill: 'Guess', ...(!id && { detail }) } as T;
   };
   let tools: AgentTools['tools'] = [
     {
@@ -327,7 +358,7 @@ export function caseAgent(
       description:
         'Add a masked entry directly to the attached case, with Undo. ' +
         entryInstructions +
-        'Findings use Confirmed/Ruled out only with a stable evidence link/reference, otherwise Guess. Actions can only be Proposed. Use assign_person for contributors and owner. No status, customer confirmation or external verification fields.',
+        'Confirmed and Ruled out need detail set to an evidence ID (ev_…) returned by a read in this chat. Otherwise use Guess. Actions can only be Proposed. Use assign_person for contributors and owner. No status, customer confirmation or external verification fields.',
       inputSchema: value,
     },
     {
@@ -788,7 +819,7 @@ export function caseAgent(
             statusLabel: CASE_STATUS_LABELS[changed.status],
           };
         } else if (name === 'add_entry') {
-          result = await cases.edit(target, undefined, args, current);
+          result = await cases.edit(target, undefined, cited(args), current);
         } else if (name === 'update_entry' || name === 'remove_entry') {
           const keys =
             name === 'update_entry'
@@ -818,6 +849,18 @@ export function caseAgent(
             if (question?.section === 'questions')
               updated = { ...updated, pill: question.pill };
           }
+          if (
+            updated &&
+            typeof updated === 'object' &&
+            'section' in updated &&
+            updated.section === 'findings'
+          )
+            updated = cited(
+              updated,
+              cases
+                .read(target, current)
+                .entries.find((entry) => entry.id === args.entryId),
+            );
           result = await cases.edit(
             target,
             args.entryId,

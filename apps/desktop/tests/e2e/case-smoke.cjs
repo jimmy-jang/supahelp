@@ -391,7 +391,8 @@ app.whenReady().then(async () => {
         saved.entries[0].text,
         'Alex Example at 12 Example Road; [EMAIL] reported two invoices.',
       );
-      assert.equal(saved.entries[0].pill, 'Confirmed');
+      // A typed reference is not a recorded read.
+      assert.equal(saved.entries[0].pill, 'Guess');
       assert.equal(
         await evaluate(
           "[...document.querySelectorAll('button')].filter(button=>button.textContent.trim()==='Undo').length",

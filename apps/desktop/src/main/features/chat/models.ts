@@ -35,7 +35,7 @@ import { playbookAgent } from '../playbooks/agent.ts';
 import type { PlaybookService } from '../playbooks/service';
 import type { ZendeskConnector } from '../zendesk/service';
 import { DocumentInference } from './document-inference.ts';
-import { observeReads } from './evidence.ts';
+import { observeReads, readLabel } from './evidence.ts';
 import type { ChatService, ChatSession } from './service';
 
 export class ChatModels {
@@ -571,6 +571,11 @@ export class ChatModels {
             if (!currentTurn) throw Error('case-turn-ended');
             return currentTurn.signal;
           };
+          // Display names for evidence labels; catalog names are added below.
+          const names = new Map([
+            ['linear', 'Linear'],
+            ['zendesk', 'Zendesk'],
+          ]);
           if (cases && originContext && currentTurn) {
             const resolution = run ? undefined : this.resolution;
             const agent = caseAgent(
@@ -596,6 +601,23 @@ export class ChatModels {
                   resolution.chats.offerResolutionReview(chatId, draft),
               },
               run,
+              // Runs cite reads too, so use the run-capable work handle.
+              (id) => {
+                const read = this.work?.chats
+                  .chatWork(chatId)
+                  .reads?.find((item) => item.id === id);
+                if (!read) return undefined;
+                const name = names.get(read.connector);
+                return {
+                  label: readLabel(
+                    read,
+                    name && /^[A-Za-z][\w .-]{0,30}$/.test(name)
+                      ? name
+                      : read.connector[0].toUpperCase() +
+                          read.connector.slice(1),
+                  ),
+                };
+              },
             );
             if (agent)
               connections.push(
@@ -843,6 +865,7 @@ export class ChatModels {
               !(await this.canUse(`catalog:${connection.id}`, !!background))
             )
               continue;
+            names.set(connection.id, connection.destination.split(' · ')[0]);
             if (chatWork)
               destinations.set(connection.id, {
                 binding: connection.binding,
