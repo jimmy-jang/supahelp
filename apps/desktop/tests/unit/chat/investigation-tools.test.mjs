@@ -165,6 +165,7 @@ test('run tool list is limited', async () => {
   const { tools, work } = agent({ run: true, destinations, zendesk });
   assert.deepEqual(tools.tools.map((tool) => tool.name).sort(), [
     'get_chat_work',
+    'propose_decision',
     'save_connector_draft',
     'start_investigation',
     'update_plan',
@@ -194,6 +195,7 @@ test('run tool list is limited', async () => {
     'ask_chat_question',
     'start_investigation',
     'update_plan',
+    'propose_decision',
     'save_zendesk_reply',
   ])
     assert.ok(chat.includes(name), name);

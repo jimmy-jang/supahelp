@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { checkedDecision } from '@supahelp/contracts/auto-run';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import type {
   Conversation,
+  EvidenceRead,
   Investigation,
   InvestigationStep,
 } from '../../../contracts/chat.ts';
@@ -33,10 +35,16 @@ const RUN_TOOLS = new Set([
   'start_investigation',
   'update_plan',
   'save_connector_draft',
+  'propose_decision',
 ]);
 type ChatWork = Pick<
   Conversation,
-  'customerReply' | 'clarification' | 'connectorDraft' | 'investigation'
+  | 'customerReply'
+  | 'clarification'
+  | 'connectorDraft'
+  | 'investigation'
+  | 'reads'
+  | 'decision'
 >;
 
 function tool(
@@ -50,7 +58,9 @@ function tool(
     inputSchema: {
       type: 'object',
       properties,
-      required: Object.keys(properties).filter((key) => key !== 'presentation'),
+      required: Object.keys(properties).filter(
+        (key) => key !== 'presentation' && key !== 'rootCause',
+      ),
       additionalProperties: false,
     },
   };
@@ -67,6 +77,8 @@ export function chatWorkAgent(input: {
   zendesk?: { site: string; agent: AgentTools };
   // An Auto run: plan and prepare only, never ask or reply.
   run?: boolean;
+  // A read's evidence label (`readLabel` with the connector's display name).
+  labelOf(read: EvidenceRead): string;
 }): AgentTools {
   const zen = input.run ? undefined : input.zendesk;
   let proposing = false;
@@ -140,6 +152,50 @@ export function chatWorkAgent(input: {
           },
           minItems: 2,
           maxItems: 3,
+        },
+      },
+    ),
+    tool(
+      'propose_decision',
+      'Propose the decision for this request: the conclusion, evidence IDs returned by reads in this chat, what was not checked, and two to four options with exactly one recommended. An option that writes cites the saved connector draft by connection, operation and draftVersion; a person confirms it later. This does not execute anything.',
+      {
+        requestType: { type: 'string', enum: REQUEST_TYPES },
+        conclusion: { ...text, maxLength: 500 },
+        rootCause: { ...text, maxLength: 500 },
+        confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+        evidence: { type: 'array', items: text, maxItems: 10 },
+        notChecked: {
+          type: 'array',
+          items: { ...text, maxLength: 300 },
+          maxItems: 10,
+        },
+        options: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', pattern: '^[a-z0-9-]{1,40}$' },
+              label: { ...text, maxLength: 80 },
+              reason: { ...text, maxLength: 300 },
+              risk: { ...text, maxLength: 300 },
+              recommended: { type: 'boolean', enum: [true] },
+              action: {
+                type: 'object',
+                properties: {
+                  connection: text,
+                  operation: text,
+                  draftVersion: { type: 'integer', minimum: 1 },
+                },
+                required: ['connection', 'operation', 'draftVersion'],
+                additionalProperties: false,
+              },
+              reply: { ...text, maxLength: 4000 },
+            },
+            required: ['id', 'label', 'reason'],
+            additionalProperties: false,
+          },
+          minItems: 2,
+          maxItems: 4,
         },
       },
     ),
@@ -312,6 +368,78 @@ export function chatWorkAgent(input: {
             },
           });
           return result({ saved: true });
+        }
+        if (name === 'propose_decision') {
+          const reads = work.reads ?? [];
+          const evidence: unknown[] = [];
+          for (const id of Array.isArray(args.evidence) ? args.evidence : []) {
+            const read = reads.find((item) => item.id === id);
+            if (!read)
+              return result(
+                {
+                  error: `Unknown evidence ID ${String(id)}. Cite only IDs returned by reads in this chat.`,
+                },
+                true,
+              );
+            evidence.push(input.labelOf(read));
+          }
+          const saved = work.connectorDraft;
+          const actions = (Array.isArray(args.options) ? args.options : [])
+            .map((option) => (option as Record<string, unknown> | null)?.action)
+            .filter((action) => action !== undefined);
+          if (
+            actions.some((action) => {
+              const value = action as Record<string, unknown> | null;
+              return (
+                !saved ||
+                value?.connection !== saved.connection ||
+                value.operation !== saved.operation ||
+                value.draftVersion !== saved.version
+              );
+            })
+          )
+            return result(
+              {
+                error:
+                  'The prepared action does not match the saved draft. Save it again.',
+              },
+              true,
+            );
+          if (saved && actions.length)
+            for (const [key, target] of Object.entries(saved.parameters))
+              if (
+                key.endsWith('_id') &&
+                typeof target === 'string' &&
+                !reads.some(
+                  (read) =>
+                    read.record === target || read.ids?.includes(target),
+                )
+              )
+                return result(
+                  {
+                    error: `The prepared action targets ${target}, which no read in this chat returned.`,
+                  },
+                  true,
+                );
+          let decision;
+          try {
+            decision = checkedDecision({
+              ...args,
+              id: randomUUID(),
+              evidence: Array.isArray(args.evidence) ? evidence : args.evidence,
+              outcome: undefined,
+            });
+          } catch {
+            return result(
+              {
+                error:
+                  'Use a known request type, 2 to 4 options with unique IDs and exactly one recommended, and stay within the field limits.',
+              },
+              true,
+            );
+          }
+          input.save({ decision });
+          return result({ decisionId: decision.id });
         }
         if (name === 'ask_chat_choice' || name === 'ask_chat_question') {
           const question =

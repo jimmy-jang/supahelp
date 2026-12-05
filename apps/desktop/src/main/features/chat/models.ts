@@ -903,6 +903,7 @@ export class ChatModels {
                     destinations,
                     zendesk: draftZendesk,
                     run: !!run,
+                    labelOf,
                   }),
                 ),
               ),
