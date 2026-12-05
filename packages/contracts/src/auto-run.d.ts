@@ -42,6 +42,47 @@ export type Handoff = {
   draftReply?: string;
   stoppedReason?: StopReason;
   stoppedDetail?: string;
+  decision?: Decision;
+};
+export type RequestType =
+  | 'question'
+  | 'billing'
+  | 'account-change'
+  | 'access'
+  | 'bug'
+  | 'needs-info'
+  | 'other';
+export type DecisionAction = {
+  connection: string;
+  operation: string;
+  draftVersion: number;
+};
+export type DecisionOption = {
+  id: string;
+  label: string;
+  reason: string;
+  risk?: string;
+  recommended?: true;
+  action?: DecisionAction;
+  reply?: string;
+};
+export type DecisionOutcome = {
+  kind: 'accepted' | 'other' | 'declined';
+  optionId?: string;
+  reason?: string;
+  at: string;
+  hadToDig?: true;
+};
+export type Decision = {
+  id: string;
+  requestType: RequestType;
+  conclusion: string;
+  rootCause?: string;
+  confidence: 'high' | 'medium' | 'low';
+  evidence: string[];
+  notChecked: string[];
+  options: DecisionOption[];
+  outcome?: DecisionOutcome;
 };
 
 // A Team run's Mac: a random per-install id and the Mac's name.
@@ -102,5 +143,6 @@ export type AutoRunProgress = {
 export function formatRequestKey(request: RequestRef): RequestKey;
 export function parseRequestKey(key: unknown): RequestRef | undefined;
 // Both throw Error('invalid-input').
+export function checkedDecision(input: unknown): Decision;
 export function checkedHandoff(input: unknown): Handoff;
 export function checkedAutoRunSettings(input: unknown): AutoRunSettings;

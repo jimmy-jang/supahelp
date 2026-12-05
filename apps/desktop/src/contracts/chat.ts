@@ -1,3 +1,4 @@
+import type { Decision, RequestType } from '@supahelp/contracts/auto-run';
 import type {
   AccountSnapshot,
   ActiveContext,
@@ -71,7 +72,7 @@ export type ModelsSettings = {
 };
 
 export type ChatMessage =
-  | { role: 'user'; text: string; question?: string }
+  | { role: 'user'; text: string; question?: string; auto?: true }
   | { role: 'assistant'; text: string }
   | (CaseUpdate & { role: 'case'; note?: string });
 /** A project file change the model is waiting for the user to approve. */
@@ -98,7 +99,29 @@ export type ConnectorDraft = {
   parameters: Record<string, unknown>;
   version: number;
 };
+export type InvestigationStep = {
+  text: string;
+  status: 'pending' | 'active' | 'done' | 'skipped';
+  note?: string;
+};
+export type Investigation = {
+  requestType: RequestType;
+  goal: string;
+  steps: InvestigationStep[];
+};
+export type EvidenceRead = {
+  id: string;
+  connector: string;
+  tool: string;
+  record?: string;
+  ids?: string[];
+  summary: string;
+  checkedAt: string;
+};
 export type Conversation = {
+  investigation?: Investigation;
+  reads?: EvidenceRead[];
+  decision?: Decision;
   connectorDraft?: ConnectorDraft;
   evidence?: ZendeskEvidence[];
   connectorChecks?: { connector: string; tool: string; checkedAt: string }[];

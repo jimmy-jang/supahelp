@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   checkedAutoRunSettings,
+  checkedDecision,
   checkedHandoff,
   formatRequestKey,
   parseRequestKey,
@@ -165,4 +166,64 @@ test('mail request keys round-trip and reject unscoped or unsafe IDs', () => {
         /invalid-input/,
       );
   }
+});
+
+const DECISION = {
+  id: '6f1c2a54-8d3e-4b7a-9c10-2e5f7a8b9c01',
+  requestType: 'billing',
+  conclusion: 'The customer was charged twice.',
+  confidence: 'high',
+  evidence: ['Two charges of $149 on the same day.'],
+  notChecked: [],
+  options: [
+    {
+      id: 'refund',
+      label: 'Refund the duplicate',
+      reason: 'It is a duplicate.',
+      recommended: true,
+      action: {
+        connection: 'stripe',
+        operation: 'refund_charge',
+        draftVersion: 1,
+      },
+    },
+    { id: 'reply', label: 'Ask first', reason: 'Be sure.', reply: 'Hi' },
+  ],
+};
+
+test('checkedDecision accepts a refund decision', () => {
+  assert.deepEqual(checkedDecision(DECISION), DECISION);
+});
+
+test('checkedDecision limits', () => {
+  const [a, b] = DECISION.options;
+  const plain = { ...b, id: 'c' };
+  const bad = [
+    { options: [{ ...a, recommended: undefined }, b] },
+    { options: [a, { ...b, recommended: true }] },
+    { options: [a] },
+    { options: [a, b, plain, { ...plain, id: 'd' }, { ...plain, id: 'e' }] },
+    { options: [{ ...a, id: 'Bad Id' }, b] },
+    { conclusion: 'x'.repeat(501) },
+    { evidence: Array(11).fill('e') },
+    {
+      options: [{ ...a, action: { ...a.action, draftVersion: 0 } }, b],
+    },
+    { extra: true },
+  ];
+  for (const change of bad)
+    assert.throws(
+      () => checkedDecision({ ...DECISION, ...change }),
+      /invalid-input/,
+    );
+});
+
+test('checkedHandoff keeps a valid decision', () => {
+  const handoff = { found: [], notDone: [], next: 'n', decision: DECISION };
+  assert.deepEqual(checkedHandoff(handoff), handoff);
+});
+
+test('checkedHandoff without decision is unchanged', () => {
+  const handoff = { found: ['a'], notDone: [], next: 'n' };
+  assert.deepEqual(checkedHandoff(handoff), handoff);
 });
