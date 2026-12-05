@@ -35,6 +35,7 @@ import { playbookAgent } from '../playbooks/agent.ts';
 import type { PlaybookService } from '../playbooks/service';
 import type { ZendeskConnector } from '../zendesk/service';
 import { DocumentInference } from './document-inference.ts';
+import { observeReads } from './evidence.ts';
 import type { ChatService, ChatSession } from './service';
 
 export class ChatModels {
@@ -665,42 +666,18 @@ export class ChatModels {
           const destinations: NonNullable<
             Parameters<typeof chatWorkAgent>[0]['destinations']
           > = new Map();
-          const observeReads = (
-            connector: string,
-            agent: AgentTools,
-          ): AgentTools => ({
-            ...agent,
-            call: async (tool, args, signal) => {
+          // Runs record reads too: reads and connectorChecks are run work.
+          const observe = (connector: string, agent: AgentTools) =>
+            observeReads(connector, agent, () => {
               const turn = currentTurn;
-              const result = await agent.call(tool, args, signal);
-              if (
-                work &&
-                turn &&
-                currentTurn === turn &&
-                !result.isError &&
-                agent.tools.some(
-                  (item) =>
-                    item.name === tool &&
-                    item.annotations?.readOnlyHint === true,
-                )
-              ) {
+              if (!chatWork || !turn) return undefined;
+              return (update) => {
+                if (currentTurn !== turn) return undefined;
                 check();
                 turn.signal.throwIfAborted();
-                const current =
-                  work.chats.chatWork(chatId).connectorChecks ?? [];
-                work.chats.chatWork(chatId, {
-                  connectorChecks: [
-                    { connector, tool, checkedAt: new Date().toISOString() },
-                    ...current.filter(
-                      (entry) =>
-                        entry.connector !== connector || entry.tool !== tool,
-                    ),
-                  ].slice(0, 8),
-                });
-              }
-              return result;
-            },
-          });
+                return chatWork.chats.chatWork(chatId, update);
+              };
+            });
           let draftZendesk: Parameters<typeof chatWorkAgent>[0]['zendesk'];
           for (const connector of connectors) {
             if (
@@ -730,10 +707,7 @@ export class ChatModels {
                   tools: agent.tools,
                 });
               const scoped = secured(connector.name, agent);
-              const wrapped =
-                connector.name === 'zendesk'
-                  ? scoped
-                  : observeReads(connector.name, scoped);
+              const wrapped = observe(connector.name, scoped);
               const call: AgentTools['call'] = async (name, args, signal) => {
                 const turn = currentTurn;
                 const choose =
@@ -878,7 +852,7 @@ export class ChatModels {
             connections.push(
               await connectorAgent(
                 connection.name,
-                observeReads(
+                observe(
                   connection.id,
                   secured(`catalog:${connection.id}`, connection.agent),
                 ),
