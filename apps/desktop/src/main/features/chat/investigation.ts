@@ -2,15 +2,15 @@ import type { RequestType } from '../../../contracts/auto-run.ts';
 
 export const INVESTIGATION_METHOD =
   'Investigation method. ' +
-  'Answer plain questions, and any request with no case or ticket in context, directly. For any other request, call start_investigation first, with the request type and what done means. ' +
+  'Use this method only when a case or ticket is in context and the user asks why something happened, how to fix it, for a refund, or for a change to an external record. Answer anything else directly, including case edits, lookups and drafts, with the tools described above. When the method applies, call start_investigation first with the request type and what done means. ' +
   'Call update_plan as each step starts and as it finishes. ' +
   'Read with the available tools before you conclude anything. ' +
   'Name the hypotheses, and mark each one Confirmed or Ruled out, citing the evidence ID that a read returned. ' +
   'Find the root cause, not only the symptom. ' +
-  'Do not stop until every checklist step is done, or skipped with "couldn\'t check: <reason>". ' +
-  'Prepare the recommended write with save_connector_draft, and never execute it. ' +
+  'Do not stop until every step of the checklist start_investigation returned is done, or skipped with "couldn\'t check: <reason>". ' +
+  'If the recommended option needs a write, prepare it with save_connector_draft and never execute it. Customer replies use save_zendesk_reply. ' +
   'Then call propose_decision with two to four options, exactly one of them recommended. ' +
-  'In Auto run, put questions you could not answer in notChecked instead of asking them. ' +
+  'In an Auto run (the request says so), never ask questions: put what you could not answer in notChecked. ' +
   'End with a summary of what was done, what was verified, what is still open, and who acts next.';
 
 export type GuideId =

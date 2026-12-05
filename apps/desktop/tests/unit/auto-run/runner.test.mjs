@@ -823,6 +823,10 @@ test('run prompt asks for a decision', async (t) => {
   for (const word of ['start_investigation', 'propose_decision', 'hand_off'])
     assert.ok(prompt.includes(word), word);
   assert.ok(prompt.length <= 12000);
+  assert.match(
+    prompt,
+    /\n\nThis is an Auto run: nobody will answer questions\. /,
+  );
 });
 
 test('usage limits are read from codes, never from public text', () => {
