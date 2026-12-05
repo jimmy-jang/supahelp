@@ -1357,3 +1357,43 @@ test('a chat about a team case reads the synced hand-off', async (t) => {
   const reply = await agent.call('read_case', {}, a.op().signal);
   assert.deepEqual(JSON.parse(reply.content[0].text).handoff, handoff);
 });
+
+test('team op omits decision', async (t) => {
+  const api = server();
+  const a = mac(t, api, { id: '1', name: 'Ana Lee' });
+  api.add('c1', {
+    status: 'running',
+    ownerId: a.lease.accountId,
+    ownerName: 'Ana Lee',
+    ownerRevision: 1,
+    runDevice: a.device,
+  });
+  await a.ready();
+  await a.sync.sync();
+  const decision = {
+    id: '0b6f3a52-6f7e-4c1a-9d1e-2f3a4b5c6d7e',
+    requestType: 'billing',
+    conclusion: 'Charged twice',
+    confidence: 'high',
+    evidence: [],
+    notChecked: [],
+    options: [
+      { id: 'refund', label: 'Refund', reason: 'Duplicate', recommended: true },
+      { id: 'wait', label: 'Wait', reason: 'Confirm first' },
+    ],
+  };
+  const handoff = { found: ['Two charges'], notDone: [], next: 'Refund' };
+  const given = { ...handoff, decision };
+  assert.equal(
+    await a.cases.setRunStatus('c1', 'handoff', a.op(), { handoff: given }),
+    true,
+  );
+  const [op] = outbox(a)
+    .map((key) => a.rows.get(key))
+    .filter((o) => o.type === 'run-status');
+  assert.equal(op.status, 'handoff');
+  assert.deepEqual(op.handoff, handoff);
+  assert.equal('decision' in op.handoff, false);
+  // The run's own hand-off still holds it.
+  assert.deepEqual(given.decision, decision);
+});

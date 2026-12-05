@@ -948,6 +948,11 @@ export async function startApplication() {
           const { configured, effective } = await resolveModel();
           return effective ?? configured;
         },
+        efforts: async ({ provider, model }) =>
+          (await models.settings(true)).models.find(
+            (entry) => entry.provider === provider && entry.model === model,
+          )?.efforts,
+        decision: (chatId) => chats.decision(chatId),
         signedOut: async (id) =>
           (await modelCredentials.get(id)).mode === 'disconnected',
         op: () => queue.operation(),

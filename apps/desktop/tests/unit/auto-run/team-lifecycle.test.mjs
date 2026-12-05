@@ -394,6 +394,8 @@ async function mac(
     settings: { get: () => ({ model, sources: [VIEW], version: 1 }) },
     available: () => true,
     model: async () => model,
+    efforts: async () => undefined,
+    decision: () => undefined,
     signedOut: async () => false,
     op: () => m.queue.operation(),
     now: Date.now,

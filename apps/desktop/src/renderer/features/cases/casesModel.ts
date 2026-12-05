@@ -214,7 +214,7 @@ export function limitTitle(provider?: string, name?: string): string {
 const STOPPED: Record<StopReason, string> = {
   'no-detail': 'Not enough detail',
   'missing-tool': 'A tool is not connected',
-  'time-limit': '10 minute limit',
+  'time-limit': '20 minute limit',
   'provider-error': 'The model provider failed',
   closed: 'The request is closed',
   stopped: 'The run was stopped',
@@ -226,8 +226,8 @@ export const handoffTitle = (
     ? `Stopped early: ${h.stoppedDetail || STOPPED[h.stoppedReason]}`
     : 'Investigation finished';
 
-// A run is capped at 10 minutes, so one still running after 12 is stale.
-const STALE = 12 * 60_000;
+// A run is capped at 20 minutes, so one still running after 22 is stale.
+const STALE = 22 * 60_000;
 
 // A team running row. Display only: nothing is decided by this Mac's clock.
 export function runLine(

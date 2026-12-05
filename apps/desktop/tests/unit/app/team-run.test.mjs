@@ -37,13 +37,13 @@ const record = (status, extra = {}) => ({
   ...extra,
 });
 
-test('runLine shows stale after 12 minutes', () => {
+test('runLine shows stale after 22 minutes', () => {
   const running = (ms) => record('running', { runStartedAt: ago(ms) });
   assert.equal(runLine(running(MINUTE), now), "On Sam's Mac");
-  assert.equal(runLine(running(12 * MINUTE), now), "On Sam's Mac");
+  assert.equal(runLine(running(22 * MINUTE), now), "On Sam's Mac");
   assert.equal(
-    runLine(running(12 * MINUTE + 1), now),
-    "On Sam's Mac · started 12 min ago, not finished",
+    runLine(running(22 * MINUTE + 1), now),
+    "On Sam's Mac · started 22 min ago, not finished",
   );
   assert.equal(
     runLine(running(25 * MINUTE + 59_000), now),

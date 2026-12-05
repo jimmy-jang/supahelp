@@ -1,13 +1,18 @@
 import { parseRequestKey } from '@supahelp/contracts/auto-run';
 import {
   mailProvider,
+  type Decision,
   type Handoff,
   type RequestRef,
   type RunLogItem,
   type StopReason,
 } from '../../../contracts/auto-run.ts';
 import type { CaseRecord } from '../../../contracts/cases';
-import type { ModelSelection, ProviderId } from '../../../contracts/chat';
+import type {
+  Effort,
+  ModelSelection,
+  ProviderId,
+} from '../../../contracts/chat';
 import type { TitleEdit } from '../../../contracts/titles';
 import { zendeskSubdomain } from '../../integrations/zendesk.ts';
 import { storedCaseMarkdown } from '../cases/markdown.ts';
@@ -28,7 +33,7 @@ export type RunResult = {
   log?: RunLogItem[];
 };
 
-export const RUN_LIMIT = 10 * 60_000;
+export const RUN_LIMIT = 20 * 60_000;
 // How often a run checks that its source, connection and sign-in are still there.
 export const CHECK_EVERY = 5_000;
 export const USAGE_LIMIT_DETAIL = 'Stopped at the provider’s usage limit';
@@ -58,7 +63,7 @@ const NEXT: Record<StopReason, string> = {
     'The run ended without a full hand-off. Read the case chat and continue the investigation.',
   'missing-tool': 'Connect the missing tool, then continue in the case chat.',
   'time-limit':
-    'The 10 minute limit passed. Continue the investigation in the case chat.',
+    'The 20 minute limit passed. Continue the investigation in the case chat.',
   'provider-error':
     'The model provider failed. Continue the investigation in the case chat.',
   closed: 'No investigation ran. Check the request before doing more.',
@@ -120,6 +125,10 @@ type Deps = {
   available: () => boolean;
   // The Auto run model (settings, or the chat default before the first save).
   model: () => Promise<ModelSelection>;
+  // The efforts the selected model offers.
+  efforts: (selection: ModelSelection) => Promise<Effort[] | undefined>;
+  // The decision the run's chat proposed.
+  decision: (chatId: string) => Decision | undefined;
   signedOut: (provider: ProviderId) => Promise<boolean>;
   // The context the queue runs in; the signal is never aborted.
   op: () => CaseOperation;
@@ -244,7 +253,8 @@ export class Runner {
     let stop: { reason: 'time-limit' | 'stopped'; detail?: string } | undefined;
     let outcome: unknown;
     let selection: ModelSelection | undefined;
-    // The 10 minutes count from `running`, model lookup included.
+    let chatId: string | undefined;
+    // The 20 minutes count from `running`, model lookup included.
     let halt = () => {};
     let wake = () => {};
     const interrupted = new Promise<undefined>((resolve) => {
@@ -263,10 +273,19 @@ export class Runner {
       ]);
       signal.throwIfAborted();
       if (stop || !selection) throw Error('run-stopped');
+      const efforts = await Promise.race([
+        deps.efforts(selection).catch(() => undefined),
+        interrupted,
+      ]);
+      signal.throwIfAborted();
+      if (stop) throw Error('run-stopped');
       const c = deps.cases.read(caseId, op);
       const run = deps.chats.startBackground({
         text: runPrompt(c, ref),
-        options: { selection },
+        options: {
+          selection,
+          ...(efforts?.includes('high') ? { effort: 'high' } : {}),
+        },
         caseId,
         ...(deps.background
           ? { background: { ...deps.background, operation: op } }
@@ -291,6 +310,7 @@ export class Runner {
             });
         },
       });
+      chatId = run.id;
       // Account teardown may have already closed the chat.
       halt = () => {
         try {
@@ -373,6 +393,10 @@ export class Runner {
     signal.throwIfAborted();
     if (note)
       result = { ...result, found: [note, ...result.found].slice(0, 10) };
+    // Only the decision propose_decision checked, never one sent to hand_off.
+    const { decision: _, ...rest } = result;
+    const decision = chatId && deps.decision(chatId);
+    result = decision ? { ...rest, decision } : rest;
     return { ...handoff(result, log), ...(titleEdit ? { titleEdit } : {}) };
   }
 

@@ -140,6 +140,14 @@ function maskedHandoff(value: Handoff, masking = maskCasePatterns): Handoff {
   };
 }
 
+// The API's copy of checkedHandoff refuses unknown keys, and a refused
+// run-status is dropped whole: a team hand-off is sent without the decision.
+// ponytail: remove when the API copy of checkedHandoff accepts decision (R18)
+export function withoutDecision(h: Handoff): Handoff {
+  const { decision: _, ...rest } = h;
+  return rest;
+}
+
 type RunUpdate = {
   handoff?: Handoff;
   log?: RunLogItem[];
@@ -966,6 +974,7 @@ export class CaseService {
       ...(raw.stoppedDetail === undefined
         ? {}
         : { stoppedDetail: await clean(raw.stoppedDetail, 500) }),
+      ...(raw.decision ? { decision: raw.decision } : {}),
     };
     const log =
       extra.log &&
@@ -1070,7 +1079,7 @@ export class CaseService {
       expectedStatus: expected,
       ownerRevision: c.ownerRevision ?? 0,
       device,
-      ...(handoff ? { handoff } : {}),
+      ...(handoff ? { handoff: withoutDecision(handoff) } : {}),
       ...(log?.length ? { runLog: log } : {}),
     });
     this.written.delete(caseId);

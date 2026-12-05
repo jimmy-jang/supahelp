@@ -572,6 +572,10 @@ export class ChatService {
     }
   }
 
+  decision(chatId: string) {
+    return this.chats.get(chatId)?.decision;
+  }
+
   stop(id: string) {
     const chat = this.chats.get(id);
     if (!chat) throw Error('unknown-chat');

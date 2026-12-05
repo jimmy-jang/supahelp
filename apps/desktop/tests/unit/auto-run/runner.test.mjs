@@ -34,6 +34,23 @@ const HANDOFF = {
   draftReply: 'Hi, we are refunding one charge.',
 };
 const FOREVER = '2999-01-01T00:00:00.000Z';
+const DECISION = {
+  id: '0b6f3a52-6f7e-4c1a-9d1e-2f3a4b5c6d7e',
+  requestType: 'billing',
+  conclusion: 'The customer was charged twice for one order',
+  confidence: 'high',
+  evidence: ['Two charges of $149 on the same day'],
+  notChecked: [],
+  options: [
+    {
+      id: 'refund',
+      label: 'Refund one charge',
+      reason: 'The second charge is a duplicate',
+      recommended: true,
+    },
+    { id: 'wait', label: 'Ask the customer', reason: 'Confirm first' },
+  ],
+};
 
 async function until(check, what = 'condition') {
   for (let i = 0; i < 400; i++) {
@@ -52,6 +69,7 @@ function setup(t, store = new CaseStore(':memory:')) {
     timers: [],
     signedOut: false,
     model: async () => ({ provider: 'claude', model: 'sonnet' }),
+    efforts: async () => undefined,
     clock: Date.parse('2026-11-28T10:00:00Z'),
     zd: { state: 'connected', site: 'https://acme.zendesk.com' },
     ticket: 'open',
@@ -152,6 +170,8 @@ function setup(t, store = new CaseStore(':memory:')) {
       return s.model();
     },
     signedOut: async () => s.signedOut,
+    efforts: (selection) => s.efforts(selection),
+    decision: (chatId) => s.chats.decision(chatId),
     op: () => s.queue.operation(),
     now: () => s.clock,
     device: 'Test Mac',
@@ -937,7 +957,7 @@ test('close hands off a run during model lookup', async (t) => {
   assert.equal(s.status(id), 'handoff');
 });
 
-test('the 10 minute limit counts from running, not from the model lookup', async (t) => {
+test('the 20 minute limit counts from running, not from the model lookup', async (t) => {
   const s = setup(t);
   await s.queue.recover();
   const release = s.holdModel();
@@ -950,4 +970,96 @@ test('the 10 minute limit counts from running, not from the model lookup', async
   await until(() => s.status(id) === 'handoff');
   assert.equal(s.read(id).handoff.stoppedReason, 'time-limit');
   assert.equal(s.replies.length, 0);
+});
+
+test('RUN_LIMIT is 20 minutes', () => {
+  assert.equal(RUN_LIMIT, 1_200_000);
+});
+
+test('runs use high effort', async (t) => {
+  const s = setup(t);
+  const asked = [];
+  s.efforts = async (selection) => {
+    asked.push(selection);
+    return ['low', 'medium', 'high'];
+  };
+  await s.queue.recover();
+  const id = await s.add();
+  s.run(id);
+  await started(s, 1);
+  assert.equal(s.replies[0].options.effort, 'high');
+  assert.deepEqual(asked, [{ provider: 'claude', model: 'sonnet' }]);
+  s.replies[0].end({ handoff: HANDOFF });
+  await until(() => s.status(id) === 'handoff');
+});
+
+test('no effort when the model has none', async (t) => {
+  const s = setup(t);
+  s.efforts = async () => undefined;
+  await s.queue.recover();
+  const ids = [await s.add(), await s.add()];
+  s.run(ids[0]);
+  await started(s, 1);
+  assert.equal('effort' in s.replies[0].options, false);
+  s.replies[0].end({ handoff: HANDOFF });
+  await until(() => s.status(ids[0]) === 'handoff');
+  // A failed lookup runs without an effort too.
+  s.efforts = async () => {
+    throw Error('settings failed');
+  };
+  s.run(ids[1]);
+  await started(s, 2);
+  assert.equal('effort' in s.replies[1].options, false);
+  s.replies[1].end({ handoff: HANDOFF });
+  await until(() => s.status(ids[1]) === 'handoff');
+});
+
+test('hand-off carries the proposed decision', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const id = await s.add();
+  s.run(id);
+  await started(s, 1);
+  s.chats.chatWork(s.replies[0].chatId, { decision: DECISION });
+  s.replies[0].end({ handoff: HANDOFF });
+  await until(() => s.status(id) === 'handoff');
+  // The local case keeps the decision.
+  assert.deepEqual(s.read(id).handoff, { ...HANDOFF, decision: DECISION });
+});
+
+test('time limit keeps the proposed decision', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const id = await s.add();
+  s.run(id);
+  await started(s, 1);
+  s.chats.chatWork(s.replies[0].chatId, { decision: DECISION });
+  s.fire(RUN_LIMIT);
+  await until(() => s.status(id) === 'handoff');
+  const { handoff } = s.read(id);
+  assert.equal(handoff.stoppedReason, 'time-limit');
+  assert.equal(handoff.decision.id, DECISION.id);
+});
+
+test('no decision keeps the legacy hand-off', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const id = await s.add();
+  s.run(id);
+  await started(s, 1);
+  s.replies[0].end({ handoff: HANDOFF });
+  await until(() => s.status(id) === 'handoff');
+  assert.deepEqual(s.read(id).handoff, HANDOFF);
+  assert.equal('decision' in s.read(id).handoff, false);
+});
+
+test('a decision passed to hand_off is ignored', async (t) => {
+  const s = setup(t);
+  await s.queue.recover();
+  const id = await s.add();
+  s.run(id);
+  await started(s, 1);
+  s.replies[0].end({ handoff: { ...HANDOFF, decision: DECISION } });
+  await until(() => s.status(id) === 'handoff');
+  assert.deepEqual(s.read(id).handoff, HANDOFF);
 });

@@ -88,7 +88,7 @@ test('the hand-off title says why a run stopped early', () => {
   );
   assert.equal(
     handoffTitle({ stoppedReason: 'time-limit' }),
-    'Stopped early: 10 minute limit',
+    'Stopped early: 20 minute limit',
   );
 });
 
