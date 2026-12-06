@@ -92,7 +92,7 @@ export function chatWorkAgent(input: {
   const tools = [
     tool(
       'get_chat_work',
-      'Read the current customer reply draft and authoritative action receipts for this chat.',
+      'Read the current customer reply draft, authoritative action receipts, investigation plan, recorded reads and decision for this chat.',
     ),
     tool(
       'start_investigation',
@@ -255,6 +255,13 @@ export function chatWorkAgent(input: {
               version: work.connectorDraft.version,
             },
             receipts: await input.receipts(),
+            // Sessions restart with text history only: restate the method.
+            investigation: work.investigation,
+            reads: (work.reads ?? []).map((read) => ({
+              id: read.id,
+              label: input.labelOf(read),
+            })),
+            decision: work.decision,
           });
         if (name === 'start_investigation') {
           const goal = typeof args.goal === 'string' ? args.goal.trim() : '';

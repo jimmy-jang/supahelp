@@ -65,6 +65,32 @@ test('start_investigation without a guide has no steps', async () => {
     );
 });
 
+test('get_chat_work restates the plan, reads and decision', async () => {
+  const read = {
+    id: 'ev_0a1b2c3d',
+    connector: 'stripe',
+    tool: 'list_charges',
+    record: 'cus_1',
+    summary: 'raw summary text',
+    checkedAt: '2026-12-06T00:00:00.000Z',
+  };
+  const decision = { id: 'd', conclusion: 'Charged twice.', options: [] };
+  const investigation = { requestType: 'billing', goal: 'refund', steps: [] };
+  const { tools } = agent({ labelOf: (r) => `Read: Stripe ${r.tool}` });
+  const { tools: seeded } = agent({
+    labelOf: (r) => `Read: Stripe ${r.tool}`,
+    current: () => ({ reads: [read], decision, investigation }),
+  });
+  const body = parse(await seeded.call('get_chat_work', {}));
+  assert.deepEqual(body.reads, [
+    { id: 'ev_0a1b2c3d', label: 'Read: Stripe list_charges' },
+  ]);
+  assert.deepEqual(body.decision, decision);
+  assert.deepEqual(body.investigation, investigation);
+  assert.ok(!JSON.stringify(body).includes('raw summary'));
+  assert.deepEqual(parse(await tools.call('get_chat_work', {})).reads, []);
+});
+
 test('update_plan before start is an error', async () => {
   const { tools, work } = agent();
   const result = await tools.call('update_plan', {
