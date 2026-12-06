@@ -32,6 +32,30 @@ test('summary is masked and cut', () => {
   assert.equal(read.checkedAt, now);
 });
 
+test('provider tokens in a read are masked', () => {
+  for (const token of [
+    'sbp_0123456789abcdefsynthetic',
+    'glpat-synthetic_1234-abcdEF',
+    'github_pat_11SYNTHETIC0123456789_abcdef',
+    'xoxb-1234-synthetic',
+    'xoxo-5678-synthetic',
+    'AKIAIOSFODNN7EXAMPLE',
+    'ghp_synthetic123456',
+    'npm_synthetic12345678',
+    'sk_live_synthetic12345',
+  ]) {
+    const read = evidenceRecord(
+      'supabase',
+      'get_logs',
+      {},
+      text(`config token ${token} end`),
+      now,
+    );
+    assert.equal(read.summary, 'config token [SECRET] end', token);
+    assert.equal(read.ids, undefined, token);
+  }
+});
+
 test('label format', () => {
   const read = evidenceRecord(
     'stripe',

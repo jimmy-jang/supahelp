@@ -315,6 +315,30 @@
     {
       "text": "token=abc/https://synthetic",
       "masked": "token=[SECRET]"
+    },
+    {
+      "text": "Supabase key sbp_0123456789abcdefsynthetic in the log",
+      "masked": "Supabase key [SECRET] in the log"
+    },
+    {
+      "text": "GitLab token glpat-synthetic_1234-abcdEF here",
+      "masked": "GitLab token [SECRET] here"
+    },
+    {
+      "text": "PAT github_pat_11SYNTHETIC0123456789_abcdef used",
+      "masked": "PAT [SECRET] used"
+    },
+    {
+      "text": "Slack xoxb-1234-synthetic and xoxo-5678-synthetic",
+      "masked": "Slack [SECRET] and [SECRET]"
+    },
+    {
+      "text": "AWS key AKIAIOSFODNN7EXAMPLE rotated",
+      "masked": "AWS key [SECRET] rotated"
+    },
+    {
+      "text": "npm_synthetic12345678 and sk_live_synthetic12345",
+      "masked": "[SECRET] and [SECRET]"
     }
   ],
   "modelSpans": [
