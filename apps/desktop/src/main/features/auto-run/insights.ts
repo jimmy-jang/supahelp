@@ -1,5 +1,6 @@
 import type {
   CaseEventKind,
+  Handoff,
   InsightsResult,
 } from '../../../contracts/auto-run';
 
@@ -88,4 +89,30 @@ export function insights(
     reopened,
     perWeek,
   };
+}
+
+/**
+ * Counts hand-offs, those with a decision, each outcome kind and those where
+ * the person still had to dig. "accepted" counts the person choosing the
+ * recommended option, not a completed write.
+ */
+export function decisionStats(
+  handoffs: Handoff[],
+): NonNullable<InsightsResult['decisions']> {
+  const stats = {
+    handedOff: handoffs.length,
+    decisionReady: 0,
+    accepted: 0,
+    other: 0,
+    declined: 0,
+    hadToDig: 0,
+  };
+  for (const { decision } of handoffs) {
+    if (!decision) continue;
+    stats.decisionReady++;
+    const outcome = decision.outcome;
+    if (outcome) stats[outcome.kind]++;
+    if (outcome?.hadToDig) stats.hadToDig++;
+  }
+  return stats;
 }

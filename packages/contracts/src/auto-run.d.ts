@@ -110,6 +110,15 @@ export type InsightsResult = {
   medianToResolveManual?: number;
   reopened: number;
   perWeek: { week: string; resolved: number }[];
+  // Personal only: the hand-offs in the period and their decisions.
+  decisions?: {
+    handedOff: number;
+    decisionReady: number;
+    accepted: number;
+    other: number;
+    declined: number;
+    hadToDig: number;
+  };
 };
 export type PersonInsights = {
   accountId: string;

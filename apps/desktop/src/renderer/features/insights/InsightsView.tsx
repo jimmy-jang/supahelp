@@ -167,7 +167,23 @@ function Summary({ value }: { value?: InsightsResult }) {
           note="Cases where Run was never clicked"
         />
       </dl>
+      {value?.decisions && <Decisions value={value.decisions} />}
     </>
+  );
+}
+
+// "Accepted" is choosing the recommended option, not a completed write.
+function Decisions({
+  value: d,
+}: {
+  value: NonNullable<InsightsResult['decisions']>;
+}) {
+  return (
+    <p className="m-0 mt-3 text-meta text-ink-2 tabular-nums">
+      Hand-offs with a decision: {d.decisionReady} of {d.handedOff} ·
+      Recommended option chosen: {d.accepted} · Another option: {d.other} ·
+      Declined: {d.declined} · Had to dig further: {d.hadToDig}
+    </p>
   );
 }
 

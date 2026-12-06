@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { insights } from '../../../src/main/features/auto-run/insights.ts';
+import {
+  decisionStats,
+  insights,
+} from '../../../src/main/features/auto-run/insights.ts';
 import {
   formatDuration,
   insightsRange,
@@ -234,4 +237,53 @@ test('durations read plainly and no data is a dash', () => {
   assert.equal(formatDuration(2 * MIN + 40_000), '2 min 40 s');
   assert.equal(formatDuration(168 * MIN), '2.8 h');
   assert.equal(formatDuration(3 * DAY), '3.0 days');
+});
+
+test('decisionStats counts outcomes', () => {
+  const at = '2026-11-03T10:00:00.000Z';
+  const decided = (outcome) => ({
+    found: [],
+    notDone: [],
+    next: 'Refund',
+    decision: {
+      id: 'd',
+      requestType: 'billing',
+      conclusion: 'Charged twice',
+      confidence: 'high',
+      evidence: [],
+      notChecked: [],
+      options: [],
+      ...(outcome && { outcome: { at, ...outcome } }),
+    },
+  });
+  assert.deepEqual(
+    decisionStats([
+      { found: [], notDone: [], next: 'Reply' },
+      decided(),
+      decided({ kind: 'accepted', optionId: 'refund' }),
+      decided({ kind: 'accepted', optionId: 'refund', hadToDig: true }),
+      decided({ kind: 'other', optionId: 'ask' }),
+      decided({
+        kind: 'declined',
+        reason: 'Refunded by phone',
+        hadToDig: true,
+      }),
+    ]),
+    {
+      handedOff: 6,
+      decisionReady: 5,
+      accepted: 2,
+      other: 1,
+      declined: 1,
+      hadToDig: 2,
+    },
+  );
+  assert.deepEqual(decisionStats([]), {
+    handedOff: 0,
+    decisionReady: 0,
+    accepted: 0,
+    other: 0,
+    declined: 0,
+    hadToDig: 0,
+  });
 });

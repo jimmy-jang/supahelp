@@ -15,7 +15,7 @@ import { publicCaseError } from '../cases/errors.ts';
 import type { CaseService } from '../cases/service.ts';
 import type { Connections } from '../connections/service.ts';
 import type { ZendeskConnector } from '../zendesk/service.ts';
-import { insights } from './insights.ts';
+import { decisionStats, insights } from './insights.ts';
 import type { RunQueue } from './queue.ts';
 import {
   resolveAutoRunModel,
@@ -42,7 +42,12 @@ type Deps = {
   >;
   cases: Pick<
     CaseService,
-    'run' | 'dismiss' | 'requestKey' | 'operationSignal' | 'insightEvents'
+    | 'run'
+    | 'dismiss'
+    | 'requestKey'
+    | 'operationSignal'
+    | 'insightEvents'
+    | 'insightHandoffs'
   >;
   queue: Pick<RunQueue, 'enqueue' | 'resume'>;
   // GET /insights for `context`: the team server's own numbers.
@@ -313,7 +318,32 @@ function handlersFor(deps: Deps) {
           throw Error('insights-unavailable');
         });
       const op = { context, signal: deps.cases.operationSignal() };
-      return insights(await deps.cases.insightEvents(op), from, to);
+      const events = await deps.cases.insightEvents(op);
+      // Cases handed off in the period; a dismissed case is left out.
+      // ponytail: a case keeps only its latest hand-off, so one handed off
+      // twice counts once, with its latest decision.
+      const dismissed = new Set(
+        events.filter((e) => e.kind === 'dismissed').map((e) => e.caseId),
+      );
+      const start = Date.parse(from),
+        end = Date.parse(to);
+      const handedOff = new Set(
+        events
+          .filter(
+            (e) =>
+              e.kind === 'handed_off' &&
+              !dismissed.has(e.caseId) &&
+              Date.parse(e.at) >= start &&
+              Date.parse(e.at) < end,
+          )
+          .map((e) => e.caseId),
+      );
+      return {
+        ...insights(events, from, to),
+        decisions: decisionStats(
+          deps.cases.insightHandoffs([...handedOff], op),
+        ),
+      };
     },
     get: () => snapshot(),
     save: async (input) => {

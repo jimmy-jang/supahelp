@@ -890,6 +890,20 @@ export class CaseService {
     return this.store.events('', '9999-12-31T23:59:59.999Z');
   }
 
+  /** The stored hand-off of each of these cases in the Personal workspace. */
+  insightHandoffs(caseIds: string[], op: CaseOperation): Handoff[] {
+    this.personalOnly(op);
+    this.guard(op);
+    return caseIds.flatMap((id) => {
+      const c = this.store.case(id);
+      return c?.handoff &&
+        c.workspaceId === PERSONAL &&
+        c.ownerId === LOCAL_PERSON
+        ? [c.handoff]
+        : [];
+    });
+  }
+
   /**
    * For the runner only, never IPC. False when a person has since changed the
    * case: a finishing run must not overwrite that.

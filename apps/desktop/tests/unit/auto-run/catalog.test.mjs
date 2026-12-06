@@ -559,8 +559,33 @@ function ipc(
             },
             {
               caseId: 'a',
+              kind: 'handed_off',
+              at: '2026-11-03T10:03:00.000Z',
+            },
+            {
+              caseId: 'a',
               kind: 'resolved',
               at: '2026-11-03T10:05:00.000Z',
+            },
+          ];
+        },
+        insightHandoffs(ids, op) {
+          calls.push(['handoffs', ids, op]);
+          return [
+            {
+              found: [],
+              notDone: [],
+              next: 'Refund',
+              decision: {
+                id: 'd',
+                requestType: 'billing',
+                conclusion: 'Charged twice',
+                confidence: 'high',
+                evidence: [],
+                notChecked: [],
+                options: [],
+                outcome: { kind: 'accepted', at: '2026-11-03T10:04:00.000Z' },
+              },
             },
           ];
         },
@@ -899,9 +924,20 @@ test('insights work in the Personal workspace without auto run', async (t) => {
       medianToResolveManual: 300000,
       reopened: 0,
       perWeek: [{ week: RANGE.from, resolved: 1 }],
+      decisions: {
+        handedOff: 1,
+        decisionReady: 1,
+        accepted: 1,
+        other: 0,
+        declined: 0,
+        hadToDig: 0,
+      },
     },
   });
-  assert.deepEqual(calls, [['insights', { context, signal }]]);
+  assert.deepEqual(calls, [
+    ['insights', { context, signal }],
+    ['handoffs', ['a'], { context, signal }],
+  ]);
 });
 
 test('insights in a team are the server numbers, with or without auto run', async (t) => {
