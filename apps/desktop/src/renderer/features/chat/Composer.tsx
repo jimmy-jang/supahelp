@@ -157,6 +157,7 @@ export function Composer({
       )}
       <textarea
         ref={ref}
+        data-composer
         autoFocus
         rows={large ? 2 : 1}
         value={value}

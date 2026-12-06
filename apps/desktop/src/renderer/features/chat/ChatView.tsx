@@ -301,6 +301,17 @@ export function Thread({
               {(() => {
                 switch (m.kind) {
                   case 'you':
+                    // Supa's own follow-up after a verified action.
+                    if (m.auto)
+                      return (
+                        <p
+                          key={i}
+                          className="m-0 flex items-center gap-1.5 text-meta text-ink-3"
+                        >
+                          <Icon name="check" size={12} />
+                          Supa continued after the approved action was verified
+                        </p>
+                      );
                     return (
                       <div
                         key={i}

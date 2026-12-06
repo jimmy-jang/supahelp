@@ -14,6 +14,12 @@ export function stepLabel({
         return { text: 'Saving your reply draft…', logo: '' };
       case 'propose_zendesk_reply':
         return { text: 'Preparing your reply for approval…', logo: '' };
+      case 'start_investigation':
+        return { text: 'Planning the investigation…', logo: '' };
+      case 'update_plan':
+        return { text: 'Updating the plan…', logo: '' };
+      case 'propose_decision':
+        return { text: 'Preparing a decision…', logo: '' };
       default:
         return { text: 'Working on your request…', logo: '' };
     }

@@ -211,6 +211,8 @@ function HandoffCard({
   }, [note]);
   const source = sourceName(record);
   const draft = handoff.draftReply;
+  const decision = handoff.decision;
+  const recommended = decision?.options.find((o) => o.recommended);
   const open = async () => {
     setError('');
     const r = await window.supahelp
@@ -263,6 +265,7 @@ function HandoffCard({
           <Row label="Not done">{lines(handoff.notDone)}</Row>
         )}
         {handoff.next && <Row label="Next step">{handoff.next}</Row>}
+        {recommended && <Row label="Recommended">{recommended.label}</Row>}
         {draft && (
           <Row label="Draft reply">
             <div className="rounded-item bg-sunk px-3 py-2.5 whitespace-pre-wrap">
@@ -271,8 +274,21 @@ function HandoffCard({
           </Row>
         )}
       </dl>
-      {(draft || canOpen) && (
+      {(draft || canOpen || decision) && (
         <Actions>
+          {decision && (
+            <Button
+              kind="secondary"
+              onClick={() => {
+                const card = document.getElementById(`decision-${decision.id}`);
+                if (!card) return;
+                card.focus({ preventScroll: true });
+                card.scrollIntoView({ block: 'nearest' });
+              }}
+            >
+              Review decision
+            </Button>
+          )}
           {draft && (
             <Button
               kind="secondary"

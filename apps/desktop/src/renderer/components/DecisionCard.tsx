@@ -12,6 +12,8 @@ export function DecisionCard({
   busy,
   cardRef,
   actionId,
+  id,
+  tabIndex,
 }: {
   title: ReactNode;
   label?: string;
@@ -24,11 +26,15 @@ export function DecisionCard({
   busy?: boolean;
   cardRef?: Ref<HTMLElement>;
   actionId?: string;
+  id?: string;
+  tabIndex?: number;
 }) {
   const heading = useId();
   return (
     <section
       ref={cardRef}
+      id={id}
+      tabIndex={tabIndex}
       aria-label={label}
       aria-labelledby={label ? undefined : heading}
       aria-busy={busy || undefined}

@@ -18,6 +18,19 @@ test('names the connected tool a reply is using', () => {
   assert.equal(stepLabel({ server: 'acme', tool: 'x' }).text, 'Using Acme…');
 });
 
+test('names the investigation tools', () => {
+  const labels = {
+    start_investigation: 'Planning the investigation…',
+    update_plan: 'Updating the plan…',
+    propose_decision: 'Preparing a decision…',
+  };
+  for (const [tool, text] of Object.entries(labels))
+    assert.deepEqual(stepLabel({ server: 'supahelp-chat', tool }), {
+      text,
+      logo: '',
+    });
+});
+
 test('describes built-in chat work in user-facing terms', () => {
   const labels = {
     get_chat_work: 'Checking your draft…',

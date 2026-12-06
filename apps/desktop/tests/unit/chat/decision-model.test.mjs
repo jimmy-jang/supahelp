@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  confirmLabel,
+  orderedOptions,
+  outcomeText,
+} from '../../../src/renderer/features/chat/decision-model.ts';
+
+const refund = {
+  id: 'refund',
+  label: 'Refund ch_B',
+  reason: 'Duplicate charge.',
+  recommended: true,
+  action: { connection: 'stripe', operation: 'create_refund', draftVersion: 1 },
+};
+const ask = { id: 'ask', label: 'Ask the customer', reason: 'Unsure.' };
+const reply = { id: 'reply', label: 'Explain', reason: 'R.', reply: 'Hi' };
+
+test('recommended first', () => {
+  const decision = { options: [ask, reply, refund] };
+  assert.deepEqual(
+    orderedOptions(decision).map((o) => o.id),
+    ['refund', 'ask', 'reply'],
+  );
+  assert.deepEqual(
+    decision.options.map((o) => o.id),
+    ['ask', 'reply', 'refund'],
+    'input is not reordered',
+  );
+});
+
+test('confirm label for a refund', () => {
+  assert.equal(confirmLabel(refund, 'refund'), 'Review refund');
+  assert.equal(confirmLabel(refund), 'Review action');
+  assert.equal(confirmLabel(reply), 'Use this reply');
+  assert.equal(confirmLabel(ask), 'Go with this');
+});
+
+test('outcome text per kind', () => {
+  const at = '2026-12-06T00:00:00.000Z';
+  assert.equal(
+    outcomeText({ kind: 'accepted', optionId: 'refund', at }, refund),
+    'Confirmed: Refund ch_B',
+  );
+  assert.equal(
+    outcomeText({ kind: 'other', optionId: 'ask', at }, ask),
+    'Chose: Ask the customer',
+  );
+  assert.equal(
+    outcomeText({ kind: 'declined', reason: 'Already refunded', at }),
+    'Declined: Already refunded',
+  );
+});

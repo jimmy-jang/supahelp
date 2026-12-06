@@ -1,5 +1,7 @@
 import { ConnectorDraftCard } from './features/chat/ConnectorDraftCard';
 import { ChatEvidence } from './features/chat/ChatEvidence';
+import { DecisionPanel } from './features/chat/DecisionPanel';
+import { InvestigationProgress } from './features/chat/InvestigationProgress';
 import { localName } from './features/accounts/snapshots';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -861,6 +863,9 @@ export function App() {
                       ...(message.role === 'user' && message.question
                         ? { question: message.question }
                         : {}),
+                      ...(message.role === 'user' && message.auto
+                        ? { auto: true as const }
+                        : {}),
                     },
           ),
         ...(offerCase ? [{ kind: 'suggest' } as const] : []),
@@ -1252,6 +1257,21 @@ export function App() {
                         }
                       />
                     )}
+                    {realChat.investigation && (
+                      <InvestigationProgress
+                        investigation={realChat.investigation}
+                        reads={realChat.reads}
+                      />
+                    )}
+                    {realChat.decision && (
+                      <DecisionPanel
+                        key={realChat.decision.id}
+                        chatId={realChat.id}
+                        decision={realChat.decision}
+                        draft={realChat.connectorDraft}
+                        busy={realChat.status !== 'idle' || live.sending}
+                      />
+                    )}
                     {(!!realChat.evidence?.length ||
                       !!realChat.connectorChecks?.length) && (
                       <ChatEvidence
@@ -1261,15 +1281,27 @@ export function App() {
                         checks={realChat.connectorChecks}
                       />
                     )}
-                    {realChat.connectorDraft && (
-                      <ConnectorDraftCard
-                        key={realChat.id + '/connector-draft'}
-                        chatId={realChat.id}
-                        draft={realChat.connectorDraft}
-                        busy={realChat.status !== 'idle' || live.sending}
-                        onConnections={() => void openSettings('connections')}
-                      />
-                    )}
+                    {realChat.connectorDraft &&
+                      // An open decision already shows this draft and reviews it.
+                      !(
+                        realChat.decision &&
+                        !realChat.decision.outcome &&
+                        realChat.decision.options.some(
+                          (o) =>
+                            o.action?.connection ===
+                              realChat.connectorDraft?.connection &&
+                            o.action?.draftVersion ===
+                              realChat.connectorDraft?.version,
+                        )
+                      ) && (
+                        <ConnectorDraftCard
+                          key={realChat.id + '/connector-draft'}
+                          chatId={realChat.id}
+                          draft={realChat.connectorDraft}
+                          busy={realChat.status !== 'idle' || live.sending}
+                          onConnections={() => void openSettings('connections')}
+                        />
+                      )}
                     {realChat.customerReply && (
                       <CustomerReplyDraft
                         key={realChat.id}
