@@ -269,16 +269,16 @@ export function chatWorkAgent(input: {
             );
           const requestType = args.requestType as Investigation['requestType'];
           const id = guideFor(requestType, goal);
-          const guide = id && SCENARIO_GUIDES[id] ? id : undefined;
-          const steps: InvestigationStep[] = guide
-            ? (SCENARIO_GUIDES[guide]?.checks ?? []).map((check) => ({
+          const entry = id ? SCENARIO_GUIDES[id] : undefined;
+          const steps: InvestigationStep[] = entry
+            ? entry.checks.map((check) => ({
                 text: check.fact,
                 status: 'pending',
               }))
             : [];
           input.save({ investigation: { requestType, goal, steps } });
           return result({
-            guide: guide ? guideText(guide) : null,
+            guide: id && entry ? guideText(id) : null,
             steps,
             playbooks:
               "Call search_saved_work with the problem summary. A matching published Playbook's steps take priority over this checklist.",

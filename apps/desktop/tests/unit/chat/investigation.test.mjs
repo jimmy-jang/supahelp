@@ -55,6 +55,14 @@ test('each guide exists and maps', () => {
     assert.match(guideText(id), /^Checklist: .+\n1\. /);
 });
 
+test('guide keywords match whole words only', () => {
+  assert.equal(guideFor('bug', 'urgent, important: app crashes'), 'bug');
+  assert.equal(guideFor('question', 'async job explanation'), undefined);
+  assert.equal(guideFor('question', 'unlimited seats?'), undefined);
+  assert.equal(guideFor('billing', 'surcharge on invoice'), undefined);
+  assert.equal(guideFor('billing', 'charged twice'), 'refund');
+});
+
 test('every guide fits update_plan limits', () => {
   for (const [id, guide] of Object.entries(SCENARIO_GUIDES)) {
     assert.ok(guide.checks.length <= 12, id);

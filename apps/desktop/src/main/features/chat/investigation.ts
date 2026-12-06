@@ -171,19 +171,25 @@ export const SCENARIO_GUIDES: Partial<Record<GuideId, Guide>> = {
 export function guideFor(type: RequestType, goal: string): GuideId | undefined {
   if (
     type === 'billing' &&
-    /refund|charge|charged|duplicate|double|twice/i.test(goal)
+    /\b(?:refund|charg(?:e|ing)|duplicate|double|twice)(?:s|d|es|ed)?\b/i.test(
+      goal,
+    )
   )
     return 'refund';
   if (
     (type === 'other' || type === 'bug') &&
-    /export|import|csv|download|sync|missing data/i.test(goal)
+    /\b(?:export|import|csv|download|sync)(?:s|es|ed|ing)?\b|\bmissing data\b/i.test(
+      goal,
+    )
   )
     return 'data-export';
   if (type === 'bug') return 'bug';
   if (type === 'access') return 'access';
   if (
     type === 'question' &&
-    /plan|price|billing|invoice|feature|limit/i.test(goal)
+    /\b(?:plan|price|billing|invoice|feature|limit)(?:s|es|ed|ing)?\b/i.test(
+      goal,
+    )
   )
     return 'plan-question';
   return undefined;
