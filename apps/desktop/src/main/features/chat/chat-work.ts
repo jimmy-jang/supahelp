@@ -268,7 +268,8 @@ export function chatWorkAgent(input: {
               true,
             );
           const requestType = args.requestType as Investigation['requestType'];
-          const guide = guideFor(requestType, goal);
+          const id = guideFor(requestType, goal);
+          const guide = id && SCENARIO_GUIDES[id] ? id : undefined;
           const steps: InvestigationStep[] = guide
             ? (SCENARIO_GUIDES[guide]?.checks ?? []).map((check) => ({
                 text: check.fact,

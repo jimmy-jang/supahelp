@@ -47,7 +47,7 @@ test('start_investigation without a guide has no steps', async () => {
   const body = parse(
     await tools.call('start_investigation', {
       requestType: 'question',
-      goal: 'what plan',
+      goal: 'how do I reset',
     }),
   );
   assert.equal(body.guide, null);

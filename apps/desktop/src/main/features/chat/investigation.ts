@@ -24,7 +24,6 @@ export type Guide = {
   checks: { fact: string; sources: string }[];
 };
 
-// Task 11 adds the other guides.
 export const SCENARIO_GUIDES: Partial<Record<GuideId, Guide>> = {
   refund: {
     title: 'Duplicate or wrong charge / refund',
@@ -59,13 +58,135 @@ export const SCENARIO_GUIDES: Partial<Record<GuideId, Guide>> = {
       },
     ],
   },
+  bug: {
+    title: 'Bug report',
+    checks: [
+      {
+        fact: 'Exact symptom, steps and when it started',
+        sources: 'Ticket',
+      },
+      {
+        fact: 'Errors around the reported time',
+        sources: 'Sentry, New Relic or Datadog',
+      },
+      {
+        fact: 'Recent deploys or incidents',
+        sources: 'PagerDuty, incident.io, Rootly; GitHub or Linear',
+      },
+      {
+        fact: 'How many customers are affected',
+        sources: 'search_references, search_saved_work',
+      },
+      {
+        fact: 'A known issue already filed',
+        sources: 'Linear, Jira or GitHub issues',
+      },
+      {
+        fact: 'A workaround',
+        sources: 'Playbooks',
+      },
+      {
+        fact: 'Prepared action: file an engineering issue with steps, evidence and what was ruled out',
+        sources: 'save_connector_draft',
+      },
+    ],
+  },
+  access: {
+    title: 'Access or sign-in problem',
+    checks: [
+      {
+        fact: 'The requester matches the account',
+        sources: 'Ticket, find_case_customers',
+      },
+      {
+        fact: 'What the sign-in records show: logins, lockouts, SSO and 2FA errors',
+        sources: 'The connected logs',
+      },
+      {
+        fact: 'Whether the plan or seat status blocks access',
+        sources: 'Stripe subscription',
+      },
+      {
+        fact: 'A recent change to the account or the domain',
+        sources: 'Ticket history',
+      },
+      {
+        fact: 'Prepared action: the reply with exact steps, or an account change, as a draft only',
+        sources: 'save_zendesk_reply, save_connector_draft',
+      },
+    ],
+  },
+  'plan-question': {
+    title: 'Plan, price or limit question',
+    checks: [
+      {
+        fact: 'Who is asking',
+        sources: 'Customer',
+      },
+      {
+        fact: 'The current plan and price',
+        sources: 'Stripe get_subscription, get_price',
+      },
+      {
+        fact: 'What the policy or docs say for that plan',
+        sources: 'Playbooks, Notion or Confluence',
+      },
+      {
+        fact: 'Whether it is really a bug rather than a plan limit',
+        sources: 'The connected logs',
+      },
+      {
+        fact: 'A reply that cites the source',
+        sources: 'save_zendesk_reply',
+      },
+    ],
+  },
+  'data-export': {
+    title: 'Export or data problem',
+    checks: [
+      {
+        fact: 'Which export, format and workspace, and when it started',
+        sources: 'Ticket',
+      },
+      {
+        fact: 'Errors for that job',
+        sources: 'The connected logs',
+      },
+      {
+        fact: 'Size or limit causes',
+        sources: 'The connected logs; plan',
+      },
+      {
+        fact: 'Other customers affected',
+        sources: 'search_saved_work',
+      },
+      {
+        fact: 'A workaround or engineering issue',
+        sources: 'save_connector_draft',
+      },
+    ],
+  },
 };
 
 export function guideFor(type: RequestType, goal: string): GuideId | undefined {
-  return type === 'billing' &&
+  if (
+    type === 'billing' &&
     /refund|charge|charged|duplicate|double|twice/i.test(goal)
-    ? 'refund'
-    : undefined;
+  )
+    return 'refund';
+  if (
+    (type === 'other' || type === 'bug') &&
+    /export|import|csv|download|sync|missing data/i.test(goal)
+  )
+    return 'data-export';
+  if (type === 'bug') return 'bug';
+  if (type === 'access') return 'access';
+  if (
+    type === 'question' &&
+    /plan|price|billing|invoice|feature|limit/i.test(goal)
+  )
+    return 'plan-question';
+  return undefined;
 }
 
 export function guideText(id: GuideId): string {
