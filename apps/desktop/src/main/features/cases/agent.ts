@@ -521,7 +521,9 @@ export function caseAgent(
           );
           writes++;
         } else if (autoRun && name === 'hand_off') {
-          const { caseTitle, ...handoff } = args;
+          // The run takes its decision from propose_decision; one passed here
+          // must not make checkedHandoff discard found/notDone/next.
+          const { caseTitle, decision: _decision, ...handoff } = args;
           let title: string | undefined;
           if (caseTitle !== undefined) {
             try {

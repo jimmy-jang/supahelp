@@ -197,6 +197,20 @@ test('auto-run agent has hand_off and no set_case_status', async (t) => {
       stoppedReason: 'missing-tool',
     },
   ]);
+  // A decision belongs in propose_decision: one passed here, even a
+  // malformed one, is dropped and the hand-off is kept.
+  const withDecision = await agent.call('hand_off', {
+    found: ['Two invoices'],
+    notDone: [],
+    next: 'Refund.',
+    decision: { conclusion: 7, options: 'nope' },
+  });
+  assert.notEqual(withDecision.isError, true);
+  assert.deepEqual(handOffs.at(-1), {
+    found: ['Two invoices'],
+    notDone: [],
+    next: 'Refund.',
+  });
 });
 
 test('a normal case agent has no hand_off', async (t) => {
