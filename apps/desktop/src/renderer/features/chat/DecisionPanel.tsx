@@ -241,7 +241,7 @@ export function DecisionPanel({
             fields={actionFields(prepared.operation, prepared.parameters)}
           />
         </div>
-      ) : action ? (
+      ) : action && !outcome ? (
         <p className="m-0 text-meta text-ink-2">
           The prepared action changed after this decision. Ask Supa to prepare
           it again.
