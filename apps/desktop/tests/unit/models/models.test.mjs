@@ -385,3 +385,64 @@ test('catalog draft reviews bind to the saved destination and use its existing a
   );
   assert.equal(reviewed.length, 1);
 });
+
+test('a draft review returns its newest receipt', async () => {
+  const draft = {
+    connection: 'stripe',
+    destination: 'Stripe',
+    binding: 'b',
+    operation: 'refund_charge',
+    version: 1,
+    parameters: { charge_id: 'ch_1', amount: 14900 },
+  };
+  const action = (id, status, extra = {}) => ({
+    id,
+    chatId: 'chat',
+    tool: 'refund_charge',
+    arguments: draft.parameters,
+    status,
+    ...extra,
+  });
+  // Newest first, as ConnectionActions keeps them.
+  const actions = [
+    action('other-chat', 'verified', { chatId: 'other' }),
+    action('other-amount', 'verified', {
+      arguments: { ...draft.parameters, amount: 1 },
+    }),
+    action('old', 'cancelled'),
+  ];
+  const connections = {
+    resumeChat: () => {},
+    agents: async () => [
+      {
+        id: 'stripe',
+        binding: 'b',
+        agent: {
+          tools: [{ name: 'refund_charge' }],
+          call: async () => {
+            actions.unshift(action('new', 'verified'));
+            return { content: [] };
+          },
+        },
+      },
+    ],
+    snapshot: () => ({
+      connections: [{ id: 'stripe', actions: [...actions] }],
+    }),
+  };
+  const models = new ChatModels(
+    '/dev/null',
+    {},
+    {},
+    undefined,
+    undefined,
+    connections,
+  );
+  const receipt = await models.reviewConnectorDraft(
+    'chat',
+    () => draft,
+    () => {},
+  );
+  assert.equal(receipt.id, 'new');
+  assert.equal(receipt.status, 'verified');
+});

@@ -253,11 +253,26 @@ export function registerChatIpc({
     // Nothing awaits between the checks and here: the approval reads the
     // reviewed draft before a person can send or edit.
     if (action)
-      review = models.reviewConnectorDraft(
-        chatId,
-        () => chats.readConnectorDraft(chatId, action.draftVersion),
-        guard,
-      );
+      review = models
+        .reviewConnectorDraft(
+          chatId,
+          () => chats.readConnectorDraft(chatId, action.draftVersion),
+          guard,
+        )
+        .then((receipt) => {
+          // Only a verified write continues; the receipt card shows the rest.
+          if (receipt?.status !== 'verified') return;
+          guard();
+          chats.send(
+            {
+              chatId,
+              text: `Approved ${action.operation} verified (receipt ${receipt.id}). Continue: record the result on the case, draft the customer reply with the real result, and propose Ready to confirm.`,
+            },
+            [],
+            true,
+          );
+          sent?.(chatId);
+        });
     else {
       chats.send({ chatId, text: `Go with: ${option.label}` });
       sent?.(chatId);

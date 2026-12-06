@@ -94,6 +94,8 @@ function setup(t, { store, cases } = {}) {
       guard();
       s.reviews.push({ chatId, version: draft.version });
       await s.approval;
+      if (s.denied) throw Error('connector-draft-reviewed');
+      return s.receipt;
     },
   };
   const handlers = new Map(),
@@ -388,4 +390,68 @@ test('outcome reaches the case hand-off', async (t) => {
     false,
   );
   assert.equal(stored().decision.outcome.kind, 'declined');
+});
+
+const receipt = (status) => ({
+  id: 'act_9f2c',
+  chatId: 'x',
+  tool: 'refund_charge',
+  arguments: DRAFT.parameters,
+  status,
+});
+const FOLLOW_UP =
+  'Approved refund_charge verified (receipt act_9f2c). Continue: record the result on the case, draft the customer reply with the real result, and propose Ready to confirm.';
+
+test('verified refund continues once', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  s.receipt = receipt('verified');
+  assert.equal((await s.confirm(id, 'refund')).ok, true);
+  await until(() => s.chat(id).status === 'idle');
+  const auto = s.chat(id).messages.filter((m) => m.auto);
+  assert.deepEqual(auto, [{ role: 'user', auto: true, text: FOLLOW_UP }]);
+  assert.match(auto[0].text, /act_9f2c/);
+  assert.deepEqual(s.sent, [id]);
+  // The decision is answered: a second confirm starts nothing.
+  assert.equal((await s.confirm(id, 'refund')).ok, false);
+  assert.equal(s.chat(id).messages.filter((m) => m.auto).length, 1);
+});
+
+test('unknown outcome does not continue', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  s.receipt = receipt('unknown');
+  assert.equal((await s.confirm(id, 'refund')).ok, true);
+  assert.equal(s.chat(id).messages.length, 2);
+  assert.deepEqual(s.sent, []);
+});
+
+test('cancelled approval does not continue', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  s.denied = true;
+  assert.equal((await s.confirm(id, 'refund')).ok, false);
+  assert.equal(s.chat(id).messages.length, 2);
+  assert.deepEqual(s.sent, []);
+});
+
+test('the draft card review does not continue', async (t) => {
+  const s = setup(t);
+  s.work = s.prepared();
+  const chatId = s.chats.send({ text: 'Refund them?' });
+  await until(() => s.chat(chatId).status === 'idle');
+  s.receipt = receipt('verified');
+  const result = await s.call('chat:review-connector-draft', {
+    chatId,
+    version: 1,
+  });
+  assert.deepEqual(result, { ok: true, value: undefined });
+  assert.equal(s.chat(chatId).messages.length, 2);
+});
+
+test('a renderer send cannot mark a turn automatic', async (t) => {
+  const s = setup(t);
+  const chatId = await s.call('chat:send', { text: 'Hi', auto: true });
+  await until(() => s.chat(chatId.value).status === 'idle');
+  assert.equal(s.chat(chatId.value).messages[0].auto, undefined);
 });

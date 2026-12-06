@@ -142,22 +142,26 @@ export class ChatModels {
         )
       )
         throw Error('connector-draft-changed');
-      const receipts =
-        (linear
-          ? this.linear?.snapshot().actions
-          : this.connections
-              ?.snapshot()
-              .connections.find((item) => item.id === draft.connection)
-              ?.actions) ?? [];
-      if (
-        receipts.some(
+      // Newest first: ConnectionActions adds each receipt at the front.
+      const receipts = () =>
+        (
+          (linear
+            ? this.linear?.snapshot().actions
+            : this.connections
+                ?.snapshot()
+                .connections.find((item) => item.id === draft.connection)
+                ?.actions) ?? []
+        ).filter(
           (item) =>
             item.chatId === chatId &&
             item.tool === draft.operation &&
-            !['cancelled', 'failed'].includes(item.status) &&
             Object.entries(draft.parameters).every(([key, value]) =>
               isDeepStrictEqual(item.arguments[key], value),
             ),
+        );
+      if (
+        receipts().some(
+          (item) => !['cancelled', 'failed'].includes(item.status),
         )
       )
         throw Error('connector-draft-reviewed');
@@ -166,6 +170,7 @@ export class ChatModels {
         draft.parameters,
       );
       if (result.isError) throw Error('connector-draft-reviewed');
+      return receipts()[0];
     } finally {
       this.reviewingConnectorDrafts.delete(chatId);
     }

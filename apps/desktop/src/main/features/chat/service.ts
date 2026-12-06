@@ -268,7 +268,8 @@ export class ChatService {
     return id;
   }
 
-  send(input: SendMessage, files: ChatFile[] = []): string {
+  // `auto`: Supa sent this turn itself; never set from the renderer.
+  send(input: SendMessage, files: ChatFile[] = [], auto = false): string {
     if (
       !input ||
       typeof input !== 'object' ||
@@ -367,6 +368,7 @@ export class ChatService {
       text,
       undefined,
       clarification?.question,
+      auto,
     );
     return id;
   }
@@ -457,6 +459,7 @@ export class ChatService {
     // Set for an Auto run turn.
     step?: (server: string, tool: string) => void,
     question?: string,
+    auto = false,
   ) {
     const id = chat.id;
     const background = !!step;
@@ -464,6 +467,7 @@ export class ChatService {
       {
         role: 'user',
         ...(question ? { question } : {}),
+        ...(auto ? { auto: true as const } : {}),
         text: text + files.map((file) => `\n[Attached: ${file.name}]`).join(''),
       },
       { role: 'assistant', text: '' },
