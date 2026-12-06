@@ -52,14 +52,25 @@ for (const { provider, key, model } of adapters) {
     () => null,
   );
   await credentials.set(provider, 'api-key', key);
-  const claude = new ClaudeCode(
-    join(home, 'claude.json'),
-    join(home, 'workspace'),
-    credentials,
-  );
-  const codex = new Codex(join(home, 'codex'), undefined, credentials);
-  const adapter = provider === 'claude' ? claude : codex;
-  const listed = await adapter.models();
+  // Only the adapter with a key is real; the other one is never built.
+  const claude =
+    provider === 'claude'
+      ? new ClaudeCode(
+          join(home, 'claude.json'),
+          join(home, 'workspace'),
+          credentials,
+        )
+      : { status: async () => ({ state: 'missing' }), models: async () => [] };
+  const codex =
+    provider === 'chatgpt'
+      ? new Codex(join(home, 'codex'), undefined, credentials)
+      : {
+          status: async () => ({ id: 'chatgpt', state: 'missing' }),
+          close() {},
+        };
+  const listed = (await (provider === 'claude' ? claude : codex).models())
+    // ChatModels drops 'default'.
+    .filter((m) => (m.value ?? m.model) !== 'default');
   const selection = {
     provider,
     model:
