@@ -1262,6 +1262,7 @@ export function App() {
                       <InvestigationProgress
                         investigation={realChat.investigation}
                         reads={realChat.reads}
+                        running={realChat.status !== 'idle'}
                       />
                     )}
                     {realChat.decision && (

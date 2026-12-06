@@ -1,23 +1,21 @@
-import type {
-  EvidenceRead,
-  Investigation,
-  InvestigationStep,
-} from '../../../contracts/chat';
+import type { EvidenceRead, Investigation } from '../../../contracts/chat';
 import { ConnectionLogo } from '../../components/ConnectionLogo';
 import { DecisionCard } from '../../components/DecisionCard';
 import { Icon } from '../../components/Icon';
 import { connectionCatalog } from '../../fixtures/connections';
 import { toolTitle } from './action-fields';
-import { REQUEST_TYPE } from './decision-model';
+import { REQUEST_TYPE, shownStep } from './decision-model';
 
-const STEP: Record<InvestigationStep['status'], string> = {
+type Shown = ReturnType<typeof shownStep>;
+const STEP: Record<Shown, string> = {
   pending: 'Not started',
   active: 'In progress',
+  unfinished: 'Not finished',
   done: 'Done',
   skipped: 'Skipped',
 };
 
-function StepMark({ status }: { status: InvestigationStep['status'] }) {
+function StepMark({ status }: { status: Shown }) {
   if (status === 'done')
     return (
       <span className="flex text-ok">
@@ -46,9 +44,12 @@ export const connectorName = (id: string) =>
 export function InvestigationProgress({
   investigation,
   reads = [],
+  running,
 }: {
   investigation: Investigation;
   reads?: EvidenceRead[];
+  /** A turn or run is working; otherwise an active step was left unfinished. */
+  running: boolean;
 }) {
   return (
     <DecisionCard
@@ -61,10 +62,12 @@ export function InvestigationProgress({
           {investigation.steps.map((step, i) => (
             <li key={i} className="flex items-start gap-2">
               <span className="mt-[3px] flex-none">
-                <StepMark status={step.status} />
+                <StepMark status={shownStep(step.status, running)} />
               </span>
               <span className="min-w-0 break-words">
-                <span className="sr-only">{STEP[step.status]}: </span>
+                <span className="sr-only">
+                  {STEP[shownStep(step.status, running)]}:{' '}
+                </span>
                 <span
                   className={
                     step.status === 'skipped' ? 'text-ink-3' : undefined

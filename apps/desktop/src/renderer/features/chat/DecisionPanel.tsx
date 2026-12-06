@@ -6,6 +6,7 @@ import { DecisionCard } from '../../components/DecisionCard';
 import { ActionFields } from './ActionFields';
 import { actionFields } from './action-fields';
 import {
+  canConfirm,
   confirmLabel,
   orderedOptions,
   outcomeText,
@@ -145,7 +146,7 @@ export function DecisionPanel({
         ) : (
           <>
             <Button
-              disabled={busy || pending || !selected}
+              disabled={busy || pending || !canConfirm(selected, draft)}
               onClick={() => {
                 if (!selected) return;
                 if (selected.action)

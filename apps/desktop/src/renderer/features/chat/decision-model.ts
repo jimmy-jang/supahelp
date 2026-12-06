@@ -4,7 +4,10 @@ import type {
   DecisionOutcome,
   RequestType,
 } from '@supahelp/contracts/auto-run';
-import type { ConnectorDraft } from '../../../contracts/chat.ts';
+import type {
+  ConnectorDraft,
+  InvestigationStep,
+} from '../../../contracts/chat.ts';
 
 /** The recommended option first, then the rest in the order Supa gave them. */
 export const orderedOptions = (d: Pick<Decision, 'options'>) => [
@@ -21,6 +24,19 @@ export const usesDraft = (
   o.action?.connection === draft.connection &&
   o.action.operation === draft.operation &&
   o.action.draftVersion === draft.version;
+
+/** An option's action can only be confirmed on the draft it was made on. */
+export const canConfirm = (
+  o: DecisionOption | undefined,
+  draft?: Pick<ConnectorDraft, 'connection' | 'operation' | 'version'>,
+) => !!o && (!o.action || usesDraft(o, draft));
+
+/** A step left active when the chat stopped is unfinished, not in progress. */
+export const shownStep = (
+  status: InvestigationStep['status'],
+  running: boolean,
+): InvestigationStep['status'] | 'unfinished' =>
+  status === 'active' && !running ? 'unfinished' : status;
 
 export const confirmLabel = (o: DecisionOption, operationLabel?: string) =>
   o.action

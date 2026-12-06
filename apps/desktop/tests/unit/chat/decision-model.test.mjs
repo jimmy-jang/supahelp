@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  canConfirm,
   confirmLabel,
+  shownStep,
   orderedOptions,
   outcomeText,
   usesDraft,
@@ -65,4 +67,26 @@ test('an option uses a draft only with the same connection, operation and versio
   assert.equal(usesDraft(refund, { ...draft, connection: 'y' }), false);
   assert.equal(usesDraft(refund, undefined), false);
   assert.equal(usesDraft(reply, draft), false);
+});
+
+test('confirm needs the prepared draft when the option has an action', () => {
+  const draft = {
+    connection: 'stripe',
+    operation: 'create_refund',
+    version: 1,
+  };
+  assert.equal(canConfirm(refund, draft), true);
+  assert.equal(canConfirm(refund, { ...draft, version: 2 }), false);
+  assert.equal(canConfirm(refund, undefined), false);
+  assert.equal(canConfirm(ask, undefined), true);
+  assert.equal(canConfirm(reply, draft), true);
+  assert.equal(canConfirm(undefined, draft), false);
+});
+
+test('an active step is unfinished once nothing runs', () => {
+  assert.equal(shownStep('active', true), 'active');
+  assert.equal(shownStep('active', false), 'unfinished');
+  for (const status of ['pending', 'done', 'skipped'])
+    for (const running of [true, false])
+      assert.equal(shownStep(status, running), status);
 });
