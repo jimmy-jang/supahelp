@@ -263,14 +263,20 @@ export function registerChatIpc({
           // Only a verified write continues; the receipt card shows the rest.
           if (receipt?.status !== 'verified') return;
           guard();
-          chats.send(
-            {
-              chatId,
-              text: `Approved ${action.operation} verified (receipt ${receipt.id}). Continue: record the result on the case, draft the customer reply with the real result, and propose Ready to confirm.`,
-            },
-            [],
-            true,
-          );
+          try {
+            chats.send(
+              {
+                chatId,
+                text: `Approved ${action.operation} verified (receipt ${receipt.id}). Continue: record the result on the case, draft the customer reply with the real result, and propose Ready to confirm.`,
+              },
+              [],
+              true,
+            );
+          } catch {
+            // A running reply or a full chat: the write is verified and its
+            // receipt card shows it, so Confirm still succeeds.
+            return;
+          }
           sent?.(chatId);
         });
     else {

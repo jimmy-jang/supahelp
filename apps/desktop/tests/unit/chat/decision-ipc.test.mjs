@@ -417,6 +417,25 @@ test('verified refund continues once', async (t) => {
   assert.equal(s.chat(id).messages.filter((m) => m.auto).length, 1);
 });
 
+test('a running reply skips the follow-up', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  s.receipt = receipt('verified');
+  const send = s.chats.send.bind(s.chats);
+  s.chats.send = (input, files, auto) => {
+    if (auto) throw Error('reply-running');
+    return send(input, files, auto);
+  };
+  assert.deepEqual(await s.confirm(id, 'refund'), {
+    ok: true,
+    value: undefined,
+  });
+  assert.equal(s.chat(id).messages.filter((m) => m.auto).length, 0);
+  assert.equal(s.chat(id).messages.length, 2);
+  assert.equal(s.reviews.length, 1);
+  assert.deepEqual(s.sent, []);
+});
+
 test('unknown outcome does not continue', async (t) => {
   const s = setup(t);
   const id = await s.run();
