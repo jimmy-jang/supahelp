@@ -61,6 +61,10 @@ test('guide keywords match whole words only', () => {
   assert.equal(guideFor('question', 'unlimited seats?'), undefined);
   assert.equal(guideFor('billing', 'surcharge on invoice'), undefined);
   assert.equal(guideFor('billing', 'charged twice'), 'refund');
+  assert.equal(guideFor('billing', 'I was overcharged'), 'refund');
+  assert.equal(guideFor('billing', 'customer filed a chargeback'), 'refund');
+  assert.equal(guideFor('billing', 'refunding the order'), 'refund');
+  assert.equal(guideFor('question', 'pricing for teams'), 'plan-question');
 });
 
 test('every guide fits update_plan limits', () => {
