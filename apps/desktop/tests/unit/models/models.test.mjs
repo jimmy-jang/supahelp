@@ -446,3 +446,69 @@ test('a draft review returns its newest receipt', async () => {
   assert.equal(receipt.id, 'new');
   assert.equal(receipt.status, 'verified');
 });
+
+test('a review refused before the approval never reports it opened', async () => {
+  const draft = {
+    connection: 'stripe',
+    destination: 'Stripe',
+    binding: 'b',
+    operation: 'refund_charge',
+    version: 1,
+    parameters: { charge_id: 'ch_1', amount: 14900 },
+  };
+  const events = [];
+  let tools = [{ name: 'refund_charge' }];
+  const actions = [];
+  const connections = {
+    resumeChat: () => {},
+    agents: async () => [
+      {
+        id: 'stripe',
+        binding: 'b',
+        agent: {
+          tools,
+          call: async () => {
+            events.push('call');
+            actions.unshift({
+              id: 'new',
+              chatId: 'chat',
+              tool: 'refund_charge',
+              arguments: draft.parameters,
+              status: 'verified',
+            });
+            return { content: [] };
+          },
+        },
+      },
+    ],
+    snapshot: () => ({ connections: [{ id: 'stripe', actions }] }),
+  };
+  const models = new ChatModels(
+    '/dev/null',
+    {},
+    {},
+    undefined,
+    undefined,
+    connections,
+  );
+  const review = () =>
+    models.reviewConnectorDraft(
+      'chat',
+      () => draft,
+      () => {},
+      () => events.push('opened'),
+    );
+  const canUse = models.canUse;
+  models.canUse = async () => false;
+  await assert.rejects(review(), /account-access/);
+  models.canUse = canUse;
+  tools = [];
+  await assert.rejects(review(), /connector-draft-changed/);
+  tools = [{ name: 'refund_charge' }];
+  assert.deepEqual(events, []);
+  await review();
+  assert.deepEqual(events, ['opened', 'call']);
+  // A receipt already exists: refused before a second approval opens.
+  await assert.rejects(review(), /connector-draft-reviewed/);
+  assert.deepEqual(events, ['opened', 'call']);
+});

@@ -614,21 +614,28 @@ export class ChatService {
       (!option || (outcome.kind === 'accepted') !== !!option.recommended)
     )
       throw Error('decision-changed');
+    if (this.turns.has(chatId)) throw Error('reply-running');
     const action = option?.action;
     const draft = chat.connectorDraft;
     // Only the exact draft the decision was made on.
     if (
       action &&
-      (this.turns.has(chatId) ||
-        draft?.version !== action.draftVersion ||
+      (draft?.version !== action.draftVersion ||
         draft.connection !== action.connection ||
         draft.operation !== action.operation)
     )
       throw Error('reply-draft-changed');
-    if (this.turns.has(chatId)) throw Error('reply-running');
     decision.outcome = { ...outcome, at: new Date().toISOString() };
     this.publish(chat);
     return structuredClone(decision);
+  }
+
+  /** Clears an outcome whose approval never opened, so Confirm works again. */
+  undecide(chatId: string, decisionId: string) {
+    const chat = this.chats.get(chatId);
+    if (chat?.decision?.id !== decisionId || !chat.decision.outcome) return;
+    delete chat.decision.outcome;
+    this.publish(chat);
   }
 
   /** Marks an answered decision as one the person had to dig into. */

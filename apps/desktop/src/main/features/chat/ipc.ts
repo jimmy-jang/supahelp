@@ -249,41 +249,64 @@ export function registerChatIpc({
     chats.takeBack(chatId);
     const option = decision.options.find((item) => item.id === optionId)!;
     const action = option.action;
-    let review: Promise<void> | undefined;
-    // Nothing awaits between the checks and here: the approval reads the
-    // reviewed draft before a person can send or edit.
-    if (action)
-      review = models
-        .reviewConnectorDraft(
-          chatId,
-          () => chats.readConnectorDraft(chatId, action.draftVersion),
-          guard,
-        )
-        .then((receipt) => {
-          // Only a verified write continues; the receipt card shows the rest.
-          if (receipt?.status !== 'verified') return;
-          guard();
-          try {
-            chats.send(
-              {
-                chatId,
-                text: `Approved ${action.operation} verified (receipt ${receipt.id}). Continue: record the result on the case, draft the customer reply with the real result, and propose Ready to confirm.`,
-              },
-              [],
-              true,
-            );
-          } catch {
-            // A running reply or a full chat: the write is verified and its
-            // receipt card shows it, so Confirm still succeeds.
-            return;
-          }
-          sent?.(chatId);
-        });
-    else {
-      chats.send({ chatId, text: `Go with: ${option.label}` });
+    // The next session sees only text history, so both turns name the decision.
+    if (!action) {
+      chats.send({
+        chatId,
+        text: [
+          `Go with: ${option.label}`,
+          `Why: ${option.reason}`,
+          `Decision: ${decision.conclusion}`,
+          ...(option.reply ? [`Reply: ${option.reply.slice(0, 2000)}`] : []),
+        ].join('\n'),
+      });
       sent?.(chatId);
+      await decided?.(chatId, decision);
+      return;
     }
-    await Promise.all([review, decided?.(chatId, decision)]);
+    // The case records the outcome only once the approval opens; a review
+    // refused before that leaves the decision unanswered.
+    let opened = false;
+    let recorded: Promise<void> | undefined;
+    const record = () => {
+      if (opened) return recorded;
+      opened = true;
+      return (recorded = decided?.(chatId, decision));
+    };
+    let receipt;
+    try {
+      // Nothing awaits between the checks and here: the approval reads the
+      // reviewed draft before a person can send or edit.
+      receipt = await models.reviewConnectorDraft(
+        chatId,
+        () => chats.readConnectorDraft(chatId, action.draftVersion),
+        guard,
+        () => void record(),
+      );
+    } catch (error) {
+      if (opened) await recorded;
+      else chats.undecide(chatId, decisionId);
+      throw error;
+    }
+    await record();
+    // Only a verified write continues; the receipt card shows the rest.
+    if (receipt?.status !== 'verified') return;
+    guard();
+    try {
+      chats.send(
+        {
+          chatId,
+          text: `Approved ${action.operation} verified (receipt ${receipt.id}). Decision: ${decision.conclusion} Chosen: ${option.label} (${option.reason}). Continue: record the result on the case, draft the customer reply with the real result, and propose Ready to confirm.`,
+        },
+        [],
+        true,
+      );
+    } catch {
+      // A running reply or a full chat: the write is verified and its
+      // receipt card shows it, so Confirm still succeeds.
+      return;
+    }
+    sent?.(chatId);
   });
   handle('chat:decision-decline', async (input) => {
     const { chatId, decisionId, reason } = decisionInput(input, ['reason']);

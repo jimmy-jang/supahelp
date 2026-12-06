@@ -78,6 +78,7 @@ function setup(t, { store, cases } = {}) {
       provider: 'claude',
       close() {},
       async *reply() {
+        await s.gate;
         // The model's work this turn, as its tools would save it.
         if (s.work) s.chats.chatWork(chatId, s.work);
         s.work = undefined;
@@ -88,11 +89,14 @@ function setup(t, { store, cases } = {}) {
   };
   s.chats = new ChatService(s.provider, () => {}, store);
   s.models = {
-    async reviewConnectorDraft(chatId, read, guard) {
+    async reviewConnectorDraft(chatId, read, guard, opened) {
       // As the real one does: it reads the draft before opening the approval.
       const draft = read();
       guard();
       s.reviews.push({ chatId, version: draft.version });
+      // A refusal before the approval opens (account, binding, receipt).
+      if (s.refuse) throw Error(s.refuse);
+      opened?.();
       await s.approval;
       if (s.denied) throw Error('connector-draft-reviewed');
       return s.receipt;
@@ -217,7 +221,10 @@ test('choosing another option sends one turn', async (t) => {
   await until(() => s.chat(id).status === 'idle');
   const users = s.chat(id).messages.filter((m) => m.role === 'user');
   assert.equal(users.length, 2);
-  assert.equal(users.at(-1).text, 'Go with: Ask the customer first');
+  assert.equal(
+    users.at(-1).text,
+    'Go with: Ask the customer first\nWhy: Confirm first.\nDecision: The customer was charged twice for the same plan.',
+  );
   assert.equal(s.chat(id).decision.outcome.kind, 'other');
   assert.equal(s.chat(id).decision.outcome.optionId, 'ask');
   assert.deepEqual(s.reviews, []);
@@ -400,7 +407,7 @@ const receipt = (status) => ({
   status,
 });
 const FOLLOW_UP =
-  'Approved refund_charge verified (receipt act_9f2c). Continue: record the result on the case, draft the customer reply with the real result, and propose Ready to confirm.';
+  'Approved refund_charge verified (receipt act_9f2c). Decision: The customer was charged twice for the same plan. Chosen: Refund the duplicate charge (Two identical charges on one day.). Continue: record the result on the case, draft the customer reply with the real result, and propose Ready to confirm.';
 
 test('verified refund continues once', async (t) => {
   const s = setup(t);
@@ -452,6 +459,97 @@ test('cancelled approval does not continue', async (t) => {
   assert.equal((await s.confirm(id, 'refund')).ok, false);
   assert.equal(s.chat(id).messages.length, 2);
   assert.deepEqual(s.sent, []);
+  // The approval opened: the person answered, so the outcome stays.
+  assert.equal(s.chat(id).decision.outcome.kind, 'accepted');
+  assert.equal(s.decided.length, 1);
+});
+
+for (const cause of [
+  'account-access',
+  'connector-draft-changed',
+  'connector-draft-reviewed',
+])
+  test(`a review refused before the approval (${cause}) keeps no outcome`, async (t) => {
+    const { environment } = caseEnvironment();
+    const cases = new CaseService(
+      new CaseStore(':memory:'),
+      () => {},
+      environment,
+    );
+    t.after(() => cases.close());
+    const op = () => caseOperation(environment.context());
+    await cases.prepare(op());
+    const { caseId } = await cases.intake(
+      {
+        requestKey: 'zd:acme:48202',
+        title: 'Charged twice',
+        ticket: 'ZD #48202',
+        text: 'I was charged twice.',
+        receivedAt: '2026-11-27T09:00:00Z',
+      },
+      op(),
+    );
+    const s = setup(t, {
+      cases: async (chatId, decision) => {
+        const linked = cases.caseForChat(chatId);
+        if (linked)
+          await cases.setDecisionOutcome(
+            linked,
+            decision.id,
+            decision.outcome,
+            op(),
+          );
+      },
+    });
+    const id = await s.run();
+    cases.linkChat(caseId, id, op());
+    cases.run(caseId, op());
+    await cases.setRunStatus(caseId, 'handoff', op(), {
+      handoff: {
+        found: ['Two charges'],
+        notDone: [],
+        next: 'Refund',
+        decision: DECISION,
+      },
+    });
+    s.refuse = cause;
+    assert.deepEqual(await s.confirm(id, 'refund'), {
+      ok: false,
+      error: publicChatError(Error(cause)),
+    });
+    assert.equal(s.chat(id).decision.outcome, undefined);
+    assert.deepEqual(s.decided, []);
+    assert.equal(cases.read(caseId, op()).handoff.decision.outcome, undefined);
+    // Confirm works again once the cause is fixed.
+    s.refuse = undefined;
+    assert.equal((await s.confirm(id, 'refund')).ok, true);
+    assert.equal(s.reviews.length, 2);
+    assert.equal(s.chat(id).decision.outcome.kind, 'accepted');
+    assert.equal(
+      cases.read(caseId, op()).handoff.decision.outcome.kind,
+      'accepted',
+    );
+  });
+
+test('confirm while a reply runs is refused as reply-running', async (t) => {
+  const s = setup(t);
+  // An ordinary chat whose next turn waits.
+  s.work = s.prepared();
+  const chatId = s.chats.send({ text: 'Refund them?' });
+  await until(() => s.chat(chatId).status === 'idle');
+  let release;
+  s.gate = new Promise((resolve) => (release = resolve));
+  s.chats.send({ chatId, text: 'And?' });
+  await until(() => s.chat(chatId).status === 'running');
+  assert.deepEqual(await s.confirm(chatId, 'refund'), {
+    ok: false,
+    error: publicChatError(Error('reply-running')),
+  });
+  assert.deepEqual(s.reviews, []);
+  assert.deepEqual(s.decided, []);
+  assert.equal(s.chat(chatId).decision.outcome, undefined);
+  release();
+  await until(() => s.chat(chatId).status === 'idle');
 });
 
 test('the draft card review does not continue', async (t) => {

@@ -103,6 +103,9 @@ export class ChatModels {
     chatId: string,
     read: () => import('../../../contracts/chat').ConnectorDraft,
     guard: () => void,
+    // Runs once every check passed, as the approval opens. A throw before it
+    // means no approval was shown.
+    opened?: () => void,
   ) {
     if (this.reviewingConnectorDrafts.has(chatId)) throw Error('reply-running');
     const draft = read();
@@ -165,6 +168,7 @@ export class ChatModels {
         )
       )
         throw Error('connector-draft-reviewed');
+      opened?.();
       const result = await destination.agent.call(
         draft.operation,
         draft.parameters,
