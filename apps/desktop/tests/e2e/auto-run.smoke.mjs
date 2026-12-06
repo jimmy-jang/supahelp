@@ -7,6 +7,7 @@
 // That build is for this test only: package again before using it.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import {
   chmodSync,
   existsSync,
@@ -423,6 +424,89 @@ app
       false,
     );
 
+    // A custom REST API on this machine is the catalog destination the run
+    // prepares a change for. Each PATCH it receives is a real write.
+    const apiWrites = [];
+    const api = createServer(async (request, response) => {
+      assert.equal(request.headers.authorization, 'Bearer fixture-api-secret');
+      response.setHeader('Content-Type', 'application/json');
+      if (request.method === 'PATCH') {
+        let text = '';
+        for await (const chunk of request) text += chunk;
+        apiWrites.push(JSON.parse(text));
+      }
+      response.end(
+        JSON.stringify({
+          id: 'customer-1',
+          status: apiWrites.at(-1)?.status ?? 'open',
+        }),
+      );
+    });
+    await new Promise((done) => api.listen(0, '127.0.0.1', done));
+    app.on('quit', () => api.close());
+    await openSettings('Connections');
+    await press(button('Add connection'));
+    await heading('Add connection');
+    await press('document.querySelector(\'button[data-tool="custom-api"]\')');
+    const field = (tag, label) =>
+      `document.querySelector('${tag}[aria-label=${JSON.stringify(label)}]')`;
+    const fill = (tag, label, value) =>
+      evaluate(`(() => {
+        const el = ${field(tag, label)};
+        const type = { input: HTMLInputElement, select: HTMLSelectElement, textarea: HTMLTextAreaElement }[${JSON.stringify(tag)}];
+        Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event(${JSON.stringify(tag === 'select' ? 'change' : 'input')}, { bubbles: true }));
+      })()`);
+    await see(`!!(${field('select', 'Credential type')})`, 'custom API form');
+    await fill('select', 'Credential type', 'Bearer token');
+    await fill('select', 'How to describe the API', 'Add endpoints by hand');
+    await see(`!!(${field('textarea', 'Operations JSON')})`, 'operations');
+    await fill('input', 'Name', 'Your REST API');
+    await fill(
+      'input',
+      'API base address',
+      `http://127.0.0.1:${api.address().port}`,
+    );
+    await fill('input', 'Token', 'fixture-api-secret');
+    const record = {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: ['id'],
+      additionalProperties: false,
+    };
+    await fill(
+      'textarea',
+      'Operations JSON',
+      JSON.stringify([
+        {
+          name: 'read_record',
+          description: 'Read a customer record',
+          method: 'GET',
+          path: '/records/{id}',
+          inputSchema: record,
+          readOnly: true,
+        },
+        {
+          name: 'change_record',
+          description: 'Change the reviewed customer status',
+          method: 'PATCH',
+          path: '/records/{id}',
+          inputSchema: {
+            ...record,
+            properties: { ...record.properties, status: { type: 'string' } },
+            required: ['id', 'status'],
+          },
+          readOnly: false,
+        },
+      ]),
+    );
+    await fill('select', 'Your REST API access', 'Read + changes');
+    await press(button('Connect Your REST API'));
+    await see(
+      `document.body.textContent.includes('Disconnect Your REST API')`,
+      'custom API connected',
+    );
+
     // Open Cases and run one New case to Handed off.
     await rail('Cases');
     await see(`(${section('New')}).includes('Refund for double charge')`);
@@ -473,15 +557,24 @@ app
 
     // The run's plan, what it checked and its decision, in the case chat.
     const { decision } = handoff;
-    assert.equal(decision.options.find((o) => o.recommended).id, 'reply');
+    assert.equal(
+      decision.options[0].id,
+      'ask',
+      'options stored in input order',
+    );
+    assert.equal(decision.options.find((o) => o.recommended).id, 'change');
     assert.equal(decision.outcome, undefined);
+    assert.deepEqual(apiWrites, [], 'the run only prepared the change');
     const decisionCard = `document.getElementById(${JSON.stringify(`decision-${decision.id}`)})`;
     const plan = `document.querySelector('section[aria-label="Investigation plan"]')`;
+    // The decision card is the one place to act on its draft.
+    const draftCard = `[...document.querySelectorAll('h2')].some((h) => h.textContent === 'Change Record draft')`;
     await see(`!!(${decisionCard}) && !!(${plan})`, 'plan and decision');
     await see(
-      `[...document.querySelectorAll('main dt')].some((dt) => dt.textContent === 'Recommended' && dt.nextElementSibling.textContent === 'Reply with the refund status')`,
+      `[...document.querySelectorAll('main dt')].some((dt) => dt.textContent === 'Recommended' && dt.nextElementSibling.textContent === 'Mark the record refunded')`,
       'hand-off Recommended row',
     );
+    assert.equal(await evaluate(draftCard), false, 'no separate draft card');
     await press(button('Review decision'));
     await see(
       `document.activeElement === (${decisionCard})`,
@@ -492,7 +585,7 @@ app
       'Find out whether the customer was charged twice',
       'Read the ticket',
       'Skipped: Stripe is not connected.',
-      'What Supa checked (1)',
+      'What Supa checked (2)',
     ])
       assert.ok(planText.includes(text), `plan shows ${text}`);
     const decisionText = await evaluate(`(${decisionCard}).textContent`);
@@ -502,29 +595,26 @@ app
       'Not checked',
       'Charges in Stripe',
       'Recommended',
-      'We are checking the second charge',
+      'Prepared action',
+      'refunded',
     ])
       assert.ok(decisionText.includes(text), `decision shows ${text}`);
     assert.equal(
       await evaluate(
-        `(${decisionCard}).querySelector('input[type="radio"]:checked').closest('label').textContent.includes('Reply with the refund status')`,
+        `(() => {
+          const radios = [...(${decisionCard}).querySelectorAll('input[type="radio"]')];
+          return radios[0].checked && radios[0].closest('label').textContent.includes('Mark the record refunded');
+        })()`,
       ),
       true,
       'the recommended option is preselected and listed first',
     );
-    assert.ok(await evaluate(`!!(${button('Use this reply', decisionCard)})`));
     await press(button('Ask about this', decisionCard));
     await see(
       `document.activeElement?.matches('textarea[data-composer]')`,
       'Ask about this focuses the case chat composer',
     );
-    // At the minimum width the case panel would cover the chat; close it.
-    await press(`${casePanel}?.querySelector('button[aria-label="Close"]')`);
-    const [width, height] = window.getSize();
-    window.setSize(960, height);
-    await press(button('Review decision'));
-    await shot('decision');
-    // Decline needs a reason, then Had to dig is recorded on the case.
+    // Decline needs a reason; Cancel keeps the decision open.
     await press(button('Decline', decisionCard));
     await see(`!!(${decisionCard}).querySelector('textarea')`, 'reason field');
     await press(button('Decline', decisionCard));
@@ -532,16 +622,30 @@ app
       `(${decisionCard}).querySelector('[role="alert"]')?.textContent === 'Write why you are declining.' && (${decisionCard}).querySelector('textarea').getAttribute('aria-invalid') === 'true'`,
       'the required reason error',
     );
-    await evaluate(`(() => {
-      const field = (${decisionCard}).querySelector('textarea');
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Customer already refunded');
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-    })()`);
-    await press(button('Decline', decisionCard));
+    await press(button('Cancel', decisionCard));
+    // At the minimum width the case panel would cover the chat; close it.
+    await press(`${casePanel}?.querySelector('button[aria-label="Close"]')`);
+    const [width, height] = window.getSize();
+    window.setSize(960, height);
+    await press(button('Review decision'));
+    await shot('decision');
+    // Confirm opens the existing approval card; nothing is written until Approve.
+    await press(button('Review action', decisionCard));
+    const approval = `document.activeElement?.closest('[data-connection-action-id]')`;
     await see(
-      `(${decisionCard}).querySelector('[role="status"]')?.textContent === 'Declined: Customer already refunded'`,
-      'the declined status',
+      `!!(${approval}) && !!(${button('Approve Your REST API action', approval)})`,
+      'Confirm focuses the existing approval card',
     );
+    await see(
+      `(${decisionCard}).querySelector('[role="status"]')?.textContent === 'Confirmed: Mark the record refunded'`,
+      'the confirmed status',
+    );
+    assert.deepEqual(apiWrites, [], 'nothing is written before approval');
+    assert.equal(await evaluate(draftCard), false, 'still one place to act');
+    await shot('approval');
+    await press(button('Approve Your REST API action'));
+    await waitFor(() => apiWrites.length === 1, 'the approved write');
+    // Had to dig is enabled once the approval is answered.
     await press(
       `[...(${decisionCard}).querySelectorAll('label')].find((l) => l.textContent.trim() === 'Had to dig').querySelector('input')`,
     );
@@ -551,12 +655,15 @@ app
       'Had to dig on the case',
     );
     assert.deepEqual(
-      (({ kind, reason, hadToDig }) => ({ kind, reason, hadToDig }))(
+      (({ kind, optionId, hadToDig }) => ({ kind, optionId, hadToDig }))(
         (await caseTitled(renamedTitle)).handoff.decision.outcome,
       ),
-      { kind: 'declined', reason: 'Customer already refunded', hadToDig: true },
+      { kind: 'accepted', optionId: 'change', hadToDig: true },
     );
-    await shot('decision-declined');
+    assert.equal(apiWrites.length, 1, 'exactly one write');
+    assert.equal(apiWrites[0].status, 'refunded');
+    assert.equal(await evaluate(draftCard), false, 'no draft card after it');
+    await shot('decision-confirmed');
     window.setSize(width, height);
     await rail('Cases');
 

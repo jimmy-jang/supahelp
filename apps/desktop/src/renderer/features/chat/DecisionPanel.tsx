@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import type { Decision } from '@supahelp/contracts/auto-run';
 import type { ConnectorDraft, Reply } from '../../../contracts/chat';
 import { Button } from '../../components/Button';
@@ -10,33 +10,9 @@ import {
   orderedOptions,
   outcomeText,
   REQUEST_TYPE,
+  usesDraft,
 } from './decision-model';
 import { connectorName } from './InvestigationProgress';
-
-const actionCards = () =>
-  new Set(
-    [
-      ...document.querySelectorAll<HTMLElement>('[data-connection-action-id]'),
-    ].map((card) => card.dataset.connectionActionId),
-  );
-
-// Confirm resolves only after the approval is answered, so focus the approval
-// card as soon as it appears.
-// ponytail: polls for 10 s; pass the new action id back from main if this ever misses.
-function focusNewApproval(before: Set<string | undefined>) {
-  let tries = 0;
-  const timer = setInterval(() => {
-    const card = [
-      ...document.querySelectorAll<HTMLElement>('[data-connection-action-id]'),
-    ].find((item) => !before.has(item.dataset.connectionActionId));
-    if (!card && ++tries < 100) return;
-    clearInterval(timer);
-    if (!card) return;
-    card.tabIndex = -1;
-    card.focus({ preventScroll: true });
-    card.scrollIntoView({ block: 'nearest' });
-  }, 100);
-}
 
 export function DecisionPanel({
   chatId,
@@ -62,24 +38,46 @@ export function DecisionPanel({
     options.find((o) => o.id === (outcome ? outcome.optionId : selectedId)) ??
     (outcome ? undefined : options[0]);
   const action = selected?.action;
-  const prepared =
-    action &&
-    draft?.connection === action.connection &&
-    draft.operation === action.operation &&
-    draft.version === action.draftVersion
-      ? draft
-      : undefined;
+  const prepared = selected && usesDraft(selected, draft) ? draft : undefined;
   const name = action && connectorName(action.connection);
 
+  // Approval cards already on screen when Confirm was pressed.
+  const [approvalsBefore, setApprovalsBefore] = useState<Set<string>>();
+  const decided = !!outcome;
+  // Confirm resolves only after the approval is answered, so once main has
+  // recorded the outcome, focus the approval card as soon as it appears.
+  // ponytail: polls for 10 s; pass the new action id back from main if this ever misses.
+  useEffect(() => {
+    if (!approvalsBefore || !decided) return;
+    let tries = 0;
+    const timer = setInterval(() => {
+      const card = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-connection-action-id]',
+        ),
+      ].find((item) => !approvalsBefore.has(item.dataset.connectionActionId!));
+      if (!card && ++tries < 100) return;
+      clearInterval(timer);
+      setApprovalsBefore(undefined);
+      if (!card) return;
+      card.tabIndex = -1;
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'nearest' });
+    }, 100);
+    return () => clearInterval(timer);
+  }, [approvalsBefore, decided]);
+
   const run = async (call: () => Promise<Reply<void>>) => {
-    if (pending) return;
+    if (pending) return false;
     setPending(true);
     setError('');
     try {
       const result = await call();
       if (!result.ok) setError(result.error);
+      return result.ok;
     } catch {
       setError('Supahelp could not save this. Try again.');
+      return false;
     } finally {
       setPending(false);
     }
@@ -150,14 +148,24 @@ export function DecisionPanel({
               disabled={busy || pending || !selected}
               onClick={() => {
                 if (!selected) return;
-                const before = actionCards();
-                if (selected.action) focusNewApproval(before);
+                if (selected.action)
+                  setApprovalsBefore(
+                    new Set(
+                      [
+                        ...document.querySelectorAll<HTMLElement>(
+                          '[data-connection-action-id]',
+                        ),
+                      ].map((card) => card.dataset.connectionActionId!),
+                    ),
+                  );
                 void run(() =>
                   window.supahelp.confirmDecision({
                     ...ids,
                     optionId: selected.id,
                   }),
-                );
+                ).then((ok) => {
+                  if (!ok) setApprovalsBefore(undefined);
+                });
               }}
             >
               {selected &&

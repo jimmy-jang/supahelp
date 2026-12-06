@@ -222,6 +222,48 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         await zendesk.close();
       }
     }
+    // With a connected custom REST API, read the record and prepare the
+    // change as the recommended option's action. It is never executed here.
+    const apiKey = [...overrides.keys()].find((key) =>
+      /^mcp_servers\.custom_api_[0-9a-f]+\.url$/.test(key),
+    );
+    let destination;
+    let apiEvidence;
+    if (chat && apiKey) {
+      const name = apiKey.split('.')[1];
+      const api = new Client({ name: 'controlled-auto-run-api', version: '1' });
+      try {
+        await api.connect(
+          new StreamableHTTPClientTransport(new URL(overrides.get(apiKey)), {
+            requestInit: {
+              headers: {
+                Authorization: `Bearer ${process.env[`SUPAHELP_${name.toUpperCase()}_TOKEN`]}`,
+              },
+            },
+          }),
+        );
+        const read = await api.callTool({
+          name: 'read_record',
+          arguments: { id: 'customer-1' },
+        });
+        assert.equal(read.isError, undefined, read.content[0].text);
+        apiEvidence = JSON.parse(read.content.at(-1).text).evidenceId;
+      } finally {
+        await api.close();
+      }
+      const { tools } = await chat.listTools();
+      destination = tools
+        .find((tool) => tool.name === 'save_connector_draft')
+        .description.match(/Available destinations: (.+)$/)[1]
+        .split(', ')
+        .find((id) => id.replaceAll('-', '_') === name);
+      await chatCall('save_connector_draft', {
+        connection: destination,
+        operation: 'change_record',
+        parameters: { id: 'customer-1', status: 'refunded' },
+        version: 0,
+      });
+    }
     if (chat)
       try {
         await chatCall('propose_decision', {
@@ -229,7 +271,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
           conclusion: 'The customer reports a double charge for one order',
           rootCause: 'Not confirmed: Stripe was not checked.',
           confidence: 'medium',
-          evidence: [evidenceId],
+          evidence: [evidenceId, ...(apiEvidence ? [apiEvidence] : [])],
           notChecked: ['Charges in Stripe'],
           options: [
             {
@@ -241,9 +283,24 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
               id: 'reply',
               label: 'Reply with the refund status',
               reason: 'The ticket asks for a refund of the second charge.',
-              recommended: true,
+              ...(destination ? {} : { recommended: true }),
               reply: 'We are checking the second charge and will refund it.',
             },
+            ...(destination
+              ? [
+                  {
+                    id: 'change',
+                    label: 'Mark the record refunded',
+                    reason: 'The customer record still shows the charge open.',
+                    recommended: true,
+                    action: {
+                      connection: destination,
+                      operation: 'change_record',
+                      draftVersion: 1,
+                    },
+                  },
+                ]
+              : []),
           ],
         });
       } finally {

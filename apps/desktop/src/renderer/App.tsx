@@ -1,6 +1,7 @@
 import { ConnectorDraftCard } from './features/chat/ConnectorDraftCard';
 import { ChatEvidence } from './features/chat/ChatEvidence';
 import { DecisionPanel } from './features/chat/DecisionPanel';
+import { usesDraft } from './features/chat/decision-model';
 import { InvestigationProgress } from './features/chat/InvestigationProgress';
 import { localName } from './features/accounts/snapshots';
 import { useEffect, useRef, useState } from 'react';
@@ -1282,17 +1283,9 @@ export function App() {
                       />
                     )}
                     {realChat.connectorDraft &&
-                      // An open decision already shows this draft and reviews it.
-                      !(
-                        realChat.decision &&
-                        !realChat.decision.outcome &&
-                        realChat.decision.options.some(
-                          (o) =>
-                            o.action?.connection ===
-                              realChat.connectorDraft?.connection &&
-                            o.action?.draftVersion ===
-                              realChat.connectorDraft?.version,
-                        )
+                      // The decision card is the one place to act on its draft.
+                      !realChat.decision?.options.some((o) =>
+                        usesDraft(o, realChat.connectorDraft),
                       ) && (
                         <ConnectorDraftCard
                           key={realChat.id + '/connector-draft'}

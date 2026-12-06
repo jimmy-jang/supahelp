@@ -4,6 +4,7 @@ import {
   confirmLabel,
   orderedOptions,
   outcomeText,
+  usesDraft,
 } from '../../../src/renderer/features/chat/decision-model.ts';
 
 const refund = {
@@ -50,4 +51,18 @@ test('outcome text per kind', () => {
     outcomeText({ kind: 'declined', reason: 'Already refunded', at }),
     'Declined: Already refunded',
   );
+});
+
+test('an option uses a draft only with the same connection, operation and version', () => {
+  const draft = {
+    connection: 'stripe',
+    operation: 'create_refund',
+    version: 1,
+  };
+  assert.equal(usesDraft(refund, draft), true);
+  assert.equal(usesDraft(refund, { ...draft, version: 2 }), false);
+  assert.equal(usesDraft(refund, { ...draft, operation: 'x' }), false);
+  assert.equal(usesDraft(refund, { ...draft, connection: 'y' }), false);
+  assert.equal(usesDraft(refund, undefined), false);
+  assert.equal(usesDraft(reply, draft), false);
 });
