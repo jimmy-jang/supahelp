@@ -39,7 +39,7 @@ export function DecisionCard({
       aria-labelledby={label ? undefined : heading}
       aria-busy={busy || undefined}
       data-connection-action-id={actionId}
-      className="flex min-w-0 flex-col gap-2.5 rounded-card bg-surface px-3.5 py-3 shadow-1"
+      className="flex min-w-0 flex-col gap-2.5 rounded-card bg-surface px-3.5 py-3 shadow-1 focus-visible:outline-2 focus-visible:outline-busy"
     >
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <h2

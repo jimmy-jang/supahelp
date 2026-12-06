@@ -130,7 +130,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   }
   // An Auto run turn tries one Zendesk write, then ends in one hand-off
   // through the case tools, noting what the write returned.
-  if (prompt.includes('Call hand_off when done.')) {
+  if (prompt.includes('This is an Auto run: nobody will answer questions.')) {
     if (prompt.includes('WAIT_FOR_WORKSPACE_SWITCH')) {
       const marker = join(process.env.CODEX_HOME, 'workspace-switch-waiting');
       writeFileSync(marker, 'waiting');
@@ -144,6 +144,45 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       }
     }
     const notDone = [];
+    // The refund run follows the investigation method and proposes a decision.
+    const refund = prompt.includes('Refund for double charge');
+    const chatUrl = overrides.get('mcp_servers.supahelp-chat.url');
+    const chat =
+      refund && chatUrl
+        ? new Client({ name: 'controlled-auto-run-chat', version: '1' })
+        : undefined;
+    const chatCall = async (name, args) => {
+      const reply = await chat.callTool({ name, arguments: args });
+      assert.equal(reply.isError, undefined, reply.content[0].text);
+      return JSON.parse(reply.content[0].text);
+    };
+    let evidenceId;
+    if (chat) {
+      await chat.connect(
+        new StreamableHTTPClientTransport(new URL(chatUrl), {
+          requestInit: {
+            headers: {
+              Authorization: `Bearer ${process.env['SUPAHELP_SUPAHELP-CHAT_TOKEN']}`,
+            },
+          },
+        }),
+      );
+      await chatCall('start_investigation', {
+        requestType: 'billing',
+        goal: 'Find out whether the customer was charged twice',
+      });
+      await chatCall('update_plan', {
+        steps: [
+          { text: 'Read the ticket', status: 'done' },
+          {
+            text: 'Check charges in Stripe',
+            status: 'skipped',
+            note: 'Stripe is not connected.',
+          },
+          { text: 'Propose a decision', status: 'active' },
+        ],
+      });
+    }
     const zendeskUrl = overrides.get('mcp_servers.zendesk.url');
     if (zendeskUrl) {
       const zendesk = new Client({ name: 'controlled-auto-run', version: '1' });
@@ -171,10 +210,45 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
           },
         });
         notDone.push(write.content[0].text);
+        if (chat) {
+          const read = await zendesk.callTool({
+            name: 'get_ticket',
+            arguments: { ticket_id: 124 },
+          });
+          assert.equal(read.isError, undefined, read.content[0].text);
+          evidenceId = JSON.parse(read.content.at(-1).text).evidenceId;
+        }
       } finally {
         await zendesk.close();
       }
     }
+    if (chat)
+      try {
+        await chatCall('propose_decision', {
+          requestType: 'billing',
+          conclusion: 'The customer reports a double charge for one order',
+          rootCause: 'Not confirmed: Stripe was not checked.',
+          confidence: 'medium',
+          evidence: [evidenceId],
+          notChecked: ['Charges in Stripe'],
+          options: [
+            {
+              id: 'ask',
+              label: 'Ask for the charge IDs',
+              reason: 'Stripe is not connected, so the charges are unread.',
+            },
+            {
+              id: 'reply',
+              label: 'Reply with the refund status',
+              reason: 'The ticket asks for a refund of the second charge.',
+              recommended: true,
+              reply: 'We are checking the second charge and will refund it.',
+            },
+          ],
+        });
+      } finally {
+        await chat.close();
+      }
     const client = new Client({ name: 'controlled-auto-run', version: '1' });
     try {
       await client.connect(

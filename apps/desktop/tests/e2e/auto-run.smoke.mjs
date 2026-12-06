@@ -1,7 +1,8 @@
 // Packaged Auto run smoke (macOS). The whole packaged app runs with a temporary
 // profile, a stubbed Zendesk and a controlled model. Package first with the
 // Auto run switch and the stub's public client ID, then run it:
-//   SUPAHELP_AUTO_RUN=1 SUPAHELP_ZENDESK_CLIENT_ID=public-client npm run package
+//   SUPAHELP_AUTO_RUN=1 SUPAHELP_ZENDESK_CLIENT_ID=public-client \
+//     SUPAHELP_OUTLOOK_CLIENT_ID=fixture-outlook-desktop npm run package
 //   npm run test:auto-run:e2e
 // That build is for this test only: package again before using it.
 import assert from 'node:assert/strict';
@@ -113,7 +114,7 @@ app.on('web-contents-created', (_event, contents) => {
 const deadline = timeout(() => {
   console.error('Auto run smoke timed out');
   app.exit(1);
-}, 90_000);
+}, 150_000);
 app.on('quit', () => {
   clearTimeout(deadline);
   rmSync(profile, { recursive: true, force: true, maxRetries: 2 });
@@ -195,7 +196,10 @@ app
     const caseTitled = async (title) =>
       (await cases()).find((c) => c.title === title);
 
-    await see('!!window.supahelp && !!document.querySelector("textarea")');
+    await see(
+      '!!window.supahelp && !!document.querySelector("textarea[data-composer]")',
+      'the New chat composer',
+    );
     assert.ok(window.webContents.getURL().startsWith('file:'));
     assert.equal(
       (await autoRun()).available,
@@ -466,6 +470,94 @@ app
       ),
       false,
     );
+
+    // The run's plan, what it checked and its decision, in the case chat.
+    const { decision } = handoff;
+    assert.equal(decision.options.find((o) => o.recommended).id, 'reply');
+    assert.equal(decision.outcome, undefined);
+    const decisionCard = `document.getElementById(${JSON.stringify(`decision-${decision.id}`)})`;
+    const plan = `document.querySelector('section[aria-label="Investigation plan"]')`;
+    await see(`!!(${decisionCard}) && !!(${plan})`, 'plan and decision');
+    await see(
+      `[...document.querySelectorAll('main dt')].some((dt) => dt.textContent === 'Recommended' && dt.nextElementSibling.textContent === 'Reply with the refund status')`,
+      'hand-off Recommended row',
+    );
+    await press(button('Review decision'));
+    await see(
+      `document.activeElement === (${decisionCard})`,
+      'Review decision focuses the decision',
+    );
+    const planText = await evaluate(`(${plan}).textContent`);
+    for (const text of [
+      'Find out whether the customer was charged twice',
+      'Read the ticket',
+      'Skipped: Stripe is not connected.',
+      'What Supa checked (1)',
+    ])
+      assert.ok(planText.includes(text), `plan shows ${text}`);
+    const decisionText = await evaluate(`(${decisionCard}).textContent`);
+    for (const text of [
+      'The customer reports a double charge for one order',
+      'Billing · medium confidence',
+      'Not checked',
+      'Charges in Stripe',
+      'Recommended',
+      'We are checking the second charge',
+    ])
+      assert.ok(decisionText.includes(text), `decision shows ${text}`);
+    assert.equal(
+      await evaluate(
+        `(${decisionCard}).querySelector('input[type="radio"]:checked').closest('label').textContent.includes('Reply with the refund status')`,
+      ),
+      true,
+      'the recommended option is preselected and listed first',
+    );
+    assert.ok(await evaluate(`!!(${button('Use this reply', decisionCard)})`));
+    await press(button('Ask about this', decisionCard));
+    await see(
+      `document.activeElement?.matches('textarea[data-composer]')`,
+      'Ask about this focuses the case chat composer',
+    );
+    // At the minimum width the case panel would cover the chat; close it.
+    await press(`${casePanel}?.querySelector('button[aria-label="Close"]')`);
+    const [width, height] = window.getSize();
+    window.setSize(960, height);
+    await press(button('Review decision'));
+    await shot('decision');
+    // Decline needs a reason, then Had to dig is recorded on the case.
+    await press(button('Decline', decisionCard));
+    await see(`!!(${decisionCard}).querySelector('textarea')`, 'reason field');
+    await press(button('Decline', decisionCard));
+    await see(
+      `(${decisionCard}).querySelector('[role="alert"]')?.textContent === 'Write why you are declining.' && (${decisionCard}).querySelector('textarea').getAttribute('aria-invalid') === 'true'`,
+      'the required reason error',
+    );
+    await evaluate(`(() => {
+      const field = (${decisionCard}).querySelector('textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Customer already refunded');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await press(button('Decline', decisionCard));
+    await see(
+      `(${decisionCard}).querySelector('[role="status"]')?.textContent === 'Declined: Customer already refunded'`,
+      'the declined status',
+    );
+    await press(
+      `[...(${decisionCard}).querySelectorAll('label')].find((l) => l.textContent.trim() === 'Had to dig').querySelector('input')`,
+    );
+    await waitFor(
+      async () =>
+        (await caseTitled(renamedTitle)).handoff.decision.outcome?.hadToDig,
+      'Had to dig on the case',
+    );
+    assert.deepEqual(
+      (({ kind, reason, hadToDig }) => ({ kind, reason, hadToDig }))(
+        (await caseTitled(renamedTitle)).handoff.decision.outcome,
+      ),
+      { kind: 'declined', reason: 'Customer already refunded', hadToDig: true },
+    );
+    await shot('decision-declined');
+    window.setSize(width, height);
     await rail('Cases');
 
     // Dismiss is an explicit action inside the case.
@@ -515,7 +607,7 @@ app
     );
     await press(button('Closed before investigation'));
     await see(
-      `document.querySelector('section[aria-label="Stopped early: Closed in Zendesk"] > div:first-child > span')?.innerText === 'Handed off'`,
+      `document.querySelector('section[aria-label="Stopped early: Closed in Zendesk"] > div:nth-child(2) > span')?.innerText === 'Handed off'`,
     );
     await see(
       `document.querySelector('button[title="Look up status"]')?.innerText === 'Handed off'`,
@@ -709,7 +801,7 @@ app
     assert.equal(failures, 0);
     app.once('quit', () => {
       console.log(
-        `Auto run packaged smoke passed on darwin/${process.arch}: intake, normal and early handoffs, human review, Dismiss, Cases, Insights, add and remove source.`,
+        `Auto run packaged smoke passed on darwin/${process.arch}: intake, normal and early handoffs, plan and decision, human review, Dismiss, Cases, Insights, add and remove source.`,
       );
     });
     app.quit();
