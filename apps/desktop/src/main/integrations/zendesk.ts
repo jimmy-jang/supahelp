@@ -99,10 +99,6 @@ const canRead = (scopes: string[]) =>
   scopes.includes('read') || scopes.includes('tickets:read');
 const canWrite = (scopes: string[]) =>
   scopes.includes('write') || scopes.includes('tickets:write');
-// Zendesk refuses the whole sign-in ("Invalid scope") when one scope is not
-// allowed for the client. Only Zendesk Support can add ticket_views:read to our
-// global client: remove this entry once they confirm it.
-const CLIENTS_WITHOUT_VIEWS = new Set(['zdg-supahelp']);
 const ticketId = { type: 'integer', minimum: 1 };
 const searchTerm = { type: 'string', minLength: 1, maxLength: 1000 };
 const searchPage = { type: 'integer', minimum: 1, maximum: 40 };
@@ -309,8 +305,7 @@ export class ZendeskRemote {
       // not allow `read`. An unreadable flag never blocks the sign-in.
       let views = false;
       try {
-        views =
-          !CLIENTS_WITHOUT_VIEWS.has(this.record.clientId) && this.autoRun();
+        views = this.autoRun();
       } catch {
         /* Signed out or not ready: sign in without views. */
       }
@@ -454,9 +449,7 @@ export class ZendeskRemote {
         throw Error(
           this.scopes().some((s) => s === 'ticket_views:read' || s === 'read')
             ? 'zendesk-views-forbidden'
-            : CLIENTS_WITHOUT_VIEWS.has(this.record.clientId ?? '')
-              ? 'zendesk-views-unavailable'
-              : 'zendesk-reconnect',
+            : 'zendesk-reconnect',
         );
       throw error;
     }

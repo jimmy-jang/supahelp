@@ -220,7 +220,7 @@ test('Zendesk sign-in asks for ticket_views:read only when Auto run is available
     5,
   );
 });
-test('Auto run never asks the shared Zendesk client for a scope it does not allow', async (t) => {
+test('Auto run asks the shared Zendesk client for views', async (t) => {
   const fixture = await zendeskFixture();
   const opened = [];
   const connector = new ZendeskConnector(
@@ -241,8 +241,8 @@ test('Auto run never asks the shared Zendesk client for a scope it does not allo
   for (const access of ['read', 'write'])
     await connector.connect({ site: 'acme', access });
   assert.deepEqual(opened, [
-    'tickets:read users:read',
-    'tickets:read users:read tickets:write',
+    'tickets:read users:read ticket_views:read',
+    'tickets:read users:read tickets:write ticket_views:read',
   ]);
 });
 test('a failed Zendesk reconnect keeps the stored site and access for a retry', async (t) => {

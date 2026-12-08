@@ -354,7 +354,7 @@ export function SourcePicker({
       )}
       {error && (
         <p role="alert" className="m-0 text-ink-2">
-          {optionError(error, team)}{' '}
+          {optionError(error)}{' '}
           {error === 'zendesk-reconnect' ? (
             <Button
               kind="secondary"

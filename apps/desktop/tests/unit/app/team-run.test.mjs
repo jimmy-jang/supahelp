@@ -181,12 +181,9 @@ test('T21: who opens on the card, and who gets Continue', () => {
 });
 
 test('Settings strings a team reaches never say your', () => {
-  const code = 'zendesk-views-unavailable';
-  assert.match(optionError(code, false), /Your Zendesk connection still works/);
-  assert.match(optionError(code, true), /The Zendesk connection still works/);
-  for (const each of ['zendesk-reconnect', 'zendesk-views-forbidden', code])
-    assert.doesNotMatch(optionError(each, true), /\b(you|your|my|me)\b/i);
-  assert.equal(optionError('Something else.', true), 'Something else.');
+  for (const each of ['zendesk-reconnect', 'zendesk-views-forbidden'])
+    assert.doesNotMatch(optionError(each), /\b(you|your|my|me)\b/i);
+  assert.equal(optionError('Something else.'), 'Something else.');
   assert.equal(sourcesHeading(false), 'Your sources');
   assert.equal(sourcesHeading(true), 'Sources');
 });

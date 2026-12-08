@@ -90,19 +90,6 @@ test('zendesk 403 on views asks for reconnect', async (t) => {
   await assert.rejects(remote.listViews(), /^Error: zendesk-reconnect$/);
 });
 
-test('zendesk 403 on views never asks to reconnect a client without that scope', async (t) => {
-  const { remote } = zendesk(
-    t,
-    () => new Response('{}', { status: 403 }),
-    undefined,
-    'zdg-supahelp',
-  );
-  await assert.rejects(
-    remote.listViews(),
-    /^Error: zendesk-views-unavailable$/,
-  );
-});
-
 test('zendesk 403 on views with the read scope blames the role', async (t) => {
   const { remote } = zendesk(
     t,
@@ -1097,11 +1084,7 @@ test('zendesk catalog lists views with the bare subdomain', async (t) => {
 });
 
 test('zendesk 403 codes reach the renderer as codes', async (t) => {
-  for (const code of [
-    'zendesk-reconnect',
-    'zendesk-views-forbidden',
-    'zendesk-views-unavailable',
-  ]) {
+  for (const code of ['zendesk-reconnect', 'zendesk-views-forbidden']) {
     const { call } = ipc(t, { views: Error(code) });
     assert.deepEqual(await call('source-options', { kind: 'zendesk-view' }), {
       ok: false,

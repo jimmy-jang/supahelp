@@ -177,17 +177,10 @@ export const OPTION_ERRORS: Record<string, string> = {
   'zendesk-reconnect': 'Reconnect Zendesk to list views.',
   'zendesk-views-forbidden':
     'The Zendesk role on this connection cannot list views. A Zendesk admin can grant access to views.',
-  'zendesk-views-unavailable':
-    'Zendesk views are not available yet. Supahelp is waiting for Zendesk to allow access to them. Your Zendesk connection still works in chats.',
 };
 
 // A listing error in words. A team's pages name no "you" or "your".
-export const optionError = (code: string, team: boolean) => {
-  const text = OPTION_ERRORS[code] ?? code;
-  return team
-    ? text.replace('Your Zendesk connection', 'The Zendesk connection')
-    : text;
-};
+export const optionError = (code: string) => OPTION_ERRORS[code] ?? code;
 export const sourcesHeading = (team: boolean) =>
   team ? 'Sources' : 'Your sources';
 
