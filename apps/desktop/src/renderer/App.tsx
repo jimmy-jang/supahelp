@@ -1302,15 +1302,17 @@ export function App() {
                             running={realChat.status !== 'idle'}
                           />
                         )}
-                      {index === latestReply && realChat.decision && (
-                        <DecisionPanel
-                          key={realChat.decision.id}
-                          chatId={realChat.id}
-                          decision={realChat.decision}
-                          draft={realChat.connectorDraft}
-                          busy={realChat.status !== 'idle' || live.sending}
-                        />
-                      )}
+                      {realChat.decision &&
+                        (realChat.decisionReplyIndex ?? latestReply) ===
+                          index && (
+                          <DecisionPanel
+                            key={realChat.decision.id}
+                            chatId={realChat.id}
+                            decision={realChat.decision}
+                            draft={realChat.connectorDraft}
+                            busy={realChat.status !== 'idle' || live.sending}
+                          />
+                        )}
                       {realChat.connectorDraft &&
                         (realChat.connectorDraft.replyIndex ?? latestReply) ===
                           index &&

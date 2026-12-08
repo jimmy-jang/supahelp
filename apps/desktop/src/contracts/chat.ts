@@ -130,6 +130,8 @@ export type Conversation = {
   investigation?: Investigation;
   reads?: EvidenceRead[];
   decision?: Decision;
+  /** The reply that proposed `decision`; kept off the Decision wire type. */
+  decisionReplyIndex?: number;
   connectorDraft?: ConnectorDraft;
   evidence?: ZendeskEvidence[];
   connectorChecks?: ConnectorCheck[];

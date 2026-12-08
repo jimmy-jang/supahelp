@@ -215,6 +215,12 @@ export class ChatService {
           ? chat.messages.findIndex((m) => m.role === 'assistant')
           : chat.messages.findLastIndex((m) => m.role === 'assistant');
       }
+      // Older decisions came from the run, like older plans.
+      if (chat.decision && chat.decisionReplyIndex === undefined) {
+        chat.decisionReplyIndex = chat.autoRun
+          ? chat.messages.findIndex((m) => m.role === 'assistant')
+          : chat.messages.findLastIndex((m) => m.role === 'assistant');
+      }
       // Older response cards have no turn metadata. Freeze them at the last saved
       // reply so subsequent messages cannot move them again.
       const replyIndex = chat.messages.findLastIndex(
@@ -886,9 +892,15 @@ export class ChatService {
         connectorCheck,
         connectorChecks,
         investigation,
+        decision,
         ...otherWork
       } = update;
       Object.assign(chat, otherWork);
+      if (decision) {
+        if (chat.decision?.id !== decision.id)
+          chat.decisionReplyIndex = replyIndex;
+        chat.decision = decision;
+      }
       if (investigation) {
         chat.investigation = {
           ...investigation,

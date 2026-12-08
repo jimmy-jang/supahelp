@@ -286,6 +286,83 @@ test('response cards keep their reply when later turns write more cards and the 
   assert.equal(chat.resolutionReview.dismissed, true);
 });
 
+test('a decision stays on the reply that proposed it after later replies and a reopen', async () => {
+  let saved;
+  const store = {
+    list: () => (saved ? [structuredClone(saved)] : []),
+    put: (_key, record) => {
+      saved = structuredClone(record);
+    },
+  };
+  let chats;
+  const provider = {
+    open: (_options, id) => ({
+      async *reply(_text, _signal, _files, userText) {
+        if (userText === 'Investigate') {
+          chats.chatWork(id, { decision: { id: 'first', options: [] } });
+          // Saving the same decision again keeps its reply.
+          chats.chatWork(id, { decision: { id: 'first', options: [] } });
+        }
+        if (userText === 'New decision')
+          chats.chatWork(id, { decision: { id: 'second', options: [] } });
+        yield { type: 'text', text: userText };
+      },
+      close() {},
+    }),
+  };
+  chats = new ChatService(provider, () => {}, store);
+  const chatId = chats.send({ text: 'Investigate' });
+  await settled(chats, chatId);
+  chats.send({ chatId, text: 'Go with: verify' });
+  await settled(chats, chatId);
+  assert.equal(chats.snapshot().chats[0].decisionReplyIndex, 1);
+  await chats.close();
+
+  chats = new ChatService(provider, () => {}, store);
+  assert.equal(chats.snapshot().chats[0].decisionReplyIndex, 1);
+  chats.send({ chatId, text: 'New decision' });
+  await settled(chats, chatId);
+  assert.equal(chats.snapshot().chats[0].decisionReplyIndex, 5);
+  await chats.close();
+});
+
+test('a saved decision without a position goes back to its Auto run reply', () => {
+  const messages = [
+    { role: 'user', text: 'Run prompt' },
+    { role: 'assistant', text: 'Auto run result' },
+    { role: 'user', text: 'Go with: verify' },
+    { role: 'assistant', text: 'Recorded' },
+  ];
+  const decision = { id: 'legacy', options: [] };
+  const store = {
+    list: () => [
+      {
+        version: 1,
+        chat: {
+          id: 'run',
+          title: 'Run',
+          status: 'idle',
+          autoRun: true,
+          decision,
+          messages,
+        },
+      },
+      {
+        version: 1,
+        chat: { id: 'chat', title: 'Chat', status: 'idle', decision, messages },
+      },
+    ],
+    put() {},
+  };
+  const chats = new ChatService({ open() {} }, () => {}, store);
+  const byId = Object.fromEntries(
+    chats.snapshot().chats.map((chat) => [chat.id, chat]),
+  );
+  assert.equal(byId.run.decisionReplyIndex, 1);
+  assert.equal(byId.chat.decisionReplyIndex, 3);
+  assert.equal(byId.run.decision.replyIndex, undefined);
+});
+
 test('legacy evidence gets a fixed position when newer messages are added', async () => {
   const store = {
     list: () => [
