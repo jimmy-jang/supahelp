@@ -246,7 +246,7 @@ export function PlanBilling({
           )
         }
       />
-      {error && (
+      {error && !naming && (
         <p role="alert" className="m-0 text-bad">
           {error}
         </p>
@@ -333,6 +333,11 @@ export function PlanBilling({
                     them.
                   </span>
                 </label>
+                {error && (
+                  <p role="alert" className="m-0 text-bad">
+                    {error}
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <Button type="submit" disabled={busy || !name.trim()}>
                     {naming === 'trial'
