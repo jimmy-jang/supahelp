@@ -289,7 +289,10 @@ test('a hand-off renames the source case and preserves a title edited mid-run', 
       title: 'Duplicate charge for customer@example.com',
     });
   await until(() => ids.every((id) => s.status(id) === 'handoff'));
-  assert.equal(s.read(ids[0]).title, 'Duplicate charge for [EMAIL]');
+  assert.equal(
+    s.read(ids[0]).title,
+    'Duplicate charge for customer@example.com',
+  );
   assert.equal(s.read(ids[0]).ticket, original.ticket);
   assert.equal(s.read(ids[0]).requestKey, original.requestKey);
   assert.equal(s.read(ids[1]).title, 'My case title');
@@ -803,7 +806,7 @@ test('signing out hands the running case off; queued cases stay queued', async (
   assert.equal(s.cases.store.case(ids[3]).status, 'queued');
 });
 
-test('the prompt is the masked case, within 12000 characters', async (t) => {
+test('the prompt uses the stored case, within 12000 characters', async (t) => {
   const s = setup(t);
   const id = await s.add();
   await s.cases.edit(
@@ -835,7 +838,7 @@ test('the prompt is the masked case, within 12000 characters', async (t) => {
     prompt,
     /Follow the investigation method: call start_investigation first.*propose_decision.*hand_off once\..*caseTitle\.$/s,
   );
-  assert.doesNotMatch(prompt, /pat@example\.com/);
+  assert.match(prompt, /pat@example\.com/);
 });
 
 test('run prompt asks for a decision', async (t) => {
@@ -1065,7 +1068,7 @@ test('a decision passed to hand_off is ignored', async (t) => {
   assert.deepEqual(s.read(id).handoff, HANDOFF);
 });
 
-test('the stored decision is masked and still valid', async (t) => {
+test('the stored decision preserves customer details and validates', async (t) => {
   const s = setup(t);
   await s.queue.recover();
   const id = await s.add();
@@ -1084,8 +1087,8 @@ test('the stored decision is masked and still valid', async (t) => {
   s.replies[0].end({ handoff: HANDOFF });
   await until(() => s.status(id) === 'handoff');
   const stored = s.read(id).handoff.decision;
-  assert.equal(stored.conclusion, '[EMAIL] paid twice with [CARD]');
-  assert.equal(stored.options[0].reason, 'Refund [CARD] for [EMAIL]');
+  assert.equal(stored.conclusion, decision.conclusion);
+  assert.equal(stored.options[0].reason, decision.options[0].reason);
   assert.deepEqual(checkedDecision(stored), stored);
   assert.equal(stored.id, DECISION.id);
   assert.deepEqual(stored.options[1], DECISION.options[1]);

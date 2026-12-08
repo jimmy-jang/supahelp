@@ -139,7 +139,7 @@ test('Team chat customer and question tools use the attached case and preserve t
   };
   const { answerId } = await call('submit_case_answer', answer);
   assert.equal(question.pill, 'Open');
-  assert.equal(pending.text, 'Confirmed by [EMAIL]');
+  assert.equal(pending.text, 'Confirmed by pat@example.test');
   assert.deepEqual(await call('list_case_answers', {}), {
     answers: [
       { id: teammate.id, entryId: teammate.entryId, version: 1 },
@@ -158,7 +158,7 @@ test('Team chat customer and question tools use the attached case and preserve t
   const next = await call('submit_case_answer', answer);
   await call('publish_case_answer', { answerId: next.answerId });
   assert.equal(question.pill, 'Answered');
-  assert.equal(question.answer, 'Confirmed by [EMAIL]');
+  assert.equal(question.answer, 'Confirmed by pat@example.test');
 });
 
 test('team chat can create and edit shared cases and Playbooks', async () => {
@@ -170,7 +170,6 @@ test('team chat can create and edit shared cases and Playbooks', async () => {
   const cases = new CaseService({}, () => {}, {
     context: () => context,
     assertContext: (stamp) => assert.deepEqual(stamp, context),
-    mask: async (fields) => fields,
   });
   const records = [],
     books = [],
@@ -267,6 +266,6 @@ test('team chat can create and edit shared cases and Playbooks', async () => {
   });
   assert.equal(draft.isError, undefined, draft.content[0].text);
   assert.equal(drafts[0].id, review.id);
-  assert.match(drafts[0].text, /\[EMAIL\]/);
+  assert.equal(drafts[0].text, 'Retry guard tested by alex@example.test');
   assert.equal(records[0].status, 'inv');
 });

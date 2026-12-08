@@ -7,7 +7,6 @@ const {
   rmSync,
   writeFileSync,
   readFileSync,
-  readdirSync,
   existsSync,
   chmodSync,
 } = require('node:fs');
@@ -115,7 +114,7 @@ app.whenReady().then(async () => {
     await waitFor(() =>
       evaluate('!!window.supahelp && !!document.querySelector("textarea")'),
     );
-    await waitFor(async () => !(await state()).maskingRequired);
+    await waitFor(async () => !(await state()).initializing);
     if (process.argv.includes('--customer-lookup')) {
       const title = 'Customer lookup fixture';
       const op = {
@@ -253,7 +252,7 @@ app.whenReady().then(async () => {
         false,
       );
       console.log(
-        'PASS: a separate Electron process reopened the saved case and masked change history with local ownership intact.',
+        'PASS: a separate Electron process reopened the saved case and change history with local ownership intact.',
       );
     } else {
       const send = async (text, wait = true) => {
@@ -412,7 +411,7 @@ app.whenReady().then(async () => {
       let saved = (await state()).cases[0];
       assert.equal(
         saved.entries[0].text,
-        'Alex Example at 12 Example Road; [EMAIL] reported two invoices.',
+        'Alex Example at 12 Example Road; alex@example.test reported two invoices.',
       );
       // A typed reference is not a recorded read.
       assert.equal(saved.entries[0].pill, 'Guess');
@@ -575,8 +574,6 @@ app.whenReady().then(async () => {
       const markdown = await evaluate('window.__caseMarkdown');
       assert.match(markdown, /## What we know/);
       assert.match(markdown, /Later checked finding/);
-      // Masking is pattern-only: emails and secrets, not names or addresses.
-      assert.doesNotMatch(markdown, /alex@example.test/);
       assert.equal(
         markdown,
         (
@@ -1107,17 +1104,11 @@ app.whenReady().then(async () => {
       assert.equal(await acceptedQuit, 'closed');
       await running.close();
       running = undefined;
-      for (const name of readdirSync(profile).filter((name) =>
-        name.startsWith('cases.db'),
-      )) {
-        const bytes = readFileSync(join(profile, name));
-        for (const secret of ['alex@example.test'])
-          assert.equal(
-            bytes.includes(Buffer.from(secret)),
-            false,
-            `No raw draft in ${name}`,
-          );
-      }
+      assert.ok(
+        readFileSync(join(profile, 'cases.db')).includes(
+          Buffer.from('alex@example.test'),
+        ),
+      );
       await new Promise((resolveChild, reject) => {
         const child = spawn(
           process.execPath,
@@ -1137,7 +1128,7 @@ app.whenReady().then(async () => {
         );
       });
       console.log(
-        'PASS: masked model tools and human entry editing, native keyboard Save, conflict review, remove/Undo, restart/history Undo, dirty quit veto/discard, context invalidation, light/dark/narrow layout and database/journal scans. Controlled model, close-choice and clipboard transports; no real inference or external business writes.',
+        'PASS: model tools and human entry editing, native keyboard Save, conflict review, remove/Undo, restart/history Undo, dirty quit veto/discard, context invalidation, light/dark/narrow layout and database/journal scans. Controlled model, close-choice and clipboard transports; no real inference or external business writes.',
       );
     }
     if (running) await running.close();

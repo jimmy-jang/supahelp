@@ -267,14 +267,7 @@ export async function boot(
       }),
     };
   });
-  registerCasesIpc(
-    featureIpc,
-    () => window,
-    location,
-    cases,
-    chats,
-    async () => ({ provider: 'claude', model: 'fixture-model' }),
-  );
+  registerCasesIpc(featureIpc, () => window, location, cases, chats);
 
   // Keep the account fixture's disabled-team projection, with production editor actions.
   registerPlaybooksIpc(
@@ -297,7 +290,7 @@ export async function boot(
       settings: async () => ({
         selected: { provider: 'claude', model: 'fixture-model' },
       }),
-      cancelMasking() {},
+      cancelDocumentDrafts() {},
       attachPlaybooks() {},
     } as unknown as ChatModels,
     chats,

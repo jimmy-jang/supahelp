@@ -1,7 +1,7 @@
 import type { BrowserWindow, IpcMain } from 'electron';
 import type { ContextStamp } from '../../../contracts/accounts';
 import type { CaseEditRequest } from '../../../contracts/cases';
-import type { ModelSelection, Reply } from '../../../contracts/chat';
+import type { Reply } from '../../../contracts/chat';
 import { checkedTitle, type TitleEdit } from '../../../contracts/titles.ts';
 import { isTrustedSender } from '../../ipc/trusted-sender.ts';
 import type { ChatService } from '../chat/service';
@@ -17,7 +17,6 @@ export function registerCasesIpc(
   location: string,
   cases: CaseService,
   chats: ChatService,
-  selection: () => Promise<ModelSelection>,
   removalBlocked?: (caseId: string, chatIds: string[]) => boolean,
   openExternal?: (url: string) => Promise<void>,
   localAuthorName?: () => string | undefined,
@@ -138,10 +137,7 @@ export function registerCasesIpc(
       op = operation(args.context);
     if (cases.read(args.caseId, op).title !== args.expectedTitle)
       throw Error('case-changed');
-    return cases.rename(args.caseId, title, args.expectedTitle, {
-      ...op,
-      selection: await selection(),
-    });
+    return cases.rename(args.caseId, title, args.expectedTitle, op);
   });
   handle('cases:edit', async (value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -221,7 +217,6 @@ export function registerCasesIpc(
           ...op,
           humanEditRequestId: args.requestId,
           signal: AbortSignal.any([op.signal, current.controller.signal]),
-          selection: args.action === 'remove' ? undefined : await selection(),
         },
         args.action === 'add' ? undefined : args.version,
       );
@@ -306,7 +301,6 @@ export function registerCasesIpc(
     guard();
     const id = await cases.create(chat, {
       ...operation(args.context),
-      selection: chat.options?.selection ?? (await selection()),
       guard,
     });
     chats.refreshTools(chat.id);

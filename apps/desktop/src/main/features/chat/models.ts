@@ -345,7 +345,7 @@ export class ChatModels {
           });
         }
     }
-    // Masking and drafting run with this selection, so prefer a provider the
+    // Document drafting runs with this selection, so prefer a provider the
     // current account may use; the saved choice can belong to another account.
     const defaults: ModelsSettings['defaults'] = {};
     const account = this.accountContext;
@@ -424,7 +424,7 @@ export class ChatModels {
   ) {
     return this.changeAuthentication(async (guard) => {
       assertSubscriptionEnabled();
-      this.cancelMasking(provider);
+      this.cancelDocumentDrafts(provider);
       if (this.credentials) {
         if (provider === 'chatgpt') await this.codex.disconnect();
         else this.claude.close();
@@ -452,7 +452,7 @@ export class ChatModels {
 
   async disconnect(provider: ProviderId) {
     return this.changeAuthentication(async (guard) => {
-      this.cancelMasking(provider);
+      this.cancelDocumentDrafts(provider);
       // Remove the durable key even if a provider process no longer responds.
       await this.credentials?.set(provider, 'disconnected');
       guard();
@@ -464,7 +464,7 @@ export class ChatModels {
   async setApiKey(provider: ProviderId, key: string) {
     return this.changeAuthentication(async (guard) => {
       if (!this.credentials) throw Error('model-credentials');
-      this.cancelMasking(provider);
+      this.cancelDocumentDrafts(provider);
       if (provider === 'chatgpt') {
         await this.codex.disconnect();
         guard();
@@ -476,7 +476,7 @@ export class ChatModels {
   }
 
   async chooseExecutable(provider: ProviderId, executable: string) {
-    this.cancelMasking(provider);
+    this.cancelDocumentDrafts(provider);
     await this.loaded;
     if (provider === 'claude') await this.claude.configure({ executable });
     else {
@@ -517,7 +517,7 @@ export class ChatModels {
     );
   }
 
-  cancelMasking(provider?: ProviderId) {
+  cancelDocumentDrafts(provider?: ProviderId) {
     this.documents.cancel(provider);
   }
   draftDocument(data: unknown, selection: ModelSelection, signal: AbortSignal) {
@@ -655,7 +655,6 @@ export class ChatModels {
               chatId,
               {
                 context: originContext,
-                selection: selected,
                 get signal() {
                   return turnSignal();
                 },
@@ -693,7 +692,6 @@ export class ChatModels {
               this.attachedPlaybooks.get(chatId) ?? [],
               {
                 context: originContext,
-                selection: selected,
                 get signal() {
                   return turnSignal();
                 },
@@ -1119,7 +1117,7 @@ export class ChatModels {
   }
 
   close(keepModelLogin = false) {
-    this.cancelMasking();
+    this.cancelDocumentDrafts();
     this.claude.close?.();
     this.codex.close(keepModelLogin);
   }

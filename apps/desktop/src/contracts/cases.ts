@@ -118,7 +118,7 @@ export type CaseSnapshot = {
   revision: number;
   customerRevision?: number;
   cases: (CaseRecord & { workflowStatus?: CaseRecord['status'] })[];
-  maskingRequired?: boolean;
+  initializing?: boolean;
   pendingChangeIds?: string[];
 };
 

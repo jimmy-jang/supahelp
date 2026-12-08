@@ -1,7 +1,5 @@
 import { documentContent } from '../playbooks/validation.ts';
 import { randomUUID } from 'node:crypto';
-import type { EntryValue } from '../../../contracts/cases';
-import { screenshotIds } from '../../../contracts/playbook-markdown.ts';
 import type { PlaybookRecord } from '../../../contracts/playbooks';
 import { checkedTitle } from '../../../contracts/titles.ts';
 import type { CaseOperation, CaseService } from '../cases/service';
@@ -9,7 +7,6 @@ import { checkedCaseEntry } from '../cases/service.ts';
 
 import type { SyncService } from './service';
 
-// Reuse the existing masking boundary and public document services for all callers.
 export class TeamDocuments {
   readonly sync: SyncService;
   private cases: CaseService;
@@ -34,7 +31,7 @@ export class TeamDocuments {
   create(
     title: string,
     op: CaseOperation,
-    // A manual case linked to a ticket: its masked ticket and request key.
+    // A manual case linked to a ticket: its ticket and request key.
     link: { ticket?: string; requestKey?: string } = {},
   ) {
     this.guard(op, true);
@@ -60,14 +57,10 @@ export class TeamDocuments {
   ) {
     const c = this.read(id, op);
     if (c.title !== expected) throw Error('case-changed');
-    const [clean] = await this.cases.mask(
-      [{ id: 'title', text: checkedTitle(title) }],
-      op,
-    );
     this.guard(op, true);
-    if (this.read(id, op).title !== c.title) throw Error('case-changed');
-    this.sync.queue('title', id, { title: checkedTitle(clean.text) });
-    return clean.text;
+    const next = checkedTitle(title);
+    this.sync.queue('title', id, { title: next });
+    return next;
   }
   async edit(
     id: string,
@@ -87,7 +80,7 @@ export class TeamDocuments {
       throw Error('reserved-field');
     if (expected !== undefined && before?.version !== expected)
       throw Error('case-changed');
-    let value = input === undefined ? undefined : checkedCaseEntry(input);
+    const value = input === undefined ? undefined : checkedCaseEntry(input);
     if (value?.section === 'resolution') throw Error('reserved-field');
     if (before && value && value.section !== before.section)
       throw Error('invalid-entry');
@@ -99,27 +92,8 @@ export class TeamDocuments {
       value.pill !== 'Open'
     )
       throw Error('reserved-field');
-    if (value) {
-      const fields = ['text', 'label', 'detail'].filter(
-        (k) => value![k as keyof EntryValue] !== undefined,
-      );
-      const clean = await this.cases.mask(
-        fields.map((k) => ({
-          id: k,
-          text: String(value![k as keyof EntryValue]),
-        })),
-        op,
-      );
-      value = checkedCaseEntry({
-        ...value,
-        ...Object.fromEntries(clean.map((f) => [f.id, f.text])),
-      });
-    }
+    if (!before && !value) throw Error('invalid-entry');
     this.guard(op, true);
-    // As for personal cases, only a change to this entry raced the masking
-    // check; other entries may be added meanwhile (parallel tool calls).
-    const after = this.read(id, op).entries.find((e) => e.id === entryId);
-    if (after?.version !== before?.version) throw Error('case-changed');
     const target = entryId ?? randomUUID();
     // A run's note: refused (and dropped) once the owner changed (T20).
     const run = op.runOwnerRevision;
@@ -201,22 +175,7 @@ export class TeamDocuments {
     const lease = this.guard(op, true),
       before = id ? this.book(id, op) : undefined;
     if ((before?.version ?? 0) !== version) throw Error('case-changed');
-    const content = documentContent(input),
-      clean = await this.cases.mask(
-        [
-          { id: 'title', text: content.title },
-          { id: 'markdown', text: content.markdown },
-        ],
-        op,
-      );
-    this.guard(op, true);
-    if (id && this.book(id, op).version !== version)
-      throw Error('case-changed');
-    if (
-      JSON.stringify(screenshotIds(clean[1].text)) !==
-      JSON.stringify(screenshotIds(content.markdown))
-    )
-      throw Error('case-masking-failed');
+    const content = documentContent(input);
     const record: PlaybookRecord = {
       ...before,
       id: id ?? randomUUID(),
@@ -225,7 +184,7 @@ export class TeamDocuments {
       version: version + 1,
       draftBaseVersion:
         this.sync.documents().find((d) => d.id === id)?.version ?? 0,
-      draft: documentContent({ title: clean[0].text, markdown: clean[1].text }),
+      draft: content,
       updatedAt: new Date().toISOString(),
     };
     this.sync.saveDraft(record);

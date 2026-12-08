@@ -1,5 +1,5 @@
 // Made-up workspace, member and Playbook records for the UI preview. No
-// accounts, sync, billing or masking happen anywhere.
+// accounts, sync or billing happen anywhere.
 import type { Playbook } from '../features/playbooks/types';
 
 export type Member = {

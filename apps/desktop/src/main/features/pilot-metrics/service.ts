@@ -22,7 +22,7 @@ export class PilotMetrics {
     this.cases.assertContext(op.context);
     if (op.context.context.kind !== 'personal') throw Error('case-context');
     op.guard?.();
-    if (!this.cases.store.ready) throw Error('case-masking-required');
+    if (!this.cases.store.ready) throw Error('case-store-not-ready');
   }
   private counts(): PilotCounts {
     const state = this.cases.store.pilot();

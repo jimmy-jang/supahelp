@@ -31,7 +31,7 @@ const content = (text = 'Check result') => ({
   markdown: `Safe retries\n\n${text}`,
 });
 
-test('chat drafts are masked, versioned and isolated, with confirmation-only publication', async (t) => {
+test('chat drafts are versioned and isolated, with confirmation-only publication', async (t) => {
   const s = await setup(t);
   const op = s.op();
   let controller = new AbortController();
@@ -128,7 +128,7 @@ test('removing a published Playbook requires its latest version and keeps other 
   assert.throws(() => s.books.read(p.id, s.op()), /unknown-playbook/);
 });
 
-test('a full-size Markdown body passes the isolated masking boundary without splitting text', async (t) => {
+test('a full-size Markdown body is stored without splitting text', async (t) => {
   const s = await setup(t);
   const document = { title: 'Long procedure', markdown: 'a'.repeat(32000) };
   const saved = await s.books.save(undefined, 0, document, s.op());
@@ -218,7 +218,7 @@ test('invalid content and cross-document screenshots cannot enter saved drafts',
   assert.equal(s.books.list(s.op()).length, 0);
 });
 
-test('masked drafts do not replace publication; stale updates save nothing', async (t) => {
+test('saved drafts do not replace publication; stale updates save nothing', async (t) => {
   const s = await setup(t);
   const draft = await s.books.save(
     undefined,
@@ -226,7 +226,7 @@ test('masked drafts do not replace publication; stale updates save nothing', asy
     content('alex@example.test'),
     s.op(),
   );
-  assert.ok(!JSON.stringify(draft).includes('alex@example.test'));
+  assert.equal(draft.draft.markdown, 'Safe retries\n\nalex@example.test');
   const pub = s.books.publish(draft.id, draft.version, s.op());
   const edit = await s.books.save(
     pub.id,
@@ -243,7 +243,7 @@ test('masked drafts do not replace publication; stale updates save nothing', asy
   assert.equal(s.books.read(pub.id, s.op()).draft, undefined);
 });
 
-test('case chat saves and offers one masked Resolution draft without resolving the case', async (t) => {
+test('case chat saves and offers one Resolution draft without resolving the case', async (t) => {
   const s = await setup(t);
   const op = s.op();
   const id = await s.cases.create(
@@ -264,7 +264,7 @@ test('case chat saves and offers one masked Resolution draft without resolving t
     return JSON.parse(reply.content[0].text);
   };
   const first = await save('Retry guard confirmed by alex@example.test', 0);
-  assert.doesNotMatch(first.text, /alex@example\.test/);
+  assert.equal(first.text, 'Retry guard confirmed by alex@example.test');
   assert.equal(offered.id, first.id);
   const second = await save(
     'Added a retry guard and verified one invoice.',
@@ -298,7 +298,7 @@ test('Resolve requires explicit confirmation, detects changed source, and retrie
     s.op(),
   );
   assert.equal(s.cases.read(id, s.op()).status, 'new');
-  assert.ok(!draft.text.includes('alex@example.test'));
+  assert.equal(draft.text, 'Fixed alex@example.test');
   s.resolve.confirm(draft.id, draft.version, s.op());
   s.resolve.confirm(draft.id, draft.version, s.op());
   assert.equal(s.cases.read(id, s.op()).status, 'done');
@@ -419,7 +419,7 @@ test('v3 adds durable versioned Playbooks without changing case records', async 
   );
   store.close();
   store = new CaseStore(join(dir, 'cases.db'));
-  await store.recover(state.environment.encryption, () => {});
+  store.initialize();
   store.preparePlaybooks();
   assert.deepEqual(store.books.playbooks()[0].draft, doc);
   assert.deepEqual(

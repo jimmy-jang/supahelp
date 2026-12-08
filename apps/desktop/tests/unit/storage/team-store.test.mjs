@@ -96,7 +96,6 @@ test('team creation never reads or copies a personal chat behind the context bou
     context: () => context,
     assertContext: () => {},
     encryption,
-    mask: () => assert.fail('personal chat must never reach team masking'),
   });
   await assert.rejects(
     cases.create(

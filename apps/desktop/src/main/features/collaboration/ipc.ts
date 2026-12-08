@@ -1,5 +1,4 @@
 import type { IpcMain } from 'electron';
-import type { ModelSelection } from '../../../contracts/chat';
 import { notificationDefaults } from '../../../contracts/sync.ts';
 import type { AccountService } from '../accounts/service';
 import { publicCaseError } from '../cases/errors.ts';
@@ -18,7 +17,6 @@ export function registerCollaborationIpc(
   source: SyncSource,
   accounts: AccountService,
   transport: SyncTransport | undefined,
-  selection: () => Promise<ModelSelection>,
   notifications: NotificationDelivery,
 ) {
   const channels = [
@@ -215,9 +213,6 @@ export function registerCollaborationIpc(
             {
               context,
               signal,
-              ...(kind === 'check-answer'
-                ? { selection: await selection() }
-                : {}),
             },
           );
         }
@@ -244,7 +239,7 @@ export function registerCollaborationIpc(
           });
         const value = await sync.collaboration();
         accounts.assertCurrentContext(context);
-        // Candidate text is private masking input. Only IDs/state reach the renderer.
+        // Keep pending answer text inside the collaboration service.
         await notifications.preferences(
           `${context.accountId}/personal`,
           value.preferences,

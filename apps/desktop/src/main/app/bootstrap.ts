@@ -186,7 +186,7 @@ export async function startApplication() {
         nativeNotifications.clear();
         models.close();
       } else {
-        models.cancelMasking();
+        models.cancelDocumentDrafts();
       }
       cases.cancelPending();
       chats.refreshTools();
@@ -728,22 +728,15 @@ export async function startApplication() {
     foregroundSync,
     accounts,
     teamTransport,
-    async () => (await models.settings()).selected,
     notifications,
   );
-  registerSyncIpc(
-    featureIpc,
-    cases,
-    foregroundSync,
-    async () => (await models.settings()).selected,
-  );
+  registerSyncIpc(featureIpc, cases, foregroundSync);
   registerCasesIpc(
     featureIpc,
     () => window,
     rendererLocation(),
     cases,
     chats,
-    async () => (await models.settings()).selected,
     (caseId, chatIds) => hasUnsettledActions(chatIds, caseId),
     (url) => shell.openExternal(url),
     () => {
@@ -1116,7 +1109,7 @@ export async function startApplication() {
       screenshots.clear();
       void chats.close({ keepBackground: true });
       resources.clear();
-      models.cancelMasking();
+      models.cancelDocumentDrafts();
       chats.refreshTools();
     });
   };

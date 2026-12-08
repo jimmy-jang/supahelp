@@ -233,11 +233,9 @@ export function CaseEntryEditor({
             />
           </label>
         )}
-        <p className="text-meta text-ink-2">
-          {section === 'actions'
-            ? 'Actions here remain proposals.'
-            : 'Sensitive patterns are masked when you save.'}
-        </p>
+        {section === 'actions' && (
+          <p className="text-meta text-ink-2">Actions here remain proposals.</p>
+        )}
         {conflict && (
           <div role="alert" className="space-y-2 rounded-item bg-sunk p-3">
             <p className="m-0">

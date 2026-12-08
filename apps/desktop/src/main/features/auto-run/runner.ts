@@ -95,7 +95,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const slackTs = (ms: number) => (ms / 1000).toFixed(6);
 const provider = (id: ProviderId) => (id === 'chatgpt' ? 'ChatGPT' : 'Claude');
 
-// Built from the stored (masked) case only. The first line is the chat title.
+// Built from the stored case only. The first line is the chat title.
 export function runPrompt(c: CaseRecord, ref: RequestRef | undefined) {
   const where =
     ref?.kind === 'zendesk'

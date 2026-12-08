@@ -391,7 +391,7 @@ test('exact 24h Undo is included and reversed clocks, extra export fields and un
   assert.throws(() => new CaseStore(s.file), /newer Supahelp/);
 });
 
-test('metrics never start masking recovery or infer consent from an unreadied database', async (t) => {
+test('metrics never initialize case storage or infer consent from an unreadied database', async (t) => {
   const s = await setup(t);
   s.cases.close();
   const store = new CaseStore(s.file),
@@ -401,9 +401,6 @@ test('metrics never start masking recovery or infer consent from an unreadied da
     await import('../src/main/features/pilot-metrics/service.ts');
   const metrics = new PilotMetrics(cases);
   for (const name of ['get', 'start', 'finish', 'delete', 'report'])
-    assert.throws(
-      () => metrics[name](caseOperation()),
-      /case-masking-required/,
-    );
+    assert.throws(() => metrics[name](caseOperation()), /case-store-not-ready/);
   cases.close();
 });

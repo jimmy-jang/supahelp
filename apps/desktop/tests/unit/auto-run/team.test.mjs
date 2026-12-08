@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EMAIL_SHAPED } from '@supahelp/contracts/auto-run';
 import {
   deviceName,
   installDevice,
@@ -538,7 +537,7 @@ test('shared cursor prevents re-importing after another Mac polled', async (t) =
   assert.equal(api.creates().length, 1);
 });
 
-test('team email imports masked text and saves shared progress', async (t) => {
+test('team email preserves request text and saves shared progress', async (t) => {
   const api = server();
   const a = mac(t, api, { id: '1' });
   const b = mac(t, api, { id: '2' });
@@ -568,7 +567,7 @@ test('team email imports masked text and saves shared progress', async (t) => {
   await a.poll();
   assert.equal(api.cases.length, 1);
   assert.equal(createsOf(api)[0].requestKey, `gmail:${a.mailbox}:message`);
-  assert.doesNotMatch(createsOf(api)[0].requestText, /person@example\.test/);
+  assert.equal(createsOf(api)[0].requestText, 'Reply to person@example.test');
   assert.ok(
     Date.parse(api.cursors.get(`gmail-label:${a.mailbox}:INBOX`)) >= since,
   );
@@ -603,7 +602,7 @@ test('Slack messages are created and the cursor is the message ts', async (t) =>
   assert.equal(api.cursors.get(SL), ts);
 });
 
-test('customer text is masked before it is sent', async (t) => {
+test('team intake sends customer text verbatim', async (t) => {
   const api = server();
   api.settings.sources = [VIEW];
   const m = mac(t, api);
@@ -617,13 +616,11 @@ test('customer text is masked before it is sent', async (t) => {
   ];
   await m.poll();
   const [op] = createsOf(api);
-  const sent = JSON.stringify(op);
-  assert.doesNotMatch(sent, /ana@acme\.com|4111 1111/);
-  assert.match(op.title, /\[EMAIL\]/);
+  assert.equal(op.title, 'Refund ana@acme.com');
+  assert.equal(op.requestText, 'Card 4111 1111 1111 1111, mail ana@acme.com');
 });
 
-test('nothing the server refuses as an email address is sent', async (t) => {
-  // The masker leaves this one: its domain has an underscore.
+test('team intake preserves addresses even in unusual domains', async (t) => {
   const raw = 'svc@build_host.internal.io';
   const api = server();
   const m = mac(t, api);
@@ -638,42 +635,9 @@ test('nothing the server refuses as an email address is sent', async (t) => {
     m.op(),
   );
   const [op] = createsOf(api);
-  assert.doesNotMatch(JSON.stringify(op), EMAIL_SHAPED);
-  assert.equal(op.title, 'Down for [EMAIL]');
-  assert.equal(op.ticket, '#[EMAIL]');
-  assert.equal(op.requestText, 'Mail [EMAIL] or [EMAIL]');
-  // Personal masking is unchanged.
-  m.context = {
-    generation: 2,
-    accountId: m.lease.accountId,
-    context: { kind: 'personal' },
-  };
-  const [kept] = await m.cases.mask([{ id: 'a', text: raw }], m.op());
-  assert.equal(kept.text, raw);
-});
-
-test('an item the server refuses is resent once as a placeholder', async (t) => {
-  const api = server();
-  api.settings.sources = [VIEW];
-  const m = mac(t, api);
-  await m.ready();
-  await m.poll();
-  let refused = 0;
-  api.refuse = (op) =>
-    op.requestText.startsWith('Problem') && ++refused
-      ? apiError(400, 'invalid-input')
-      : undefined;
-  m.tickets = [ticket(8)];
-  await m.poll();
-  const creates = createsOf(api);
-  assert.equal(creates.length, 2);
-  const text = 'This request could not be stored. Open it in the source.';
-  assert.equal(creates[1].title, text);
-  assert.equal(creates[1].requestText, text);
-  assert.equal(creates[1].ticket, text);
-  assert.equal(creates[1].requestKey, creates[0].requestKey);
-  assert.equal(api.cases.length, 1);
-  assert.deepEqual([...api.seen.get(ZD)], [8]);
+  assert.equal(op.title, `Down for ${raw}`);
+  assert.equal(op.ticket, `#${raw}`);
+  assert.equal(op.requestText, `Mail ${raw} or ${raw}`);
 });
 
 test('the cursor and seen ids stay put until every item of the poll was stored', async (t) => {

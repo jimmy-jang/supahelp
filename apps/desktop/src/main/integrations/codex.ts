@@ -125,7 +125,7 @@ export class CodexRpc {
               ],
               [
                 `mcp_servers.${connection.name}.default_tools_approval_mode`,
-                // Supahelp's main-owned bridges enforce masking and external-action approvals.
+                // Supahelp's main-owned bridges enforce external-action approvals.
                 'approve',
               ],
               [`mcp_servers.${connection.name}.tool_timeout_sec`, 300],
@@ -468,7 +468,7 @@ export class Codex {
     connections: AgentConnection[] = [],
     purpose?: 'document-draft',
   ): ChatSession {
-    if (purpose && connections.length) throw Error('case-masking-failed');
+    if (purpose && connections.length) throw Error('document-draft-failed');
     let rpc: CodexRpc | undefined;
     let thread:
       | { thread: { id: string }; model: string; instructionSources: string[] }

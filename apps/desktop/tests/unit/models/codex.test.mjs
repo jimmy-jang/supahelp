@@ -289,7 +289,7 @@ test('drafting starts an isolated ephemeral thread with fixed instructions and n
   assert.equal(thread.baseInstructions, DOCUMENT_DRAFT_INSTRUCTIONS);
   assert.throws(
     () => openSession('test-model', {}, [{ name: 'linear' }], 'document-draft'),
-    /^Error: case-masking-failed$/,
+    /^Error: document-draft-failed$/,
   );
 });
 

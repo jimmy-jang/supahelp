@@ -7,8 +7,6 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { CaseStore } from '../src/main/features/cases/store.ts';
 
-import { caseEnvironment } from './support/case-environment.mjs';
-
 test('freeform Markdown retains tables, code and arbitrary sections without a step limit', () => {
   const content = {
     title: 'Team procedure',
@@ -64,7 +62,7 @@ test('legacy drafts, publications and history migrate once with versions and ima
     db.close();
     await rm(dir, { recursive: true, force: true });
   });
-  await store.recover(caseEnvironment().environment.encryption, () => {});
+  store.initialize();
   const migrated = store.books.playbooks()[0];
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
   assert.equal(migrated.version, 7);
@@ -101,7 +99,7 @@ test('malformed legacy content rolls back migration without partial conversion',
     db.close();
     await rm(dir, { recursive: true, force: true });
   });
-  await store.recover(caseEnvironment().environment.encryption, () => {});
+  store.initialize();
   assert.throws(() => store.books.playbooks());
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
   assert.equal(db.prepare('SELECT value FROM playbooks').get().value, raw);

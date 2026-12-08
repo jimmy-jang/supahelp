@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { parseRequestKey } from '@supahelp/contracts/auto-run';
 import type {
@@ -17,7 +16,6 @@ import type {
 import type { PilotReport } from '../../../contracts/pilot-metrics';
 import { PILOT_COUNT_KEYS } from '../../../contracts/pilot-metrics.ts';
 import type { ResolutionDraft } from '../../../contracts/playbooks';
-import type { Encryption } from '../../platform/auth-store';
 import { PersonalSearchIndex } from '../playbooks/search-personal.ts';
 import { PlaybookStore } from '../playbooks/store.ts';
 
@@ -49,7 +47,6 @@ function markdownPlaybook(input: unknown) {
   };
 }
 
-// Version 2 means every text value, including deleted rows/history, passed masking.
 const SCHEMA = `
 CREATE TABLE workspaces (
   id TEXT PRIMARY KEY, org_id TEXT, name TEXT NOT NULL,
@@ -248,10 +245,6 @@ export class CaseStore {
     this.schemaVersion = replacement.schemaVersion;
   }
 
-  get legacy() {
-    return this.schemaVersion === 1;
-  }
-
   private configure() {
     this.db.exec(
       'PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;',
@@ -276,116 +269,32 @@ export class CaseStore {
     ) as CaseRows;
   }
 
-  private sameRecords(original: CaseRows) {
-    const current = this.rows();
-    for (const table of Object.keys(COLUMNS) as (keyof CaseRows)[]) {
-      const identities = (rows: Row[]) =>
-        rows
-          .map((row) =>
-            table === 'chat_links'
-              ? `${row.chat_id}:${row.case_id}`
-              : String(row.id),
-          )
-          .sort();
-      if (
-        JSON.stringify(identities(current[table])) !==
-        JSON.stringify(identities(original[table]))
-      )
-        throw Error('case-recovery');
-    }
-  }
-
-  async recover(encryption: Encryption, guard: () => void) {
-    guard();
-    let bytes: Buffer;
-    try {
-      bytes = await readFile(`${this.file}.recovery.enc`);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-        throw Error('case-recovery');
-      guard();
-      this.ready = !this.legacy;
-      return;
-    }
-    if (!(await encryption.isEncryptionAvailable()))
-      throw Error('case-recovery');
-    const original = JSON.parse(
-      await encryption.decryptString(bytes),
-    ) as CaseRows;
-    guard();
-    this.valid();
-    this.sameRecords(original);
-    if (!this.legacy) {
-      await rm(`${this.file}.recovery.enc`);
-      guard();
-      this.ready = true;
-    }
-  }
-
-  async upgrade(rows: CaseRows, encryption: Encryption, guard: () => void) {
-    guard();
-    if (!this.legacy || this.ready) throw Error('case-recovery');
-    if (!(await encryption.isEncryptionAvailable()))
-      throw Error('case-recovery');
-    const original = this.rows();
-    const encrypted = await encryption.encryptString(JSON.stringify(original));
-    guard();
-    const recovery = `${this.file}.recovery.enc`,
-      next = `${this.file}.masked-next`;
-    // A previous attempt is validated by recover() before reaching this path.
-    await writeFile(`${recovery}.tmp`, encrypted, { mode: 0o600, flush: true });
-    await rename(`${recovery}.tmp`, recovery);
-    await chmod(recovery, 0o600);
-    guard();
-    await rm(next, { force: true });
-    await rm(`${next}-wal`, { force: true });
-    await rm(`${next}-shm`, { force: true });
-    const replacement = new CaseStore(next);
-    try {
-      replacement.transaction(() => {
-        replacement.db.exec('DELETE FROM workspaces');
-        for (const table of Object.keys(COLUMNS) as (keyof CaseRows)[]) {
-          const columns = COLUMNS[table];
-          const insert = replacement.db.prepare(
-            `INSERT INTO ${table} (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`,
+  initialize() {
+    if (this.schemaVersion === 1) {
+      this.valid();
+      this.transaction(() => {
+        if (
+          !this.db
+            .prepare('PRAGMA table_info(entries)')
+            .all()
+            .some((c) => c.name === 'system_owned')
+        )
+          this.db.exec(
+            'ALTER TABLE entries ADD COLUMN system_owned INTEGER NOT NULL DEFAULT 0',
           );
-          for (const row of rows[table])
-            insert.run(
-              ...columns.map(
-                (column) =>
-                  row[column] ?? (column === 'system_owned' ? 0 : null),
-              ),
-            );
-        }
+        if (
+          !this.db
+            .prepare('PRAGMA table_info(changes)')
+            .all()
+            .some((c) => c.name === 'applied_version')
+        )
+          this.db.exec(
+            'ALTER TABLE changes ADD COLUMN applied_version INTEGER',
+          );
+        this.db.exec('PRAGMA user_version = 2');
       });
-      replacement.valid();
-      replacement.sameRecords(original);
-      replacement.db.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM;');
-    } finally {
-      replacement.close();
+      this.schemaVersion = 2;
     }
-    await chmod(next, 0o600);
-    guard();
-    const checkpoint = this.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
-    if (checkpoint?.busy) throw Error('case-recovery');
-    this.db.close();
-    try {
-      await rm(`${this.file}-wal`, { force: true });
-      await rm(`${this.file}-shm`, { force: true });
-      guard();
-      await rename(next, this.file);
-    } finally {
-      this.db = new DatabaseSync(this.file);
-      this.configure();
-      this.schemaVersion = Number(
-        this.db.prepare('PRAGMA user_version').get()?.user_version,
-      );
-    }
-    this.valid();
-    this.sameRecords(original);
-    guard();
-    await rm(recovery);
-    guard();
     this.ready = true;
   }
 
@@ -395,7 +304,7 @@ export class CaseStore {
   }
 
   customerDb() {
-    if (!this.ready) throw Error('case-masking-required');
+    if (!this.ready) throw Error('case-store-not-ready');
     // Additive so profiles that already have a customer directory keep it.
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS customers (
@@ -427,7 +336,7 @@ export class CaseStore {
   }
 
   preparePlaybooks() {
-    if (!this.ready) throw Error('case-masking-required');
+    if (!this.ready) throw Error('case-store-not-ready');
     if (this.schemaVersion >= 6) return;
     this.transaction(() => {
       if (this.schemaVersion < 3)
@@ -687,7 +596,7 @@ export class CaseStore {
   }
 
   pilot(): PilotState | undefined {
-    if (!this.ready) throw Error('case-masking-required');
+    if (!this.ready) throw Error('case-store-not-ready');
     if (this.schemaVersion < 4) return;
     const rows = this.db.prepare('SELECT id, value FROM pilot_metrics').all();
     if (!rows.length) return;
@@ -770,7 +679,7 @@ export class CaseStore {
       .run(JSON.stringify(state));
   }
   deletePilot() {
-    if (!this.ready) throw Error('case-masking-required');
+    if (!this.ready) throw Error('case-store-not-ready');
     if (this.schemaVersion >= 4) this.db.exec('DELETE FROM pilot_metrics');
   }
   pilotSource(floor: number) {
@@ -821,7 +730,7 @@ export class CaseStore {
   }
 
   caseReference(number: number) {
-    if (!this.ready) throw Error('case-masking-required');
+    if (!this.ready) throw Error('case-store-not-ready');
     const row = this.db
       .prepare(
         "SELECT id, title FROM cases WHERE workspace_id=? AND number=? AND owner_id='local' AND deleted_at IS NULL",
@@ -1030,7 +939,7 @@ export class CaseStore {
   }
 
   renameCase(id: string, expectedTitle: string, title: string, at: string) {
-    if (!this.ready) throw Error('case-masking-required');
+    if (!this.ready) throw Error('case-store-not-ready');
     const result = this.db
       .prepare(
         'UPDATE cases SET title = ?, updated_at = ? WHERE id = ? AND title = ? AND deleted_at IS NULL',
@@ -1049,7 +958,7 @@ export class CaseStore {
   }
 
   removeCase(id: string, at: string) {
-    if (!this.ready) throw Error('case-masking-required');
+    if (!this.ready) throw Error('case-store-not-ready');
     const result = this.db
       .prepare(
         'UPDATE cases SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL',
@@ -1110,7 +1019,7 @@ export class CaseStore {
     reversal?: { id: string; action: 'undo' | 'redo' };
     expectedVersion: number;
   }) {
-    if (!this.ready) throw Error('case-masking-required');
+    if (!this.ready) throw Error('case-store-not-ready');
     this.transaction(() => {
       const existing = this.db
         .prepare('SELECT case_id FROM entries WHERE id = ?')

@@ -107,7 +107,7 @@ export function PrivacyReview({ revision }: { revision: number }) {
                 !(await confirm({
                   title: 'Replace this flagged document?',
                   description:
-                    'Its current text, history, conflicts and screenshots will be removed. The replacement is checked for masking before it becomes available.',
+                    'Its current text, history, conflicts and screenshots will be removed. The replacement will be visible to the workspace.',
                   action: 'Replace and unhide',
                   danger: true,
                 }))

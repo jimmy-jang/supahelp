@@ -368,8 +368,7 @@ test('outcome reaches the case hand-off', async (t) => {
   const stored = () => cases.read(caseId, op()).handoff;
   let outcome = stored().decision.outcome;
   assert.equal(outcome.kind, 'declined');
-  // The case store masks it like the rest of the hand-off.
-  assert.equal(outcome.reason, '[EMAIL] was refunded by phone');
+  assert.equal(outcome.reason, 'pat@example.com was refunded by phone');
   assert.equal(
     (
       await s.call('chat:decision-dig', {

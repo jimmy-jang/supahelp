@@ -14,8 +14,7 @@ for (let i = 0; i < process.argv.length; i++)
       split = text.indexOf('=');
     overrides.set(text.slice(0, split), JSON.parse(text.slice(split + 1)));
   }
-let masking = false,
-  drafting = false,
+let drafting = false,
   apiKey = false;
 const send = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 createInterface({ input: process.stdin }).on('line', async (line) => {
@@ -52,16 +51,9 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       ],
     });
   if (request.method === 'thread/start') {
-    masking = request.params.baseInstructions.includes('candidate case fields');
     drafting = request.params.baseInstructions.includes(
       'Draft a local support document',
     );
-    if (masking) {
-      assert.equal(request.params.ephemeral, true);
-      assert.ok(
-        ![...overrides.keys()].some((key) => key.startsWith('mcp_servers.')),
-      );
-    }
     result({
       thread: { id: 'fixture-thread' },
       model: 'fixture-model',
@@ -94,36 +86,6 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         title: 'Safe invoice retries',
         markdown:
           '## Retry safely\n\nAvoid duplicate invoice requests.\n\n- Check the previous request result before retrying.',
-      }),
-    );
-    return;
-  }
-  if (masking) {
-    assert.ok(!prompt.includes('alex@example.test'));
-    if (prompt.includes('FIXTURE_WAIT_MASK')) {
-      writeFileSync(join(process.env.CODEX_HOME, 'masking-waiting'), 'waiting');
-      return;
-    }
-    if (prompt.includes('FIXTURE_FAIL_MASK')) {
-      output('invalid masking result');
-      return;
-    }
-    output(
-      JSON.stringify({
-        fields: JSON.parse(prompt).fields.map(({ id, text }) => {
-          const spans = [];
-          for (const [secret, kind] of [
-            ['Alex Example', 'person'],
-            ['12 Example Road', 'address'],
-          ]) {
-            let start = text.indexOf(secret);
-            while (start >= 0) {
-              spans.push({ start, end: start + secret.length, kind });
-              start = text.indexOf(secret, start + secret.length);
-            }
-          }
-          return { id, spans };
-        }),
       }),
     );
     return;
@@ -684,11 +646,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         arguments: {
           section: 'findings',
           kind: 'item',
-          text: current.includes('cancel check')
-            ? 'FIXTURE_WAIT_MASK'
-            : current.includes('fail check')
-              ? 'FIXTURE_FAIL_MASK'
-              : 'Alex Example at 12 Example Road; alex@example.test reported two invoices.',
+          text: 'Alex Example at 12 Example Road; alex@example.test reported two invoices.',
           pill: 'Confirmed',
           detail: 'Stripe in_1',
         },

@@ -94,7 +94,6 @@ export class ResolveService {
     if (existing && existing.source !== source && !replaceStale)
       throw Error('case-changed');
     if (!existing && expectedVersion !== 0) throw Error('case-changed');
-    const [clean] = await this.cases.mask([{ id: 'resolution', text }], op);
     if (
       this.source(this.cases.read(caseId, op)) !== source ||
       sync?.document(caseId).version !== document?.version ||
@@ -106,7 +105,7 @@ export class ResolveService {
       caseId,
       source,
       version: expectedVersion + 1,
-      text: clean.text,
+      text,
       playbookId,
       ...(document &&
         c.ownerId !== null && {

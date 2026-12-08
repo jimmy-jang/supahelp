@@ -1,13 +1,7 @@
 import assert from 'node:assert/strict';
-import {
-  mkdtempSync,
-  rmSync,
-  readFileSync,
-  readdirSync,
-  existsSync,
-} from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, basename } from 'node:path';
+import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { CaseStore } from '../../../src/main/features/cases/store.ts';
@@ -18,7 +12,6 @@ import {
 import {
   caseEnvironment,
   caseOperation,
-  encryption,
 } from '../../support/case-environment.mjs';
 
 const directory = mkdtempSync(join(tmpdir(), 'supahelp-case-migration-'));
@@ -27,7 +20,7 @@ let serial = 0;
 async function legacy() {
   const file = join(directory, `legacy-${serial++}.db`),
     store = new CaseStore(file);
-  await store.recover(encryption, () => {});
+  store.initialize();
   store.insertCase({
     id: 'case-a',
     workspaceId: 'personal',
@@ -78,9 +71,23 @@ async function legacy() {
   });
   store.close();
   const db = new DatabaseSync(file);
-  db.exec(
-    'ALTER TABLE entries DROP COLUMN system_owned; ALTER TABLE changes DROP COLUMN applied_version; PRAGMA user_version = 1;',
-  );
+  db.exec(`
+    DROP TABLE resolutions;
+    DROP TABLE playbooks;
+    DROP TABLE pilot_metrics;
+    DROP TABLE case_events;
+    DROP TABLE auto_run_cursors;
+    DROP TABLE auto_run_seen;
+    DROP INDEX cases_request_key;
+    ALTER TABLE cases DROP COLUMN from_source;
+    ALTER TABLE cases DROP COLUMN request_key;
+    ALTER TABLE cases DROP COLUMN run_started_at;
+    ALTER TABLE cases DROP COLUMN handoff;
+    ALTER TABLE cases DROP COLUMN run_log;
+    ALTER TABLE entries DROP COLUMN system_owned;
+    ALTER TABLE changes DROP COLUMN applied_version;
+    PRAGMA user_version = 1;
+  `);
   db.close();
   return file;
 }
@@ -90,7 +97,7 @@ const open = (file, state = caseEnvironment()) => ({
   op: () => caseOperation(state.environment.context()),
 });
 
-test('Playbook persistence follows the active connection after a legacy database cutover', async (t) => {
+test('Playbook persistence follows the active connection after opening a legacy database', async (t) => {
   const file = await legacy();
   const a = open(file);
   t.after(() => a.service.close());
@@ -111,13 +118,20 @@ test('Playbook persistence follows the active connection after a legacy database
   assert.equal(books.playbooks()[0].id, 'after-cutover');
 });
 
-test('v1 migration masks current, deleted and historical text, retaining records and local ownership', async () => {
-  const file = await legacy(),
-    a = open(file);
+test('v1 migration preserves current, deleted and historical text and local ownership', async () => {
+  const file = await legacy();
+  const backup = `${file}.recovery.enc`;
+  writeFileSync(backup, 'Existing encrypted recovery file');
+  const state = caseEnvironment();
+  state.environment.encryption = {
+    ...state.environment.encryption,
+    isEncryptionAvailable: () => false,
+  };
+  const a = open(file, state);
   assert.deepEqual(a.service.snapshot().cases, []);
   await a.service.prepare(a.op());
   const [c] = a.service.snapshot().cases;
-  assert.equal(c.title, 'Alex Example [EMAIL]');
+  assert.equal(c.title, 'Alex Example alex@example.test');
   assert.equal(c.id, 'case-a');
   assert.equal(c.ownerId, 'local');
   assert.deepEqual(c.chatIds, ['chat-a']);
@@ -133,122 +147,20 @@ test('v1 migration masks current, deleted and historical text, retaining records
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
   assert.equal(
     db.prepare('SELECT text FROM entries WHERE id = ?').get('deleted-a').text,
-    '[EMAIL]',
+    'alex@example.test',
   );
   assert.ok(
     db.prepare('SELECT deleted_at FROM entries WHERE id = ?').get('deleted-a')
       .deleted_at,
   );
-  db.close();
-  for (const name of readdirSync(directory).filter((name) =>
-    name.startsWith(basename(file)),
-  )) {
-    assert.ok(!name.includes('recovery') && !name.includes('masked-next'));
-    const bytes = readFileSync(join(directory, name));
-    assert.equal(bytes.includes(Buffer.from('alex@example.test')), false);
-  }
-});
-
-test('unavailable OS encryption preserves the original and blocks case access', async () => {
-  const file = await legacy(),
-    state = caseEnvironment();
-  state.environment.encryption = {
-    ...encryption,
-    isEncryptionAvailable: () => false,
-  };
-  const a = open(file, state);
-  await assert.rejects(a.service.prepare(a.op()));
-  assert.deepEqual(a.service.snapshot().cases, []);
-  a.service.close();
-  const db = new DatabaseSync(file);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
-  assert.equal(
-    db.prepare('SELECT title FROM cases').get().title,
-    'Alex Example alex@example.test',
-  );
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM changes').get().n, 3);
-  db.close();
-});
-
-test('unknown historical metadata blocks migration without silently storing unchecked text', async () => {
-  const file = await legacy(),
-    db = new DatabaseSync(file);
-  const original = JSON.parse(
-    db.prepare('SELECT after FROM changes WHERE id = ?').get('change-a').after,
-  );
-  db.prepare('UPDATE changes SET after = ? WHERE id = ?').run(
-    JSON.stringify({ ...original, privateNote: 'Alex Example' }),
-    'change-a',
-  );
-  db.close();
-  const a = open(file);
-  await assert.rejects(a.service.prepare(a.op()), /case-recovery/);
-  assert.deepEqual(a.service.snapshot().cases, []);
-  a.service.close();
-  const retained = new DatabaseSync(file);
-  assert.equal(retained.prepare('PRAGMA user_version').get().user_version, 1);
   assert.match(
-    retained.prepare('SELECT after FROM changes WHERE id = ?').get('change-a')
-      .after,
-    /privateNote/,
+    db.prepare('SELECT before FROM changes WHERE id = ?').get('change-c')
+      .before,
+    /alex@example\.test/,
   );
-  retained.close();
-});
-
-test('interruption before cutover retains an encrypted recovery snapshot and resumes without record loss', async () => {
-  const file = await legacy(),
-    a = open(file),
-    controller = new AbortController();
-  const op = {
-    ...a.op(),
-    signal: controller.signal,
-    guard: () => {
-      if (existsSync(`${file}.recovery.enc`)) controller.abort();
-    },
-  };
-  await assert.rejects(a.service.prepare(op));
-  assert.ok(existsSync(`${file}.recovery.enc`));
+  db.close();
   assert.equal(
-    readFileSync(`${file}.recovery.enc`).includes(Buffer.from('Alex Example')),
-    false,
+    readFileSync(backup, 'utf8'),
+    'Existing encrypted recovery file',
   );
-  assert.deepEqual(a.service.snapshot().cases, []);
-  a.service.close();
-  const b = open(file);
-  await b.service.prepare(b.op());
-  assert.equal(b.service.snapshot().cases.length, 1);
-  assert.equal(b.service.snapshot().cases[0].changes.length, 3);
-  assert.equal(existsSync(`${file}.recovery.enc`), false);
-  b.service.close();
-});
-
-test('interruption after cutover verifies the masked replacement on restart without repeating inference', async () => {
-  const file = await legacy(),
-    a = open(file),
-    controller = new AbortController();
-  const op = {
-    ...a.op(),
-    signal: controller.signal,
-    guard: () => {
-      if (
-        existsSync(`${file}.recovery.enc`) &&
-        readFileSync(file).readUInt32BE(60) === 2
-      )
-        controller.abort();
-    },
-  };
-  await assert.rejects(a.service.prepare(op));
-  assert.ok(existsSync(`${file}.recovery.enc`));
-  assert.deepEqual(a.service.snapshot().cases, []);
-  a.service.close();
-  const b = open(file);
-  await b.service.prepare(b.op());
-  assert.equal(b.service.snapshot().cases[0].title, 'Alex Example [EMAIL]');
-  assert.equal(existsSync(`${file}.recovery.enc`), false);
-  b.service.store.setResolved('case-a', true, '2026-11-25');
-  const index = b.service.store.searchIndex();
-  assert.equal(index.search('Example Road').cases[0].id, 'case-a');
-  assert.deepEqual(index.search('test').cases, []);
-  assert.equal(b.prompts.length, 0);
-  b.service.close();
 });

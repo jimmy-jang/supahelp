@@ -154,10 +154,13 @@ test('chat tools rename the attached case and set its Customer property', async 
     expectedTitle: 'A',
   });
   assert.deepEqual(data(renamed), {
-    title: 'Invoice retry for [EMAIL]',
+    title: 'Invoice retry for alex@example.test',
     pendingSync: false,
   });
-  assert.equal(cases.read(a, op()).title, 'Invoice retry for [EMAIL]');
+  assert.equal(
+    cases.read(a, op()).title,
+    'Invoice retry for alex@example.test',
+  );
   assert.equal(
     (await agent.call('rename_case', { title: 'Stale', expectedTitle: 'A' }))
       .isError,
@@ -347,7 +350,7 @@ test('AI can add the current person as a contributor, retaining ownership and is
   assert.equal((await s.agent.call('assign_person', args)).isError, true);
 });
 
-test('chat can create one masked case, retry creation and edit it in the same turn', async (t) => {
+test('chat can create one case, retry creation and edit it in the same turn', async (t) => {
   const s = await setup(t);
   const agent = caseAgent(s.cases, 'new-chat', s.op());
   assert.equal((await agent.call('read_case', {})).isError, true);

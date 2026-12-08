@@ -52,7 +52,7 @@ test('drafting uses fixed instructions with no tools, hooks, plugins or persiste
         [{ name: 'linear' }],
         'document-draft',
       ),
-    /^Error: case-masking-failed$/,
+    /^Error: document-draft-failed$/,
   );
 });
 

@@ -370,7 +370,7 @@ function Shell({
       <div className="drag flex h-[52px] flex-none items-center gap-2 pr-[calc(16px+var(--bar-right))] pl-[var(--bar-left-onboarding)]">
         {top}
       </div>
-      <main className="flex min-h-0 flex-1 justify-center overflow-y-auto px-4 pt-6 pb-8">
+      <main className="relative flex min-h-0 flex-1 justify-center overflow-y-auto px-4 pt-6 pb-8">
         <div className="w-full max-w-[480px]">
           <picture>
             <source

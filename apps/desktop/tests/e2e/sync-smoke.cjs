@@ -395,7 +395,7 @@ app.whenReady().then(async () => {
     await invoke('syncNow', stamp);
     assert.equal((await invoke('getCases', stamp)).cases.length, 0);
     console.log(
-      'PASS packaged renderer/preload: two profiles, masked shared case, shared resolution, explicit Playbook Publish, private confirmed screenshot, OS-encrypted restart, expiry and removal',
+      'PASS packaged renderer/preload: two profiles, shared case, shared resolution, explicit Playbook Publish, private confirmed screenshot, OS-encrypted restart, expiry and removal',
     );
   } catch (e) {
     console.error(e);

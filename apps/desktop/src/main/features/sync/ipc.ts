@@ -1,6 +1,5 @@
 import type { IpcMain } from 'electron';
 import type { ContextStamp } from '../../../contracts/accounts';
-import type { ModelSelection } from '../../../contracts/chat';
 import { publicCaseError } from '../cases/errors.ts';
 import type { CaseService } from '../cases/service';
 import type { SyncService } from './service';
@@ -20,7 +19,6 @@ export function registerSyncIpc(
   ipc: Pick<IpcMain, 'handle'>,
   cases: CaseService,
   source: SyncSource,
-  selection: () => Promise<ModelSelection>,
 ) {
   for (const channel of ['sync:flag', 'sync:correct'])
     ipc.handle(channel, async (_event, input) => {
@@ -50,31 +48,20 @@ export function registerSyncIpc(
           )
             throw Error('reserved-field');
           const metadata = await sync.privacy(input.id);
-          const clean = await cases.mask(
-            [
-              { id: 'title', text: input.title },
-              { id: 'text', text: input.text },
-            ],
-            {
-              context,
-              signal: cases.operationSignal(),
-              selection: await selection(),
-            },
-          );
           cases.assertContext(context);
           sync.queue('remediate', input.id, {
             generation: metadata.generation,
             base: metadata.version,
-            title: clean[0].text,
+            title: input.title,
             ...(metadata.kind === 'case'
               ? {
                   value: {
                     section: 'summary',
                     kind: 'text',
-                    text: clean[1].text,
+                    text: input.text,
                   },
                 }
-              : { content: { title: clean[0].text, markdown: clean[1].text } }),
+              : { content: { title: input.title, markdown: input.text } }),
           });
         }
         await sync.sync();
@@ -103,13 +90,8 @@ export function registerSyncIpc(
           const op = {
             context,
             signal: cases.operationSignal(),
-            selection: await selection(),
           };
-          const [title] = await cases.mask(
-            [{ id: 'title', text: 'Untitled case' }],
-            op,
-          );
-          const id = cases.team!.create(title.text, op);
+          const id = cases.team!.create('Untitled case', op);
           await sync.sync();
           cases.assertContext(context);
           return { ok: true, value: id };

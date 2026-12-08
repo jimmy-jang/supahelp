@@ -1,6 +1,5 @@
 // Auto run wire types and provider-scoped request keys.
 export type RequestKey = string;
-export declare const EMAIL_SHAPED: RegExp;
 export type RequestRef =
   | { kind: 'zendesk'; subdomain: string; ticketId: number }
   | { kind: 'slack'; team: string; channel: string; ts: string }

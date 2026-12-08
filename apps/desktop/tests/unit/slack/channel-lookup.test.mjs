@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { chatWorkAgent } from '../../../src/main/features/chat/chat-work.ts';
 import { ApiConnection } from '../../../src/main/integrations/connection-api.ts';
 import { providerFor } from '../../../src/main/integrations/connection-providers.ts';
+import { connectedInstructions } from '../../../src/main/integrations/connector-agent.ts';
 
 test('Slack chat resolves #new_channel and saves a draft without posting', async (t) => {
   const requested = [];
@@ -41,7 +42,10 @@ test('Slack chat resolves #new_channel and saves a draft without posting', async
   const match = JSON.parse(result.content[0].text);
   assert.deepEqual(match, {
     channels: [{ id: 'G7654321', name: 'new_channel' }],
+    formatting: [],
+    close: [{ id: 'C1234567', name: 'new_channel_archive' }],
     unavailable: [],
+    complete: true,
   });
   assert.deepEqual(requested, ['C1234567', 'G7654321']);
   assert.deepEqual(
@@ -85,6 +89,75 @@ test('Slack chat resolves #new_channel and saves a draft without posting', async
   });
   assert.deepEqual(JSON.parse(unavailable.content[0].text), {
     channels: [],
+    formatting: [],
+    close: [{ id: 'C1234567', name: 'new_channel_archive' }],
     unavailable: ['G7654321'],
+    complete: false,
   });
+});
+
+function slackWith(t, names) {
+  const requested = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const id = url.searchParams.get('channel');
+    requested.push(id);
+    return names[id]
+      ? Response.json({ ok: true, channel: { id, name: names[id] } })
+      : Response.json({ ok: false, error: 'channel_not_found' });
+  });
+  const api = new ApiConnection(
+    providerFor('slack'),
+    {
+      access: 'write',
+      actions: [],
+      values: { channels: Object.keys(names).join(','), clientId: 'test-client' },
+      tokens: { access_token: 'test-token', token_type: 'Bearer' },
+    },
+    async () => {},
+    async () => {},
+  );
+  t.after(() => api.close());
+  const find = async (name) =>
+    JSON.parse((await api.callTool('find_channel', { name })).content[0].text);
+  return { find, requested };
+}
+
+test('Slack #new_channel finds #new-channel as a formatting match', async (t) => {
+  const { find, requested } = slackWith(t, { C1234567: 'new-channel' });
+  assert.deepEqual(await find('#new_channel'), {
+    channels: [],
+    formatting: [{ id: 'C1234567', name: 'new-channel' }],
+    close: [],
+    unavailable: [],
+    complete: true,
+  });
+  assert.deepEqual(requested, ['C1234567']);
+});
+
+test('Slack lookup with an unreadable channel is incomplete', async (t) => {
+  const { find } = slackWith(t, { C1234567: 'new-channel', G2345678: '' });
+  assert.deepEqual(await find('release'), {
+    channels: [],
+    formatting: [],
+    close: [],
+    unavailable: ['G2345678'],
+    complete: false,
+  });
+});
+
+test('Slack exact name is kept apart from its formatting twin', async (t) => {
+  const { find } = slackWith(t, {
+    C1234567: 'new-channel',
+    G7654321: 'new_channel',
+  });
+  const match = await find('new_channel');
+  assert.deepEqual(match.channels, [{ id: 'G7654321', name: 'new_channel' }]);
+  assert.deepEqual(match.formatting, [{ id: 'C1234567', name: 'new-channel' }]);
+});
+
+test('Slack instructions offer close matches instead of asking for an ID', () => {
+  const text = connectedInstructions(['slack']);
+  assert.match(text, /ask_chat_choice/);
+  assert.match(text, /single formatting match and a complete lookup/);
+  assert.doesNotMatch(text, /ask for the configured channel ID and mention/);
 });

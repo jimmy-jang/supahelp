@@ -11,7 +11,6 @@ import {
   zendeskSubdomain,
 } from '../../integrations/zendesk.ts';
 import type { CaseOperation, CaseService } from '../cases/service';
-import { maskCasePatterns } from '../cases/masking.ts';
 import type { Connections } from '../connections/service';
 import type { ZendeskConnector } from '../zendesk/service';
 import { sourceKey, type AutoRunSettingsStore } from './settings.ts';
@@ -63,11 +62,6 @@ const transient = (error: unknown) => {
 // One workspace: Personal, or a team. Remembered state never crosses them.
 const scopeOf = ({ accountId, context }: ContextStamp) =>
   `${accountId}:${context.kind === 'team' ? context.workspaceId : 'personal'}`;
-// Slack writes links as `<target|label>`, and masking misses an address after `|`.
-const readable = (text: string) =>
-  text
-    .replace(/<(?:mailto|tel):[^<>|]*\|([^<>]*)>/g, '$1')
-    .replace(/<([^<>|]*)\|/g, '<$1 ');
 // Slack's ts form. All have the same width, so they compare as strings.
 const slackTs = (ms: number) => (ms / 1000).toFixed(6);
 
@@ -86,16 +80,11 @@ const slackRequest = (
   )
     return;
   const text =
-    (typeof message.text === 'string' && readable(message.text)) ||
+    (typeof message.text === 'string' && message.text) ||
     (message.subtype ? 'Shared a file' : 'No message text');
   return {
     requestKey: `sl:${source.team}:${source.id}:${message.ts}` as RequestKey,
-    // Masked before the cut, so no half of a private value is kept.
-    title: maskCasePatterns(text)
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 80)
-      .toWellFormed(),
+    title: text.replace(/\s+/g, ' ').trim().slice(0, 80).toWellFormed(),
     ticket: `#${source.name}`,
     text,
   };

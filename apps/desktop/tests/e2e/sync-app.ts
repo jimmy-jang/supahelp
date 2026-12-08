@@ -193,7 +193,7 @@ export async function boot(
     async () => (await selection()).provider,
     new Set(),
   );
-  registerCasesIpc(scoped, () => window, location, cases, chats, selection);
+  registerCasesIpc(scoped, () => window, location, cases, chats);
   registerPlaybooksIpc(
     scoped,
     () => window,
@@ -218,10 +218,9 @@ export async function boot(
     sync,
     accounts,
     teamApi(origin, auth.token, fetch, true),
-    selection,
     notifications,
   );
-  registerSyncIpc(scoped, cases, sync, selection);
+  registerSyncIpc(scoped, cases, sync);
   registerChatIpc({
     ipcMain: scoped,
     getWindow: () => window,

@@ -59,20 +59,7 @@ const finding = (text, pill = 'Guess', detail) => ({
   ...(detail ? { detail } : {}),
 });
 
-test('pattern masking needs no model and keeps names', async () => {
-  const s = open();
-  const op = { ...s.op(), selection: undefined };
-  assert.deepEqual(
-    await s.service.mask(
-      [{ id: 'title', text: 'Alex Example alex@example.test sk-test12345678' }],
-      op,
-    ),
-    [{ id: 'title', text: 'Alex Example [EMAIL] [SECRET]' }],
-  );
-  s.service.close();
-});
-
-test('case title renames are masked, persisted and independent of their source chat', async () => {
+test('case title renames preserve details, persist and independent of their source chat', async () => {
   const s = open(),
     source = chat('rename-chat');
   const id = await s.service.create(source, s.op());
@@ -83,7 +70,7 @@ test('case title renames are masked, persisted and independent of their source c
     before.title,
     s.op(),
   );
-  assert.equal(saved, 'Alex Example [EMAIL] refund');
+  assert.equal(saved, 'Alex Example alex@example.test refund');
   assert.equal(source.title, 'Charged twice in March');
   assert.equal(s.events.at(-1).cases[0].title, saved);
   assert.deepEqual(s.service.read(id, s.op()).entries, before.entries);
@@ -105,7 +92,7 @@ test('case title renames are masked, persisted and independent of their source c
   reopened.service.close();
 });
 
-test('masked metadata, entries and history survive restart with ownership and numbering intact', async () => {
+test('case metadata, entries and history survive restart with ownership and numbering intact', async () => {
   const a = open();
   const id = await a.service.create(
     chat('chat-1', 'Alex Example alex@example.test'),
@@ -114,7 +101,11 @@ test('masked metadata, entries and history survive restart with ownership and nu
   await a.service.edit(
     id,
     undefined,
-    finding('Alex Example: two invoices', 'Confirmed', 'Stripe in_1'),
+    finding(
+      'Alex Example: two invoices, alex@example.test',
+      'Confirmed',
+      'Stripe in_1',
+    ),
     a.op(),
   );
   assert.ok(a.prompts.every((prompt) => !prompt.includes('alex@example.test')));
@@ -123,13 +114,16 @@ test('masked metadata, entries and history survive restart with ownership and nu
   await b.service.prepare(b.op());
   const [c] = b.service.snapshot().cases;
   assert.equal(c.id, id);
-  assert.equal(c.title, 'Alex Example [EMAIL]');
+  assert.equal(c.title, 'Alex Example alex@example.test');
   assert.equal(c.number, 1);
   assert.equal(c.ticket, 'ZD #48213');
   assert.equal(c.workspaceId, 'personal');
   assert.equal(c.ownerId, 'local');
   assert.deepEqual(c.chatIds, ['chat-1']);
-  assert.equal(c.entries[0].text, 'Alex Example: two invoices');
+  assert.equal(
+    c.entries[0].text,
+    'Alex Example: two invoices, alex@example.test',
+  );
   assert.equal(c.entries[0].version, 1);
   assert.equal(c.changes[0].version, 1);
   b.service.close();
@@ -137,7 +131,7 @@ test('masked metadata, entries and history survive restart with ownership and nu
     name.startsWith(path.basename(a.file)),
   )) {
     const bytes = readFileSync(path.join(directory, file));
-    assert.equal(bytes.includes(Buffer.from('alex@example.test')), false);
+    assert.equal(bytes.includes(Buffer.from('alex@example.test')), true);
   }
 });
 
@@ -160,7 +154,7 @@ test('concurrent case creation still gives one case per chat and unique case num
   a.service.close();
 });
 
-test('human writes are masked, versioned and undoable without being attributed to the AI', async () => {
+test('human writes are versioned and undoable without being attributed to the AI', async () => {
   const a = open(),
     id = await a.service.create(chat('human'), a.op());
   const op = () => ({ ...a.op(), humanEditRequestId: randomUUID() });
@@ -304,7 +298,7 @@ test('personal snapshots retain only the local owner while inaccessible records 
   retained.close();
 });
 
-test('ticket extraction uses user text; findings require usable masked evidence', async () => {
+test('ticket extraction uses user text; findings require usable evidence', async () => {
   assert.equal(ticketIn('nothing'), '');
   const a = open(),
     id = await a.service.create(
@@ -460,13 +454,15 @@ test('reserved metadata, verified action claims and system-owned entries cannot 
   a.service.close();
 });
 
-test('Markdown conversion reads masked stored data and never restores raw text through Undo', async () => {
+test('Markdown export preserves customer details restored by Undo', async () => {
   const a = open(),
     id = await a.service.create(chat('h'), a.op());
   const first = await a.service.edit(
     id,
     undefined,
-    finding('Alex Example at 12 Example Road'),
+    finding(
+      'Alex Example at 12 Example Road, alex@example.test, +64 21 555 0198',
+    ),
     a.op(),
   );
   const second = await a.service.edit(
@@ -482,7 +478,7 @@ test('Markdown conversion reads masked stored data and never restores raw text t
     person: () => 'You',
   });
   assert.ok(md.includes('Alex Example at 12 Example Road'));
-  assert.ok(!md.includes('alex@example.test'));
+  assert.ok(md.includes('alex@example.test, +64 21 555 0198'));
   a.service.close();
 });
 

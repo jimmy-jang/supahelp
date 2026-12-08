@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EMAIL_SHAPED } from '@supahelp/contracts/auto-run';
 import {
   RunQueue,
   SIGN_OUT_WAIT,
@@ -36,7 +35,6 @@ const model = { provider: 'claude', model: 'opus' };
 const apiError = (status, code) => Object.assign(Error(code), { status, code });
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const caseId = (n) => `0000000${n}-0000-0000-0000-000000000000`;
-const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 const RUN_STEPS = {
   queued: ['running', 'handoff', 'resume'],
   running: ['handoff', 'resume', 'queued'],
@@ -127,13 +125,6 @@ function server() {
       if (op.type === 'run') r.runDevice = op.device;
     } else if (op.type === 'run-status') {
       if (!op.device?.id) throw apiError(400, 'invalid-input');
-      if (
-        op.handoff &&
-        [...op.handoff.found, op.handoff.next, op.handoff.stoppedDetail].some(
-          (text) => text && EMAIL.test(text),
-        )
-      )
-        throw apiError(400, 'invalid-input');
       const moving = r.status === 'resume' && op.status === 'queued';
       if (
         r.ownerId !== me ||
@@ -851,10 +842,9 @@ test('an owner message in a handed-off team case moves it to In progress', async
   await until(() => api.records.get(caseId(1)).status === 'inv', 'In progress');
 });
 
-// The masker leaves this one: its domain has an underscore.
-const REFUSED = 'svc@build_host.internal.io';
+const ADDRESS = 'svc@build_host.internal.io';
 
-test('a team run sends nothing the server refuses as an email address', async (t) => {
+test('a team run shares email addresses in hand-offs, logs, and chat-created cases', async (t) => {
   const api = server();
   api.add(caseId(1));
   api.add(caseId(2), { requestKey: 'zd:acme:6' });
@@ -862,8 +852,8 @@ test('a team run sends nothing the server refuses as an email address', async (t
   await a.open();
   await run(a, caseId(1));
   await until(() => a.turns.length === 1, 'the run chat');
-  assert.equal((await a.turns[0].note(`Seen on ${REFUSED}`)).error, false);
-  const line = `Ask ${REFUSED}`;
+  assert.equal((await a.turns[0].note(`Seen on ${ADDRESS}`)).error, false);
+  const line = `Ask ${ADDRESS}`;
   await a.cases.setRunStatus(caseId(1), 'handoff', a.queue.operation(), {
     handoff: {
       found: [line],
@@ -876,21 +866,20 @@ test('a team run sends nothing the server refuses as an email address', async (t
     log: [{ tool: line, at: new Date().toISOString(), device: line }],
   });
   await drained(a);
-  assert.equal(api.records.get(caseId(1)).handoff.next, 'Ask [EMAIL]');
-  assert.equal(api.records.get(caseId(1)).runLog[0].tool, 'Ask [EMAIL]');
+  assert.equal(api.records.get(caseId(1)).handoff.next, line);
+  assert.equal(api.records.get(caseId(1)).runLog[0].tool, line);
   // The release path: a switch, sign-out or quit.
   await run(a, caseId(2));
   await until(() => a.turns.length === 2, 'the second run chat');
   await a.queue.close(line);
   await drained(a);
-  assert.equal(api.records.get(caseId(2)).handoff.stoppedDetail, 'Ask [EMAIL]');
+  assert.equal(api.records.get(caseId(2)).handoff.stoppedDetail, line);
   // A case made by hand from a chat.
   await a.cases.create(
-    { id: 'chat-x', title: `Mail from ${REFUSED}`, messages: [] },
+    { id: 'chat-x', title: `Mail from ${ADDRESS}`, messages: [] },
     a.op(),
   );
-  for (const { op } of api.calls)
-    assert.doesNotMatch(JSON.stringify(op), EMAIL_SHAPED);
+  assert.ok(api.calls.some(({ op }) => op.title === `Mail from ${ADDRESS}`));
 });
 
 test('a manual team case linked to a ticket sends its request key', async (t) => {

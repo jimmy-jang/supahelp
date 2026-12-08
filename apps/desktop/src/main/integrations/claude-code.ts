@@ -203,7 +203,7 @@ export function claudeOptions(
     approve?: (request: Omit<FileApproval, 'requestId'>) => Promise<boolean>;
   },
 ): Options {
-  if (purpose && connections.length) throw Error('case-masking-failed');
+  if (purpose && connections.length) throw Error('document-draft-failed');
   const settings: Options = {
     pathToClaudeCodeExecutable: executable,
     cwd,

@@ -217,7 +217,7 @@ function Privacy() {
           />
           <Row
             title="AI provider"
-            description="Chat content goes to the provider you selected, under its own terms and retention. New document text gets pattern masking and a separate model check before it's saved; masking can miss things."
+            description="Chat content goes to the provider you selected, under its own terms and retention. Team document text is shared with authorised teammates."
           />
           <Row
             title="Connected tools"

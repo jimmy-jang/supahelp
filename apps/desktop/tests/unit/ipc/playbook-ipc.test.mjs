@@ -46,7 +46,7 @@ test('document IPC rejects hostile senders/fields and resumes a retained case wi
       selected: { provider: 'claude', model: 'fixture-model' },
     }),
     configurePlaybooks() {},
-    cancelMasking() {},
+    cancelDocumentDrafts() {},
     attachPlaybooks() {},
   };
   const shots = new PlaybookScreenshots(join(dir, 'images'), {
@@ -235,7 +235,7 @@ test('document IPC rejects hostile senders/fields and resumes a retained case wi
     content: { title: 'Safe', markdown: 'alex@example.test' },
   });
   assert.equal(draft.ok, true);
-  assert.ok(!draft.value.draft.markdown.includes('alex@example.test'));
+  assert.ok(draft.value.draft.markdown.includes('alex@example.test'));
   const createInput = {
     context,
     text: 'Investigate billing',
@@ -308,7 +308,7 @@ test('document IPC rejects hostile senders/fields and resumes a retained case wi
   const path = join(dir, 'safe.md');
   chooseExport = async () => path;
   assert.equal((await call('playbooks:export', input)).ok, true);
-  assert.ok(!(await readFile(path, 'utf8')).includes('alex@example.test'));
+  assert.match(await readFile(path, 'utf8'), /alex@example\.test/);
   chooseExport = async () => join(dir, 'missing-folder', 'guide.md');
   const failedExport = await call('playbooks:export', input);
   assert.equal(failedExport.ok, false);

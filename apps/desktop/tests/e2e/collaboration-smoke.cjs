@@ -471,10 +471,9 @@ app.whenReady().then(async () => {
     );
     c = (await invoke('getCases', stamp)).cases.find((c) => c.id === id);
     assert.equal(c.entries.find((e) => e.id === q.id).pill, 'Answered');
-    assert(
-      !c.entries
-        .find((e) => e.id === q.id)
-        .answer.includes('test@example.test'),
+    assert.equal(
+      c.entries.find((e) => e.id === q.id).answer,
+      'Release two. Contact test@example.test',
     );
     await running.close();
     running = undefined;
@@ -490,7 +489,7 @@ app.whenReady().then(async () => {
     assert.equal((await raw('getCollaboration', { context: stamp })).ok, false);
     assert.equal((await invoke('getCases', stamp)).cases.length, 0);
     console.log(
-      'PASS packaged collaboration: two accounts, real HTTP/PostgreSQL and OS encryption, Bring in replay, owner handoff, notification routing/read/settings/restart, viewer-only masked answer, removal and inaccessible links. Native banners use an injected delivery sink.',
+      'PASS packaged collaboration: two accounts, real HTTP/PostgreSQL and OS encryption, Bring in replay, owner handoff, notification routing/read/settings/restart, viewer-submitted answer, removal and inaccessible links. Native banners use an injected delivery sink.',
     );
   } catch (e) {
     console.error(e);

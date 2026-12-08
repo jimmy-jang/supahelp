@@ -264,7 +264,7 @@ export function InsightsView() {
   }, [preset, snapshot.context.generation, attempt]);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="relative min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[960px] px-6 pt-2 pb-10">
         <div className="mb-4">
           <Select

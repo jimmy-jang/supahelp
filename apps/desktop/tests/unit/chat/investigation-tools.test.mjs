@@ -269,11 +269,12 @@ test('read-only chat stores investigation', async (t) => {
   const { chats, run, release } = background();
   t.after(() => chats.close());
   assert.ok(readOnlyChats.has(run.id));
+  const anchoredPlan = { ...investigation, replyIndex: 1 };
   assert.deepEqual(
     chats.chatWork(run.id, { investigation }).investigation,
-    investigation,
+    anchoredPlan,
   );
-  assert.deepEqual(chats.chatWork(run.id).investigation, investigation);
+  assert.deepEqual(chats.chatWork(run.id).investigation, anchoredPlan);
   release();
   await run.done;
 });

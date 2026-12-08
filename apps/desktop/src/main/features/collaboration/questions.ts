@@ -1,5 +1,4 @@
 import type { CaseOperation, CaseService } from '../cases/service';
-import { maskForTeam } from '../cases/masking.ts';
 import type { SyncService } from '../sync/service';
 
 export const uuid = (value: unknown): value is string =>
@@ -66,7 +65,7 @@ export async function changeQuestionAnswer(
           documentId: caseId,
           entryId,
           base,
-          text: maskForTeam(text),
+          text,
           enrollment: lease.enrollment,
         },
         AbortSignal.any([signal, op.signal]),
@@ -93,17 +92,13 @@ export async function changeQuestionAnswer(
       );
     });
 
-  const [clean] = await cases.mask(
-    [{ id: 'answer', text: candidate.text }],
-    op,
-  );
   await sync.onlineFor(op.context, (transport, workspace, signal) => {
     guard(true);
     if (!transport.checkAnswer) throw Error('sync-unavailable-operation');
     return transport.checkAnswer(
       workspace,
       command.id,
-      clean.text,
+      candidate.text,
       AbortSignal.any([signal, op.signal]),
     );
   });

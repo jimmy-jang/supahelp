@@ -93,35 +93,33 @@ test('team edits while another entry is queued: stable projection, per-entry con
   const first = JSON.stringify(sync.cases());
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(JSON.stringify(sync.cases()), first);
-  // A second entry queued during masking must not fail the edit.
   sync.queue = (type, documentId, fields) => {
     const op = { ...fields, id: `q${queue.length + 1}`, type, documentId };
     queue.push(op);
     sync.store.documentsChanged(new Map([[`q/${op.id}`, op]]));
     return op;
   };
-  const cases = {
-    assertContext() {},
-    mask: async (fields) => {
-      sync.queue('entry', 'c', {
-        entryId: 'parallel',
-        base: 0,
-        value: { section: 'findings', kind: 'item', text: 'Parallel' },
-      });
-      return fields;
-    },
-  };
-  const docs = new TeamDocuments(sync, cases);
+  sync.queue('entry', 'c', {
+    entryId: 'parallel',
+    base: 0,
+    value: { section: 'findings', kind: 'item', text: 'Parallel' },
+  });
+  const docs = new TeamDocuments(sync, { assertContext() {} });
   const op = { signal: new AbortController().signal, context: {} };
   await docs.edit(
     'c',
     undefined,
-    { section: 'findings', kind: 'item', text: 'Second', pill: 'Guess' },
+    {
+      section: 'findings',
+      kind: 'item',
+      text: 'Second for alex@example.test',
+      pill: 'Guess',
+    },
     op,
   );
   assert.deepEqual(
     sync.cases()[0].entries.map((e) => e.text),
-    ['First', 'Parallel', 'Second'],
+    ['First', 'Parallel', 'Second for alex@example.test'],
   );
 });
 

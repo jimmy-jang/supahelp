@@ -70,7 +70,7 @@ export function registerPlaybooksIpc(
         throw Error('invalid-entry');
       cases.assertContext(value.context);
       cases.cancelPending();
-      models.cancelMasking();
+      models.cancelDocumentDrafts();
       screenshots.clear();
       return { ok: true, value: undefined };
     } catch (error) {
@@ -175,11 +175,8 @@ export function registerPlaybooksIpc(
     return true;
   };
   handle('playbooks:export', ['id', 'version'], exportBook);
-  handle('playbooks:saveDraft', ['id', 'version', 'content'], async (a, op) =>
-    books.save(a.id, a.version!, a.content, {
-      ...op,
-      selection: (await models.settings()).selected,
-    }),
+  handle('playbooks:saveDraft', ['id', 'version', 'content'], (a, op) =>
+    books.save(a.id, a.version!, a.content, op),
   );
   const publishBook = async (a: DocumentRequest, op: CaseOperation) => {
     const p = books.read(a.id!, op);
@@ -253,10 +250,7 @@ export function registerPlaybooksIpc(
         throw Error('case-changed');
     });
     content.markdown += `\n\n![Reviewed screenshot](${screenshotReference(a.screenshotId!)})`;
-    return books.save(p.id, p.version, content, {
-      ...op,
-      selection: (await models.settings()).selected,
-    });
+    return books.save(p.id, p.version, content, op);
   };
   handle(
     'playbooks:confirmScreenshot',
@@ -518,13 +512,7 @@ export function registerPlaybooksIpc(
       )
     )
       throw Error('document-draft-images');
-    return books.save(
-      p?.id,
-      p?.version ?? 0,
-      content,
-      { ...op, selection },
-      r.caseId,
-    );
+    return books.save(p?.id, p?.version ?? 0, content, op, r.caseId);
   });
   handle('cases:proposeResolutionNote', ['id', 'chatId'], async (a, op) => {
     if (op.context.context.kind === 'team')

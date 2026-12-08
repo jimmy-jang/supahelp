@@ -117,7 +117,7 @@ export type CaseNotification = {
   category: NotificationCategory;
   at: string;
   read: boolean;
-  // The banner line of an `auto-run` event, from masked case text.
+  // The banner line of an `auto-run` event, from case text.
   text?: string;
 };
 

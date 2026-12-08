@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { Conversation, EvidenceRead } from '../../../contracts/chat.ts';
 import type { AgentTools } from '../../integrations/connector-agent.ts';
-import { maskCasePatterns } from '../cases/masking.ts';
 
 export const MAX_READS = 60,
   SUMMARY_CHARS = 280;
@@ -17,7 +16,7 @@ export function recordOf(args: Record<string, unknown>): string | undefined {
         /^(ticket|issue|charge|customer)/.test(key)) &&
       ((typeof value === 'string' && value) || typeof value === 'number')
     )
-      return maskCasePatterns(String(value)).slice(0, 120);
+      return String(value).slice(0, 120);
 }
 
 const isTargetField = (key: string) =>
@@ -32,10 +31,7 @@ function targetId(value: unknown) {
       : typeof value === 'string'
         ? value
         : '';
-  const masked = maskCasePatterns(id);
-  return /^[A-Za-z0-9][A-Za-z0-9_.:@=+/-]{0,255}$/.test(id) && masked === id
-    ? id
-    : undefined;
+  return /^[A-Za-z0-9][A-Za-z0-9_.:@=+/-]{0,255}$/.test(id) ? id : undefined;
 }
 
 function idsOf(result: CallToolResult) {
@@ -76,11 +72,9 @@ export function evidenceRecord(
   now: string,
   binding?: string,
 ): EvidenceRead {
-  const masked = maskCasePatterns(
-    result.content
-      .flatMap((part) => (part.type === 'text' ? [part.text] : []))
-      .join('\n'),
-  );
+  const summary = result.content
+    .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+    .join('\n');
   const record = recordOf(args);
   const ids = idsOf(result);
   return {
@@ -90,7 +84,7 @@ export function evidenceRecord(
     ...(binding && { binding }),
     ...(record && { record }),
     ...(ids.length && { ids }),
-    summary: masked.slice(0, SUMMARY_CHARS),
+    summary: summary.slice(0, SUMMARY_CHARS),
     checkedAt: now,
   };
 }

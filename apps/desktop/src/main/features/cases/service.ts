@@ -28,14 +28,8 @@ import type {
   EntryValue,
   SectionKey,
 } from '../../../contracts/cases';
-import type { ModelSelection } from '../../../contracts/chat';
 import { checkedTitle, type TitleEdit } from '../../../contracts/titles.ts';
 import type { Encryption } from '../../platform/auth-store';
-import {
-  maskCasePatterns,
-  maskForTeam,
-  type CaseMaskingField,
-} from './masking.ts';
 import {
   checkedCustomerSelection,
   customerEmailKey,
@@ -44,13 +38,11 @@ import {
   type CustomerInput,
 } from '@supahelp/contracts/cases';
 import { liveStatus, type LiveInputs } from './status.ts';
-import { PERSONAL, type CaseRows, type CaseStore } from './store.ts';
+import { PERSONAL, type CaseStore } from './store.ts';
 
 // Personal records belong to this computer; signing in never relabels their owner.
 export const LOCAL_PERSON = 'local';
 export const CHANGED_SINCE = 'Changed since. Edit it instead.';
-// A source item the server would not store as it was.
-const UNSTORED = 'This request could not be stored. Open it in the source.';
 const PILLS = {
   findings: ['Confirmed', 'Ruled out', 'Guess'],
   actions: ['Proposed'],
@@ -61,7 +53,6 @@ export type CaseOperation = {
   // Set only by the trusted human-edit IPC, never by model tool arguments.
   humanEditRequestId?: string;
   context: ContextStamp;
-  selection?: ModelSelection;
   signal: AbortSignal;
   guard?: () => void;
   committed?: (update: CaseUpdate) => void;
@@ -124,23 +115,6 @@ function claimError(error: unknown) {
   )
     return Error('claim-unconfirmed');
   return error;
-}
-
-// A release hand-off, masked and cut back to the stored limits.
-function maskedHandoff(value: Handoff, masking = maskCasePatterns): Handoff {
-  const mask = (text: string, max: number) => masking(text).slice(0, max);
-  return {
-    ...value,
-    found: value.found.map((line) => mask(line, 500)),
-    notDone: value.notDone.map((line) => mask(line, 500)),
-    next: mask(value.next, 1000),
-    ...(value.draftReply === undefined
-      ? {}
-      : { draftReply: mask(value.draftReply, 4000) }),
-    ...(value.stoppedDetail === undefined
-      ? {}
-      : { stoppedDetail: mask(value.stoppedDetail, 500) }),
-  };
 }
 
 // The API's copy of checkedHandoff refuses unknown keys, and a refused
@@ -308,7 +282,6 @@ export class CaseService {
   private changed: (snapshot: CaseSnapshot) => void;
   private environment: CaseEnvironment;
   private now: () => string;
-  private preparation: { current?: Promise<void> } = {};
   private lifetime = new AbortController();
   private pending = new AbortController();
   private customerWrites: Promise<unknown> = Promise.resolve();
@@ -339,7 +312,6 @@ export class CaseService {
       },
       this.now,
     );
-    scoped.preparation = this.preparation;
     scoped.device = this.device;
     scoped.teamChats = this.teamChats;
     return scoped;
@@ -357,8 +329,6 @@ export class CaseService {
   }
   async activate(file: string) {
     this.cancelPending();
-    await this.preparation.current?.catch(() => {});
-    this.preparation.current = undefined;
     await this.store.activate(file);
   }
   assertContext(context: ContextStamp) {
@@ -385,7 +355,7 @@ export class CaseService {
       owner.owner_id !== LOCAL_PERSON
     )
       throw Error('unknown-case');
-    if (!this.store.ready) throw Error('case-masking-required');
+    if (!this.store.ready) throw Error('case-store-not-ready');
   }
   snapshot(): CaseSnapshot {
     const live = this.liveInputs?.();
@@ -426,7 +396,7 @@ export class CaseService {
             record.workspaceId === PERSONAL && record.ownerId === LOCAL_PERSON,
         )
         .map(shown),
-      maskingRequired: !this.store.ready,
+      initializing: !this.store.ready,
     };
   }
   emit() {
@@ -519,14 +489,7 @@ export class CaseService {
     if (op.context.context.kind === 'team')
       return this.teamIntake(request, ref, op);
     await this.prepare(op);
-    const [title, ticket, text] = await this.mask(
-      [
-        { id: 'title', text: request.title },
-        { id: 'ticket', text: request.ticket },
-        { id: 'text', text: request.text },
-      ],
-      op,
-    );
+    const { title, ticket, text } = request;
     this.guard(op);
     const existing = this.store.caseIdForRequest(requestKey);
     if (existing) return { caseId: existing, created: false };
@@ -560,13 +523,11 @@ export class CaseService {
       const inserted = this.store.transaction(() => {
         const created = this.store.insertRequestCase({
           id: caseId,
-          // Cut after masking, so no half of a private value is kept.
           title:
-            title.text.replace(/\s+/g, ' ').trim().slice(0, 120) ||
-            'Untitled case',
-          ticket: ticket.text,
+            title.replace(/\s+/g, ' ').trim().slice(0, 120) || 'Untitled case',
+          ticket,
           requestKey,
-          text: text.text.slice(0, 4000),
+          text: text.slice(0, 4000),
           at,
         });
         if (!created)
@@ -610,17 +571,7 @@ export class CaseService {
     this.guard(op);
     const team = this.team!;
     team.guard(op, true);
-    const [title, ticket, text] = await this.mask(
-      [
-        { id: 'title', text: request.title },
-        { id: 'ticket', text: request.ticket },
-        { id: 'text', text: request.text },
-      ],
-      op,
-    );
     const customer = sourceCustomer(ref, await this.readRequester(ref, op));
-    if (customer)
-      customer.name = maskForTeam(customer.name).slice(0, 120).toWellFormed();
     const send = (
       fields: {
         title: string;
@@ -632,7 +583,6 @@ export class CaseService {
       team.guard(op, true);
       return team.sync.sendNow(op.context, 'create-case', randomUUID(), {
         requestKey: request.requestKey,
-        // Cut after masking, so no half of a private value is kept.
         // A cut can split an emoji; the server cannot store half of one.
         title:
           fields.title
@@ -655,22 +605,11 @@ export class CaseService {
           throw error;
         return send(fields);
       });
-    let receipt;
-    try {
-      receipt = await sendCompatible({
-        title: title.text,
-        ticket: ticket.text,
-        requestText: text.text,
-      });
-    } catch (error) {
-      if ((error as { code?: unknown }).code !== 'invalid-input') throw error;
-      // Something masking missed; this placeholder keeps the source moving.
-      receipt = await sendCompatible({
-        title: UNSTORED,
-        ticket: UNSTORED,
-        requestText: UNSTORED,
-      });
-    }
+    const receipt = await sendCompatible({
+      title: request.title,
+      ticket: request.ticket,
+      requestText: request.text,
+    });
     void team.sync.sync().catch(() => {});
     return { caseId: undefined, created: receipt.version > 0 };
   }
@@ -926,9 +865,7 @@ export class CaseService {
     if (op.context.context.kind === 'team')
       return this.teamRunStatus(caseId, status, op, extra);
     this.authorize(caseId, op);
-    const { handoff, log, titleEdit } = await this.cleanRun(extra, op, 200);
-    // Check again: masking yields, and a person may have acted meanwhile.
-    this.authorize(caseId, op);
+    const { handoff, log, titleEdit } = this.cleanRun(extra, 200);
     // Migrate outside the transaction below.
     this.store.preparePlaybooks();
     const at = this.now();
@@ -991,16 +928,12 @@ export class CaseService {
     this.authorize(caseId, op);
     const current = this.store.case(caseId)!.handoff;
     if (current?.decision?.id !== decisionId) return false;
-    // Masked like the rest of the hand-off.
-    const { handoff } = await this.cleanRun(
+    const { handoff } = this.cleanRun(
       { handoff: { ...current, decision: { ...current.decision, outcome } } },
-      op,
       200,
     );
     const decision = handoff?.decision;
     if (!decision) return false;
-    // Check again: masking yields, and the case may have moved on.
-    this.authorize(caseId, op);
     const applied = this.store.transaction(() => {
       const latest = this.store.case(caseId)!.handoff;
       if (latest?.decision?.id !== decisionId) return false;
@@ -1016,81 +949,38 @@ export class CaseService {
     return applied;
   }
 
-  // Masked and cut back to the stored limits: masking can lengthen a string.
-  private async cleanRun(
-    extra: RunUpdate,
-    op: CaseOperation,
-    deviceMax: number,
-  ) {
-    const clean = async (text: string, max: number) =>
-      (await this.mask([{ id: 'run', text }], op))[0].text
-        .slice(0, max)
-        .toWellFormed();
-    const lines = (list: string[], max = 500) =>
-      Promise.all(list.map((line) => clean(line, max)));
-    // Masked like the rest; one that no longer validates is dropped.
-    const decision = async (d: Decision) => {
+  private cleanRun(extra: RunUpdate, deviceMax: number) {
+    const clean = (text: string, max: number) =>
+      text.slice(0, max).toWellFormed();
+    const decision = (d: Decision) => {
       try {
-        return checkedDecision({
-          ...d,
-          conclusion: await clean(d.conclusion, 500),
-          ...(d.rootCause === undefined
-            ? {}
-            : { rootCause: await clean(d.rootCause, 500) }),
-          evidence: await lines(d.evidence, 300),
-          notChecked: await lines(d.notChecked, 300),
-          options: await Promise.all(
-            d.options.map(async (o) => ({
-              ...o,
-              label: await clean(o.label, 80),
-              reason: await clean(o.reason, 300),
-              ...(o.risk === undefined
-                ? {}
-                : { risk: await clean(o.risk, 300) }),
-              ...(o.reply === undefined
-                ? {}
-                : { reply: await clean(o.reply, 4000) }),
-            })),
-          ),
-          ...(d.outcome?.reason === undefined
-            ? {}
-            : {
-                outcome: {
-                  ...d.outcome,
-                  reason: await clean(d.outcome.reason, 500),
-                },
-              }),
-        });
+        return checkedDecision(d);
       } catch {
         return undefined;
       }
     };
     const raw = extra.handoff;
-    const masked = raw?.decision && (await decision(raw.decision));
+    const checked = raw?.decision && decision(raw.decision);
     const handoff: Handoff | undefined = raw && {
-      found: await lines(raw.found),
-      notDone: await lines(raw.notDone),
-      next: await clean(raw.next, 1000),
+      found: raw.found.map((line) => clean(line, 500)),
+      notDone: raw.notDone.map((line) => clean(line, 500)),
+      next: clean(raw.next, 1000),
       ...(raw.draftReply === undefined
         ? {}
-        : { draftReply: await clean(raw.draftReply, 4000) }),
+        : { draftReply: clean(raw.draftReply, 4000) }),
       ...(raw.stoppedReason ? { stoppedReason: raw.stoppedReason } : {}),
       ...(raw.stoppedDetail === undefined
         ? {}
-        : { stoppedDetail: await clean(raw.stoppedDetail, 500) }),
-      ...(masked ? { decision: masked } : {}),
+        : { stoppedDetail: clean(raw.stoppedDetail, 500) }),
+      ...(checked ? { decision: checked } : {}),
     };
-    const log =
-      extra.log &&
-      (await Promise.all(
-        extra.log.map(async ({ tool, at, device }) => ({
-          tool: await clean(tool, 200),
-          at,
-          ...(device ? { device: await clean(device, deviceMax) } : {}),
-        })),
-      ));
+    const log = extra.log?.map(({ tool, at, device }) => ({
+      tool: clean(tool, 200),
+      at,
+      ...(device ? { device: clean(device, deviceMax) } : {}),
+    }));
     const title = extra.titleEdit
-      ? (await clean(extra.titleEdit.title, 120)).trim()
+      ? clean(extra.titleEdit.title, 120).trim()
       : '';
     const titleEdit =
       title && extra.titleEdit ? { ...extra.titleEdit, title } : undefined;
@@ -1164,8 +1054,7 @@ export class CaseService {
     }
     const expected = this.written.get(caseId) ?? c.status;
     if (expected !== 'queued' && expected !== 'running') return false;
-    const { handoff, log, titleEdit } = await this.cleanRun(extra, op, 120);
-    // Masking yields: a synced change of owner wins.
+    const { handoff, log, titleEdit } = this.cleanRun(extra, 120);
     const now = this.read(caseId, op);
     if (!here(now) || now.ownerRevision !== c.ownerRevision) return false;
     team.guard(op, true);
@@ -1221,8 +1110,6 @@ export class CaseService {
         .map((c) => c.id);
     }
     this.guard(op);
-    // A legacy database holds no run, and its upgrade is the person's to start.
-    if (this.store.legacy) return [];
     // Launch and account switches reach this before any IPC prepares the store.
     await this.prepare(op);
     this.guard(op);
@@ -1255,7 +1142,7 @@ export class CaseService {
         (c.status !== 'running' && !(includeStarting && c.status === 'queued'))
       )
         continue;
-      const value = maskedHandoff(checkedHandoff(handoff(c)));
+      const value = checkedHandoff(handoff(c));
       this.store.transaction(() => {
         this.store.setStatus(id, 'handoff', at, { kind: 'handed_off' });
         this.store.setRun(id, {
@@ -1312,9 +1199,7 @@ export class CaseService {
           expectedStatus: expected,
           ownerRevision: c.ownerRevision ?? 0,
           device,
-          handoff: withoutDecision(
-            maskedHandoff(checkedHandoff(handoff(c)), maskForTeam),
-          ),
+          handoff: withoutDecision(checkedHandoff(handoff(c))),
         });
         this.written.delete(id);
         this.unconfirmed.delete(id);
@@ -1365,141 +1250,8 @@ export class CaseService {
     }
     this.guard(op);
     if (this.store.ready) return;
-    if (this.preparation.current) {
-      await this.preparation.current;
-      this.guard(op);
-      return;
-    }
-    const run = async () => {
-      const guard = () => this.guard(op);
-      await this.store.recover(this.environment.encryption, guard);
-      guard();
-      if (!this.store.ready) {
-        if (!(await this.environment.encryption.isEncryptionAvailable()))
-          throw Error('case-recovery');
-        guard();
-        const rows = structuredClone(this.store.rows());
-        await this.maskRows(rows, op);
-        guard();
-        await this.store.upgrade(rows, this.environment.encryption, guard);
-      }
-      guard();
-      this.emit();
-    };
-    this.preparation.current = run();
-    try {
-      await this.preparation.current;
-    } finally {
-      this.preparation.current = undefined;
-    }
-  }
-
-  private async maskRows(rows: CaseRows, op: CaseOperation) {
-    // Preserve opaque actor IDs; unknown legacy display names need an explicit identity mapping.
-    const actor = (value: unknown) =>
-      value == null ||
-      value === 'local' ||
-      value === 'system' ||
-      (typeof value === 'string' &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-          value,
-        ));
-    if (
-      rows.cases.some((row) => !actor(row.owner_id)) ||
-      rows.entries.some(
-        (row) => !actor(row.author_id) || !actor(row.on_behalf_of),
-      ) ||
-      rows.changes.some((row) => !actor(row.by) || !actor(row.on_behalf_of))
-    )
-      throw Error('case-recovery');
-    const cells: {
-      target: Record<string, unknown>;
-      key: string;
-      text: string;
-    }[] = [];
-    const collect = (target: Record<string, unknown>, keys: string[]) => {
-      for (const key of keys)
-        if (typeof target[key] === 'string')
-          cells.push({ target, key, text: target[key] as string });
-    };
-    for (const row of rows.workspaces) collect(row, ['name']);
-    for (const row of rows.cases)
-      collect(row, [
-        'title',
-        'ticket',
-        'issue',
-        'customer_name',
-        'customer_ref',
-      ]);
-    for (const row of rows.entries)
-      collect(row, ['label', 'text', 'detail', 'pill']);
-    const history: {
-      row: CaseRows['changes'][number];
-      key: string;
-      value: EntryValue;
-    }[] = [];
-    for (const row of rows.changes)
-      for (const key of ['before', 'after']) {
-        if (row[key] == null) continue;
-        const value = JSON.parse(String(row[key])) as EntryValue;
-        if (
-          !value ||
-          typeof value !== 'object' ||
-          Object.keys(value).some((key) => !VALUE_KEYS.includes(key)) ||
-          !isCaseEntryKind(value.section, value.kind) ||
-          typeof value.text !== 'string' ||
-          ['label', 'detail', 'pill'].some(
-            (key) =>
-              value[key as keyof EntryValue] != null &&
-              typeof value[key as keyof EntryValue] !== 'string',
-          )
-        )
-          throw Error('case-recovery');
-        collect(value, ['label', 'text', 'detail', 'pill']);
-        history.push({ row, key, value });
-      }
-    for (let i = 0; i < cells.length; ) {
-      const batch: typeof cells = [];
-      let length = 0;
-      while (
-        i < cells.length &&
-        batch.length < 32 &&
-        length + cells[i].text.length <= 24000
-      ) {
-        if (cells[i].text.length > 8000) throw Error('case-recovery');
-        length += cells[i].text.length;
-        batch.push(cells[i++]);
-      }
-      if (!batch.length) throw Error('case-recovery');
-      const masked = await this.mask(
-        batch.map((cell, index) => ({ id: `f${index}`, text: cell.text })),
-        op,
-      );
-      masked.forEach((field, index) => {
-        batch[index].target[batch[index].key] = field.text;
-      });
-    }
-    for (const row of rows.entries)
-      if (row.section === 'findings') {
-        row.detail =
-          caseEvidence(row.detail == null ? undefined : String(row.detail)) ??
-          null;
-        if (!row.detail && /^(Confirmed|Ruled out)$/.test(String(row.pill)))
-          row.pill = 'Guess';
-      }
-    for (const item of history)
-      item.row[item.key] = JSON.stringify(evidence(item.value));
-  }
-
-  // Pattern masking only (emails, phones, cards, secrets, credential links); names and addresses are kept.
-  async mask(fields: CaseMaskingField[], op: CaseOperation) {
-    this.guard(op);
-    const masking =
-      op.context.context.kind === 'team' ? maskForTeam : maskCasePatterns;
-    return fields.map((field) => ({
-      id: field.id,
-      text: masking(field.text),
-    }));
+    this.store.initialize();
+    this.emit();
   }
 
   async create(
@@ -1514,22 +1266,12 @@ export class CaseService {
       const existing = this.caseForChat(chat.id);
       if (existing) return existing;
       if (!this.teamChats) throw Error('sync-unavailable-operation');
-      const [title, ticket] = await this.mask(
-        [
-          {
-            id: 'title',
-            text: chat.title.trim().slice(0, 120) || 'Untitled case',
-          },
-          { id: 'ticket', text: ticketIn(this.userText(chat)) },
-        ],
-        op,
-      );
+      this.guard(op);
+      const title = chat.title.trim().slice(0, 120) || 'Untitled case';
+      const ticket = ticketIn(this.userText(chat));
       // The server keeps the key only when no case holds it yet.
-      const requestKey = this.ticketKey(ticket.text);
-      const id = this.team!.create(title.text, op, {
-        ticket: ticket.text,
-        requestKey,
-      });
+      const requestKey = this.ticketKey(ticket);
+      const id = this.team!.create(title, op, { ticket, requestKey });
       this.teamChats.link(chat.id, id);
       await this.team!.sync.sync();
       this.assertContext(op.context);
@@ -1543,27 +1285,11 @@ export class CaseService {
       return existing;
     }
     const userText = this.userText(chat);
-    const issueReference = linearIssueIn(userText);
-    const [title, ticket, issue] = await this.mask(
-      [
-        {
-          id: 'title',
-          text: chat.title.trim().slice(0, 120) || 'Untitled case',
-        },
-        { id: 'ticket', text: ticketIn(userText) },
-        ...(issueReference ? [{ id: 'issue', text: issueReference }] : []),
-      ],
-      op,
-    );
-    this.guard(op);
-    const linked = this.store.caseForChat(chat.id);
-    if (linked) {
-      this.authorize(linked, op);
-      return linked;
-    }
-    // The ticket's request key stops intake opening a second case for it. Made
-    // from the masked ticket, so nothing masked reaches the key.
-    let requestKey = this.ticketKey(ticket.text);
+    const title = chat.title.trim().slice(0, 120) || 'Untitled case';
+    const ticket = ticketIn(userText);
+    const issue = linearIssueIn(userText);
+    // The ticket's request key stops intake opening a second case for it.
+    let requestKey = this.ticketKey(ticket);
     // A source case that came first keeps the key.
     if (requestKey && this.store.caseIdForRequest(requestKey))
       requestKey = undefined;
@@ -1571,10 +1297,10 @@ export class CaseService {
     this.store.insertCase({
       id,
       workspaceId: PERSONAL,
-      title: title.text,
+      title,
       ownerId: LOCAL_PERSON,
-      ticket: ticket.text,
-      issue: issue?.text,
+      ticket,
+      issue,
       chatId: chat.id,
       at: this.now(),
       requestKey,
@@ -1588,7 +1314,7 @@ export class CaseService {
       .map((m) => m.text)
       .join(' ');
   }
-  // The request key of a masked `ZD #n` ticket on the connected Zendesk site.
+  // The request key of a `ZD #n` ticket on the connected Zendesk site.
   private ticketKey(ticket: string): RequestKey | undefined {
     const number = /^ZD #(\d+)$/.exec(ticket)?.[1];
     const site = this.environment.zendeskSubdomain?.();
@@ -2057,12 +1783,9 @@ export class CaseService {
     const before = this.read(caseId, op);
     if (before.title !== expectedTitle) throw Error('case-changed');
     if (title === before.title) return title;
-    const [masked] = await this.mask([{ id: 'title', text: title }], op);
-    const clean = checkedTitle(masked.text);
-    this.authorize(caseId, op);
-    this.store.renameCase(caseId, before.title, clean, this.now());
+    this.store.renameCase(caseId, before.title, title, this.now());
     this.emit();
-    return clean;
+    return title;
   }
 
   async edit(
@@ -2099,20 +1822,7 @@ export class CaseService {
     if (before && value && value.section !== before.section)
       throw Error('invalid-entry');
     if (value) {
-      const fields = ['label', 'text', 'detail'].filter(
-        (key) => value![key as keyof EntryValue] !== undefined,
-      );
-      const masked = await this.mask(
-        fields.map((key) => ({
-          id: key,
-          text: String(value![key as keyof EntryValue]),
-        })),
-        op,
-      );
-      const clean = { ...value };
-      for (const field of masked)
-        (clean as Record<string, unknown>)[field.id] = field.text;
-      value = evidence(checkedCaseEntry(clean));
+      value = evidence(value);
       if (before && same(before, value)) throw Error('case-unchanged');
     }
     this.authorize(caseId, op);

@@ -127,6 +127,11 @@ app.whenReady().then(async () => {
       `Unexpected renderer URL: ${rendererUrl}`,
     );
     const toolbar = 'header[aria-label="Window toolbar"]';
+    const viewportOverflow = () =>
+      evaluate(`(() => {
+        const root = document.scrollingElement;
+        return [root.scrollWidth - root.clientWidth, root.scrollHeight - root.clientHeight];
+      })()`);
     const bell = 'button[aria-label^="Notifications"]';
     const workspaceTrigger = 'button[title="Switch workspace"]';
     const accountTrigger = 'button[title="Account"]';
@@ -211,6 +216,7 @@ app.whenReady().then(async () => {
         homeBell,
         `bell position on ${page}`,
       );
+      assert.deepEqual(await viewportOverflow(), [0, 0], `overflow on ${page}`);
       assert.doesNotMatch(
         await evaluate(`document.querySelector('${toolbar}').innerText`),
         /Supahelp|Home|Cases|Insights|Settings/,
@@ -291,6 +297,23 @@ app.whenReady().then(async () => {
         evaluate(
           `!!document.querySelector('button[aria-label="Back to side panel"]')`,
         ),
+      );
+      const panelOverflow = await evaluate(`(() => {
+        const panel = document.querySelector('aside[aria-label^="Case #"]');
+        const animation = panel.getAnimations().find(a => a.animationName === 'slide-in-right');
+        if (animation) {
+          animation.pause();
+          animation.currentTime = 0;
+        }
+        const root = document.scrollingElement;
+        const overflow = root.scrollWidth - root.clientWidth;
+        animation?.finish();
+        return overflow;
+      })()`);
+      assert.equal(
+        panelOverflow,
+        0,
+        'the opening panel stays inside the window',
       );
       assert.deepEqual(
         await bellPosition(),
@@ -1026,6 +1049,12 @@ app.whenReady().then(async () => {
       { length: 80 },
       (_, i) => `Conversation history line ${i + 1}`,
     ).join('\n');
+    const investigation = {
+      replyIndex: 3,
+      goal: 'Investigate the reported issue',
+      requestType: 'bug',
+      steps: [{ text: 'Read the case', status: 'done' }],
+    };
     const publishHistory = (
       revision,
       title,
@@ -1045,6 +1074,7 @@ app.whenReady().then(async () => {
             step,
             toolServers,
             model: 'gpt-test',
+            investigation,
             options: submitted.options,
             messages: [
               ...failedReply,
@@ -1064,8 +1094,21 @@ app.whenReady().then(async () => {
     publishHistory(103, 'GPT reply test', history);
     await waitFor(() =>
       evaluate(
-        `document.body.textContent.includes('Conversation history line 80')`,
+        `document.body.textContent.includes('Conversation history line 80') &&
+          !!document.querySelector('[aria-label="Investigation plan"]')`,
       ),
+    );
+    assert.deepEqual(
+      await viewportOverflow(),
+      [0, 0],
+      'a long chat with an investigation plan scrolls only inside the transcript',
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="Investigation plan"] .sr-only').offsetParent === ${transcript}`,
+      ),
+      true,
+      'screen-reader labels are positioned inside the transcript',
     );
     await waitFor(async () => (await distanceFromLatest()) <= 24);
     const readingPosition = await evaluate(`(async () => {
@@ -1146,6 +1189,61 @@ app.whenReady().then(async () => {
     );
     await waitFor(async () => (await distanceFromLatest()) <= 1);
     assert.deepEqual(await replyStatuses(), []);
+
+    window.webContents.send('chat:changed', {
+      context: accountContext,
+      revision: 110,
+      chats: [
+        {
+          id: 'gpt-chat',
+          title: 'Renamed GPT reply test',
+          status: 'idle',
+          options: submitted.options,
+          investigation,
+          messages: [
+            ...failedReply,
+            { role: 'user', text: submitted.text },
+            { role: 'assistant', text: history },
+            { role: 'user', text: 'What is the issue at a high level?' },
+            { role: 'assistant', text: 'A short summary of the issue.' },
+          ],
+        },
+      ],
+    });
+    await waitFor(() =>
+      evaluate(
+        `document.body.textContent.includes('A short summary of the issue.')`,
+      ),
+    );
+    const priorRow = await evaluate(`(() => {
+      const plan = document.querySelector('[aria-label="Investigation plan"]');
+      return plan.previousElementSibling.textContent.split('\\n')[0];
+    })()`);
+    assert.equal(
+      priorRow,
+      'Conversation history line 1',
+      'an unrelated follow-up leaves the plan with its original reply',
+    );
+    const scrollGeometry = await evaluate(`(() => {
+      const log = ${transcript};
+      const plan = log.querySelector('[aria-label="Investigation plan"]');
+      const composer = document.querySelector('textarea');
+      log.scrollTop = 0;
+      const planTop = plan.getBoundingClientRect().top;
+      const composerTop = composer.getBoundingClientRect().top;
+      log.scrollTop = 100;
+      return {
+        planMovesWithChat:
+          log.scrollTop > 0 &&
+          Math.abs(planTop - plan.getBoundingClientRect().top - log.scrollTop) <= 1,
+        composerStaysPut: composerTop === composer.getBoundingClientRect().top,
+      };
+    })()`);
+    assert.deepEqual(scrollGeometry, {
+      planMovesWithChat: true,
+      composerStaysPut: true,
+    });
+
     await evaluate(
       `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true }))`,
     );

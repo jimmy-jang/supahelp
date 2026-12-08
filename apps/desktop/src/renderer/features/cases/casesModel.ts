@@ -127,7 +127,7 @@ export function countCases(
   return n;
 }
 
-// The row's second line, from stored (masked) case data only.
+// The row's second line, from stored case data only.
 export function caseLine(
   c: CaseRecord,
   step?: string,

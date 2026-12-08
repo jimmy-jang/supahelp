@@ -66,17 +66,19 @@ function setup(t, site) {
   return s;
 }
 
-test('intake masks before storing', async (t) => {
+test('intake preserves the request details', async (t) => {
   const s = setup(t);
   const { caseId, created } = await s.intake({
     ticket: 'ZD #48213 pat@example.com',
   });
   assert.equal(created, true);
   const kase = s.cases.read(caseId, s.op());
-  assert.doesNotMatch(JSON.stringify(kase), /pat@example\.com/);
-  assert.equal(kase.title, 'Charged twice by [EMAIL]');
-  assert.equal(kase.ticket, 'ZD #48213 [EMAIL]');
-  assert.equal(kase.entries[0].text, 'I am [EMAIL] and was charged twice.');
+  assert.equal(kase.title, 'Charged twice by pat@example.com');
+  assert.equal(kase.ticket, 'ZD #48213 pat@example.com');
+  assert.equal(
+    kase.entries[0].text,
+    'I am pat@example.com and was charged twice.',
+  );
   assert.equal(kase.fromSource, true);
   assert.equal(kase.status, 'new');
   // The request arrived before Supahelp saw it.
@@ -144,7 +146,7 @@ test('dismissed cases leave open lists', async (t) => {
   assert.deepEqual(s.kinds(), ['received', 'dismissed']);
 });
 
-test('a run stores a masked hand-off and log', async (t) => {
+test('a run keeps customer details in its hand-off and log', async (t) => {
   const s = setup(t);
   const id = await s.queued();
   const set = (status, extra) =>
@@ -162,23 +164,18 @@ test('a run stores a masked hand-off and log', async (t) => {
   );
   const kase = s.cases.read(id, s.op());
   assert.equal(kase.status, 'handoff');
-  assert.doesNotMatch(
-    JSON.stringify([kase.handoff, kase.runLog]),
-    /@example\.com/,
-  );
-  assert.equal(kase.handoff.found[0], 'Two charges for [EMAIL]');
+  assert.equal(kase.handoff.found[0], 'Two charges for pat@example.com');
   assert.equal(kase.handoff.stoppedReason, 'no-detail');
   assert.deepEqual(kase.runLog, [
-    { tool: 'get [EMAIL]', at: NOW, device: '[EMAIL]' },
+    { tool: 'get ed@example.com', at: NOW, device: 'fi@example.com' },
   ]);
   assert.deepEqual(s.kinds(), ['received', 'run', 'handed_off']);
 });
 
-test('masking never pushes a hand-off line over its limit', async (t) => {
+test('hand-off lines are limited to 500 characters', async (t) => {
   const s = setup(t);
   const id = await s.queued();
-  // `a@b.co` (6) becomes `[EMAIL]` (7).
-  const line = `${'x'.repeat(493)} a@b.co`;
+  const line = `${'x'.repeat(493)} a@b.co more`;
   await s.cases.setRunStatus(id, 'handoff', s.op(), {
     handoff: { found: [line], notDone: [], next: 'n' },
   });
@@ -210,11 +207,10 @@ test('a finishing run never overwrites a change by a person', async (t) => {
   const s = setup(t);
   const id = await s.queued();
   await s.cases.setRunStatus(id, 'running', s.op());
-  // Resolve lands while the hand-off is being masked.
+  s.cases.store.setResolved(id, true, NOW);
   const finishing = s.cases.setRunStatus(id, 'handoff', s.op(), {
     handoff: HANDOFF,
   });
-  s.cases.store.setResolved(id, true, NOW);
   const emits = s.emits;
   assert.equal(await finishing, false);
   assert.equal(await s.cases.setRunStatus(id, 'queued', s.op()), false);
@@ -338,11 +334,10 @@ test('a manual case stores no key without a Zendesk site or a safe ticket', asyn
   assert.equal((await none.intake()).created, true);
 
   const s = setup(t, 'acme');
-  // A card number is masked before any key is made from it.
-  const id = await s.manual('chat-1', 'Order #4111111111111111');
-  assert.equal(s.cases.read(id, s.op()).ticket, 'ZD #[CARD]');
+  const id = await s.manual('chat-1', 'Look at ZD #41111111111111111');
+  assert.equal(s.cases.read(id, s.op()).ticket, 'ZD #41111111111111111');
   assert.equal(
-    s.cases.store.caseIdForRequest('zd:acme:4111111111111111'),
+    s.cases.store.caseIdForRequest('zd:acme:41111111111111111'),
     undefined,
   );
 });

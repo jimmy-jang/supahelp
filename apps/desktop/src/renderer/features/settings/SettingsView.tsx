@@ -97,7 +97,7 @@ export function SettingsView({
 
       <div
         data-settings-scroll
-        className="min-w-0 flex-1 overflow-y-auto rounded-card bg-surface shadow-1"
+        className="relative min-w-0 flex-1 overflow-y-auto rounded-card bg-surface shadow-1"
       >
         <div
           key={page}

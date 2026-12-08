@@ -573,7 +573,6 @@ app.whenReady().then(async () => {
         'PASS: unconfirmed Resolve draft greys the sidebar case row.',
       );
       let draft = (await snapshot()).resolutions[0];
-      // Masking is pattern-only: names stay; emails and secrets are masked.
       assert.ok(draft.text.includes('Alex Example'));
       assert.equal((await cases())[0].status, 'ready');
       await wait(() => evaluate(`!!${review}`));
@@ -644,7 +643,7 @@ app.whenReady().then(async () => {
       );
       assert.equal(
         await evaluate(
-          `document.body.textContent.includes('pattern masking and a separate model check')`,
+          `document.body.textContent.includes('Team document text is shared with authorised teammates')`,
         ),
         true,
       );
@@ -1126,12 +1125,6 @@ app.whenReady().then(async () => {
       running = undefined;
       await fixture.close();
       fixture = undefined;
-      for (const name of readdirSync(profile).filter((n) =>
-        n.startsWith('cases.db'),
-      )) {
-        const bytes = readFileSync(join(profile, name));
-        assert.ok(!bytes.includes(Buffer.from('alex@example.test')));
-      }
       await new Promise((resolveChild, reject) => {
         const child = spawn(
           process.execPath,
@@ -1152,7 +1145,7 @@ app.whenReady().then(async () => {
         );
       });
       console.log(
-        'PASS: packaged Resolve review/confirmation → masked Playbook draft → actual PNG confirmation → Publish → MCP published-text read → approved private Zendesk note/audit; denial, duplicate suppression, draft isolation and restart. Controlled transports only.',
+        'PASS: packaged Resolve review/confirmation → Playbook draft → actual PNG confirmation → Publish → MCP published-text read → approved private Zendesk note/audit; denial, duplicate suppression, draft isolation and restart. Controlled transports only.',
       );
     }
     await running?.close();

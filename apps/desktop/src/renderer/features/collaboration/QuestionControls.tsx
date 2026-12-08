@@ -146,7 +146,7 @@ export function QuestionControls({
               />
             </label>
             <Button type="submit" disabled={c.busy || !text.trim()}>
-              Submit answer for masking
+              Submit answer for review
             </Button>
             <Button
               kind="secondary"
@@ -161,8 +161,8 @@ export function QuestionControls({
               </p>
             )}
             <p className="m-0 text-ink-3">
-              Your answer stays pending until a member completes the masking
-              check. Pending answers expire after seven days.
+              Your answer stays pending until a teammate with edit access
+              publishes it. Pending answers expire after seven days.
             </p>
           </form>
         </Modal>
@@ -170,7 +170,7 @@ export function QuestionControls({
       {pending.map((a) => (
         <DecisionCard
           key={a.id}
-          title="Answer waiting for masking"
+          title="Answer awaiting publication"
           busy={c.busy}
           actions={
             <>
@@ -180,7 +180,7 @@ export function QuestionControls({
                   kind="secondary"
                   onClick={() => void c.check(a.id)}
                 >
-                  Check and publish answer
+                  Publish answer
                 </Button>
               )}
               {entry.recipientId === c.accountId && (

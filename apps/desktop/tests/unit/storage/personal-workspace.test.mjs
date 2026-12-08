@@ -35,7 +35,7 @@ test('stable case and chat services switch storage and restore only the selected
     a,
   );
   const id = chats.createLocalChat('A private chat');
-  await cases.recover(encryption, () => {});
+  cases.initialize();
   const book = {
     id: randomUUID(),
     version: 1,
@@ -45,13 +45,13 @@ test('stable case and chat services switch storage and restore only the selected
   };
   cases.books.savePlaybook(book, 0);
   await cases.activate(join(root, 'b.db'));
-  await cases.recover(encryption, () => {});
+  cases.initialize();
   await chats.activate(b);
   assert.deepEqual(chats.snapshot().chats, []);
   assert.deepEqual(cases.books.playbooks(), []);
   chats.createLocalChat('B private chat');
   await cases.activate(join(root, 'a.db'));
-  await cases.recover(encryption, () => {});
+  cases.initialize();
   await chats.activate(a);
   assert.equal(chats.snapshot().chats[0].id, id);
   assert.equal(chats.snapshot().chats.length, 1);

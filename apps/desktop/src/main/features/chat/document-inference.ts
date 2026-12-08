@@ -8,7 +8,7 @@ import type { Codex } from '../../integrations/codex';
 import { isModelSelection } from '../../platform/model-settings.ts';
 
 export class DocumentInference {
-  private maskingChecks = new Map<AbortController, ProviderId>();
+  private drafts = new Map<AbortController, ProviderId>();
   private claude: ClaudeCode;
   private codex: Codex;
   private settings: () => Promise<ModelsSettings>;
@@ -31,7 +31,7 @@ export class DocumentInference {
     this.accountContext = accountContext;
   }
   cancel(provider?: ProviderId) {
-    for (const [controller, owner] of this.maskingChecks)
+    for (const [controller, owner] of this.drafts)
       if (!provider || owner === provider) controller.abort();
   }
 
@@ -81,7 +81,7 @@ export class DocumentInference {
     signal: AbortSignal,
     purpose: 'document-draft',
   ) {
-    if (!isModelSelection(selection)) throw Error('case-masking-failed');
+    if (!isModelSelection(selection)) throw Error('document-draft-failed');
     const selected = { ...selection },
       controller = new AbortController();
     const current = AbortSignal.any([
@@ -90,17 +90,17 @@ export class DocumentInference {
       AbortSignal.timeout(300000),
     ]);
     const origin = this.accountContext?.generation();
-    this.maskingChecks.set(controller, selected.provider);
+    this.drafts.set(controller, selected.provider);
     const guard = async () => {
       current.throwIfAborted();
       if (this.accountContext) {
         if (origin !== this.accountContext.generation())
-          throw Error('case-masking-failed');
+          throw Error('document-draft-failed');
         const allowed = await this.accountContext.canUse(
           `model:${selected.provider}`,
         );
         if (origin !== this.accountContext.generation())
-          throw Error('case-masking-failed');
+          throw Error('document-draft-failed');
         if (!allowed) throw Error('document-draft-failed');
       }
       current.throwIfAborted();
@@ -147,7 +147,7 @@ export class DocumentInference {
         current.throwIfAborted();
       }
     } finally {
-      this.maskingChecks.delete(controller);
+      this.drafts.delete(controller);
     }
   }
 }

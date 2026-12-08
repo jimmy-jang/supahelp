@@ -177,25 +177,25 @@ export class PersonalRecovery {
         );
       const store = new CaseStore(join(stage, 'cases.db'));
       try {
-        await store.recover(this.encryption, guard);
-        if (store.ready)
-          for (const book of store.books.playbooks())
-            for (const content of [
-              book.draft,
-              book.published,
-              ...(book.history ?? []).map((h) => h.content),
-            ])
-              for (const id of content ? screenshotIds(content.markdown) : [])
-                if (
-                  !(await exists(
-                    join(
-                      this.root,
-                      'playbook-screenshots',
-                      `${book.id}_${id}.png`,
-                    ),
-                  ))
-                )
-                  throw Error('A previous Playbook screenshot is missing.');
+        guard();
+        store.initialize();
+        for (const book of store.books.playbooks())
+          for (const content of [
+            book.draft,
+            book.published,
+            ...(book.history ?? []).map((h) => h.content),
+          ])
+            for (const id of content ? screenshotIds(content.markdown) : [])
+              if (
+                !(await exists(
+                  join(
+                    this.root,
+                    'playbook-screenshots',
+                    `${book.id}_${id}.png`,
+                  ),
+                ))
+              )
+                throw Error('A previous Playbook screenshot is missing.');
       } finally {
         store.close();
       }

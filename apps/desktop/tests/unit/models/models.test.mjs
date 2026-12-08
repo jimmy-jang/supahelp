@@ -290,7 +290,7 @@ test('falls back to a model the current account may use', async (t) => {
       generation: () => 1,
       canUse: async (capability) => allowed.includes(capability),
     }).settings();
-  // The saved Claude choice belongs to another account: masking must not use it.
+  // The saved Claude choice belongs to another account: drafting must not use it.
   assert.deepEqual((await scoped(['model:chatgpt'])).selected, {
     provider: 'chatgpt',
     model: 'gpt-test',

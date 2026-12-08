@@ -449,9 +449,9 @@ export function Models() {
               }
               description={
                 authentication === 'API key'
-                  ? 'Chats, masking checks and document drafts incur API charges. Set usage limits with your provider. Saving a key does not verify its balance or model access.'
+                  ? 'Chats and document drafts incur API charges. Set usage limits with your provider. Saving a key does not verify its balance or model access.'
                   : detail.id === 'claude'
-                    ? 'Claude Code manages your sign-in through Anthropic. Chats, masking checks and document drafts use your own subscription limits.'
+                    ? 'Claude Code manages your sign-in through Anthropic. Chats and document drafts use your own subscription limits.'
                     : 'Native Codex subscription login is allowed for local or open-source apps. OpenAI does not permit this mechanism for commercial or hosted services.'
               }
             >

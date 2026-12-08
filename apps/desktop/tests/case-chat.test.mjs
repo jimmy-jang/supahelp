@@ -156,7 +156,7 @@ test('real MCP case writes append one committed line, preserve streaming and rot
   assert.equal(lines[0].changeId, s.updates[0].changeId);
   assert.equal(
     s.cases.snapshot().cases[0].entries[0].text,
-    'Alex Example [EMAIL]: two invoices',
+    'Alex Example alex@example.test: two invoices',
   );
   assert.ok(
     chat.messages.some(

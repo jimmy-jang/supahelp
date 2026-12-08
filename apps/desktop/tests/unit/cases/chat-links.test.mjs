@@ -36,7 +36,6 @@ function team() {
     context: () => context,
     assertContext: () => {},
     encryption,
-    mask: () => assert.fail('linking must not mask'),
   });
   const records = ['team-1', 'team-2'].map((id) => ({ id, chatIds: [] }));
   cases.team = {

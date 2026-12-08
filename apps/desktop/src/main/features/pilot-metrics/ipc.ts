@@ -6,8 +6,8 @@ import type { PilotMetrics } from './service';
 const messages: Record<string, string> = {
   'case-context':
     'The account or workspace changed. Use your personal workspace and try again.',
-  'case-masking-required':
-    'Local counts are unavailable until the existing case masking recovery finishes. Open Cases to continue recovery.',
+  'case-store-not-ready':
+    'Local counts are unavailable while cases are opening.',
   'pilot-state':
     'Pilot counts could not be read safely. Saved documents are preserved. You can delete pilot counts and start a new observation.',
   'pilot-clock':

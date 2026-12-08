@@ -39,8 +39,7 @@ async function setup(t) {
     status: 'idle',
     messages: [{ role: 'user', text: 'Ticket #123' }],
   };
-  let selections = 0,
-    refreshed = 0,
+  let refreshed = 0,
     undone = 0;
   let removalBlocked = false;
   registerCasesIpc(
@@ -58,10 +57,6 @@ async function setup(t) {
         undone++;
       },
     },
-    async () => {
-      selections++;
-      return { provider: 'claude', model: 'fixture-model' };
-    },
     () => removalBlocked,
   );
   t.after(async () => {
@@ -76,7 +71,6 @@ async function setup(t) {
     chat,
     context: () => state.environment.context(),
     op: () => caseOperation(state.environment.context()),
-    selections: () => selections,
     refreshed: () => refreshed,
     undone: () => undone,
     blockRemoval: (value) => {
@@ -102,11 +96,10 @@ test('case IPC validates sender, exact arguments and origin before model access'
     { chatId: 'chat-a', context: { ...context, generation: 0 } },
   ])
     assert.equal((await s.call('create', args)).ok, false);
-  assert.equal(s.selections(), 0);
   assert.deepEqual(s.cases.snapshot().cases, []);
 });
 
-test('rename IPC rejects untrusted, malformed and stale requests before masking', async (t) => {
+test('rename IPC rejects untrusted, malformed and stale requests', async (t) => {
   const s = await setup(t),
     context = s.context();
   const id = await s.cases.create(s.chat, s.op());
@@ -129,7 +122,6 @@ test('rename IPC rejects untrusted, malformed and stale requests before masking'
     ).ok,
     false,
   );
-  assert.equal(s.selections(), 0);
   const result = await s.call('rename', args);
   assert.deepEqual(result, { ok: true, value: 'Clear title' });
   assert.equal(s.cases.read(id, s.op()).title, 'Clear title');
@@ -186,7 +178,7 @@ test('create, real stored Markdown and permitted Undo use the current personal c
   const markdown = await s.call('markdown', { caseId: created.value, context });
   assert.equal(markdown.ok, true);
   assert.ok(markdown.value.includes('Alex Example'));
-  assert.doesNotMatch(markdown.value, /alex@example.test/);
+  assert.match(markdown.value, /alex@example\.test/);
   assert.equal(
     (
       await s.call('undo', {
@@ -247,7 +239,6 @@ test('human edit IPC validates exact inputs and saves checked human-attributed e
     context,
     value: finding('Alex Example checked'),
   };
-  const before = s.selections();
   for (const bad of [
     { ...input, actor: 'other' },
     { ...input, requestId: 'bad' },
@@ -261,7 +252,6 @@ test('human edit IPC validates exact inputs and saves checked human-attributed e
       .ok,
     false,
   );
-  assert.equal(s.selections(), before);
   const result = await s.call('edit', input);
   assert.equal(result.ok, true, result.error);
   assert.equal(
@@ -391,5 +381,4 @@ test('manual case assignment validates the frame, context, target and fields wit
   assert.deepEqual(s.cases.read(id, s.op()).contributorIds, []);
   assert.equal((await s.call('assign', args)).ok, true);
   assert.deepEqual(s.cases.read(id, s.op()).contributorIds, ['local']);
-  assert.equal(s.selections(), 0);
 });

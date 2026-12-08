@@ -675,7 +675,7 @@ test('the cursor waits until every item is stored', async (t) => {
   assert.equal(s.cursor(ZD), iso(s.now));
 });
 
-test('long and marked up text is cut only after masking', async (t) => {
+test('long requests are shortened and keep Slack contact links', async (t) => {
   const s = setup(t);
   await s.fire();
   const email = 'pat.jones@example.com';
@@ -698,7 +698,8 @@ test('long and marked up text is cut only after masking', async (t) => {
     stored.filter((c) => c.ticket.startsWith(prefix)),
   );
   assert.equal(stored.length, 4);
-  assert.doesNotMatch(JSON.stringify(stored), /pat\.|@exa/);
+  assert.ok(slack[0].entries[0].text.includes(`<mailto:${email}|${email}>`));
+  assert.ok(slack[0].entries[0].text.includes(`<https://x.test/a|${email}>`));
   assert.equal(zendesk[0].title.length, 120);
   assert.equal(zendesk[0].entries[0].text.length, 4000);
   assert.deepEqual(
@@ -857,7 +858,10 @@ test('email intake baselines both providers and deduplicates messages across Gma
     'Second page',
   ]);
   assert.equal(s.all().find((c) => c.title === 'Gmail case').ticket, 'Gmail');
-  assert.doesNotMatch(JSON.stringify(s.all()), /user@example\.test/);
+  assert.equal(
+    s.all().find((c) => c.title === 'Gmail case').entries[0].text,
+    'Write me at user@example.test',
+  );
   assert.ok(requests.some(({ window }) => window.page === 'page-2'));
   assert.ok(
     requests.every(

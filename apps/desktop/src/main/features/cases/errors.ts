@@ -21,7 +21,7 @@ const messages: Record<string, string> = {
   'remove-running': 'Stop the attached chat reply before removing this item.',
   'invalid-title': 'Use a title between 1 and 120 characters on one line.',
   'case-edit-busy':
-    'A case edit is still being checked. Cancel it or wait for it to finish.',
+    'A case edit is still saving. Cancel it or wait for it to finish.',
   'case-edit-canceled': 'The edit was canceled. Nothing was saved.',
   'note-existing':
     'This resolution already has a Zendesk note or an uncertain outcome. Check its receipt before continuing.',
@@ -52,12 +52,9 @@ const messages: Record<string, string> = {
   'case-changed': CHANGED_SINCE,
   'already-undone': 'Already undone.',
   'case-context': 'The account or workspace changed. Try again.',
-  'case-masking-required':
-    'Cases are waiting for masking. Check Models in Settings, then reopen this workspace.',
-  'case-masking-failed':
-    'Masking changed the screenshot references. Nothing was saved. Check the image links, then try again.',
+  'case-store-not-ready': 'Cases are opening. Try again in a moment.',
   'case-recovery':
-    'The case upgrade could not finish. Your records are preserved. Check Models and secure storage, then reopen Supahelp.',
+    'The case upgrade could not finish. Your records are preserved. Reopen Supahelp to try again.',
   'unknown-case': 'This case is not available in the current workspace.',
   'requester-profile-unavailable':
     'The Zendesk requester profile is unavailable.',

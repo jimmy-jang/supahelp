@@ -35,7 +35,7 @@ export class PlaybookService {
       return;
     }
     op.guard?.();
-    if (!this.cases.store.ready) throw Error('case-masking-required');
+    if (!this.cases.store.ready) throw Error('case-store-not-ready');
   }
   list(op: CaseOperation) {
     if (op.context.context.kind === 'team')
@@ -154,22 +154,6 @@ export class PlaybookService {
     for (const screenshot of screenshotIds(content.markdown))
       if (!this.screenshotAllowed(target, screenshot))
         throw Error('invalid-screenshot');
-    const fields = [
-      { id: 'title', text: content.title },
-      { id: 'markdown', text: content.markdown },
-    ];
-    const clean = await this.cases.mask(fields, op);
-    content.title = clean[0].text;
-    content.markdown = clean[1].text;
-    if (
-      !isDeepStrictEqual(
-        screenshotIds(content.markdown),
-        screenshotIds(fields[1].text),
-      )
-    )
-      throw Error('case-masking-failed');
-    documentContent(content);
-    this.guard(op);
     if (!id && from) {
       const existing = this.fromCase(from, op);
       if (existing) return existing;

@@ -70,7 +70,7 @@ export async function boot(
       window.webContents.send('accounts:changed', snapshot),
     invalidate: async () => {
       cases.cancelPending();
-      models.cancelMasking();
+      models.cancelDocumentDrafts();
       screenshots.clear();
       chats.refreshTools();
     },
@@ -242,7 +242,6 @@ export async function boot(
     location,
     cases,
     chats,
-    async () => (await models.settings()).selected,
   );
   registerPlaybooksIpc(
     scoped,

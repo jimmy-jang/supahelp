@@ -11,7 +11,7 @@ import {
   caseOperation,
 } from '../../support/case-environment.mjs';
 
-test('unknown legacy actor names cannot pass a masked-storage marker or acquire local ownership', async (t) => {
+test('unknown legacy actor names never acquire local ownership', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'supahelp-case-identity-')),
     file = join(home, 'cases.db'),
     state = caseEnvironment();
@@ -36,13 +36,13 @@ test('unknown legacy actor names cannot pass a masked-storage marker or acquire 
     cases.close();
     await rm(home, { recursive: true, force: true });
   });
-  await assert.rejects(cases.prepare(op), /case-recovery/);
+  await cases.prepare(op);
   assert.deepEqual(cases.snapshot().cases, []);
   const retained = new DatabaseSync(file);
   assert.equal(
     retained.prepare('SELECT owner_id FROM cases').get().owner_id,
     'Alex Example',
   );
-  assert.equal(retained.prepare('PRAGMA user_version').get().user_version, 1);
+  assert.equal(retained.prepare('PRAGMA user_version').get().user_version, 2);
   retained.close();
 });

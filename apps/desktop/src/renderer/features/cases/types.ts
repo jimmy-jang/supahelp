@@ -33,11 +33,7 @@ export type CaseDoc = {
   issue?: string;
   playbook?: { id: string; state: 'suggested' | 'used' };
   updated: string;
-  sync:
-    | 'Synced'
-    | 'Waiting to sync'
-    | 'Waiting for masking'
-    | 'On this computer';
+  sync: 'Synced' | 'Waiting to sync' | 'On this computer';
   sections: Partial<Record<SectionKey, Section>>;
   similar: Similar[];
   log: { time: string; text: string; changeId?: string }[];

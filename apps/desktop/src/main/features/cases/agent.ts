@@ -170,7 +170,7 @@ const questionTools = [
   ),
   caseTool(
     'submit_case_answer',
-    'Submit the user’s answer to an open Team question assigned to them. An editor can check and publish the pending answer. Read the case first.',
+    'Submit the user’s answer to an open Team question assigned to them. An editor can publish the pending answer. Read the case first.',
     {
       entryId: string,
       version,
@@ -187,7 +187,7 @@ const questionTools = [
   ),
   caseTool(
     'publish_case_answer',
-    'Check, mask and publish a pending answer on the attached Team case when asked. Requires edit access. Use the answer ID from list_case_answers.',
+    'Publish a pending answer on the attached Team case when asked. Requires edit access. Use the answer ID from list_case_answers.',
     { answerId: string },
     ['answerId'],
   ),
@@ -359,7 +359,7 @@ export function caseAgent(
     {
       name: 'add_entry',
       description:
-        'Add a masked entry directly to the attached case, with Undo. ' +
+        'Add an entry directly to the attached case, with Undo. ' +
         entryInstructions +
         'Confirmed and Ruled out need detail set to an evidence ID (ev_…) returned by a read in this chat. Otherwise use Guess. Actions can only be Proposed. Use assign_person for contributors and owner. No status, customer confirmation or external verification fields.',
       inputSchema: value,

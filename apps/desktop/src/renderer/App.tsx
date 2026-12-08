@@ -1295,12 +1295,13 @@ export function App() {
                           }
                         />
                       )}
-                      {index === latestReply && realChat.investigation && (
-                        <InvestigationProgress
-                          investigation={realChat.investigation}
-                          running={realChat.status !== 'idle'}
-                        />
-                      )}
+                      {realChat.investigation &&
+                        (realChat.investigation.replyIndex ?? -1) === index && (
+                          <InvestigationProgress
+                            investigation={realChat.investigation}
+                            running={realChat.status !== 'idle'}
+                          />
+                        )}
                       {index === latestReply && realChat.decision && (
                         <DecisionPanel
                           key={realChat.decision.id}

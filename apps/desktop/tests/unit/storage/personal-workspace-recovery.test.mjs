@@ -27,7 +27,7 @@ test('legacy recovery preserves originals and assigns the bundle only to the con
   });
   chats.close();
   const cases = new CaseStore(join(root, 'cases.db'));
-  await cases.recover(encryption, () => {});
+  cases.initialize();
   const caseId = randomUUID(),
     bookId = randomUUID();
   cases.insertCase({
@@ -68,7 +68,7 @@ test('legacy recovery preserves originals and assigns the bundle only to the con
   const documents = new CaseStore(
     join(root, 'personal', 'accounts', id, 'cases.db'),
   );
-  await documents.recover(encryption, () => {});
+  documents.initialize();
   assert.equal(documents.cases()[0].id, caseId);
   assert.equal(documents.cases()[0].chatIds[0], 'private');
   assert.equal(documents.books.playbooks()[0].id, bookId);
@@ -184,7 +184,7 @@ test('recovery treats a destination with only intake bookkeeping as empty', asyn
     target = join(root, 'personal', 'accounts', id);
   await mkdir(target, { recursive: true });
   const polled = new CaseStore(join(target, 'cases.db'));
-  await polled.recover(encryption, () => {});
+  polled.initialize();
   polled.setCursor('zd:acme:view:7', new Date().toISOString());
   polled.markSeen('zd:acme:view:7', [48213]);
   polled.close();

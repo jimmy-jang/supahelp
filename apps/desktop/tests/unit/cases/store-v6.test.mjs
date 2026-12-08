@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { CaseStore } from '../../../src/main/features/cases/store.ts';
-import { caseEnvironment } from '../../support/case-environment.mjs';
 
 const AT = '2026-11-27T10:00:00.000Z';
 const LATER = '2026-11-27T11:00:00.000Z';
@@ -22,7 +21,7 @@ async function setup(t) {
   s.reopen = async () => {
     s.store.close();
     s.store = new CaseStore(file);
-    await s.store.recover(caseEnvironment().environment.encryption, () => {});
+    s.store.initialize();
   };
   t.after(() => {
     s.store.close();
@@ -227,7 +226,7 @@ test('cursors are kept per source', async (t) => {
   assert.equal(s.store.cursor('slack-channel:T1:C1'), undefined);
 });
 
-test('auto run methods refuse a store that has not been masked', () => {
+test('auto run methods refuse a store that is still opening', () => {
   const store = new CaseStore(':memory:');
   for (const run of [
     () => store.insertRequestCase(request('a')),
@@ -239,6 +238,6 @@ test('auto run methods refuse a store that has not been masked', () => {
     () => store.setResolved('a', true, AT),
     () => store.setStatus('a', 'queued', AT, { kind: 'run' }),
   ])
-    assert.throws(run, /case-masking-required/);
+    assert.throws(run, /case-store-not-ready/);
   store.close();
 });
