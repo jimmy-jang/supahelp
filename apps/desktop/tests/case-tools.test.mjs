@@ -185,6 +185,9 @@ test('chat tools rename the attached case and set its Customer property', async 
   );
   assert.equal(current.linked.name, 'Alex');
   assert.deepEqual(current.matches, [current.linked]);
+  const typo = data(await agent.call('find_case_customers', { query: 'Alx' }));
+  assert.deepEqual(typo.matches, []);
+  assert.equal(typo.close[0].name, 'Alex');
   const match = data(
     await agent.call('set_case_customer', {
       name: 'Duplicate',

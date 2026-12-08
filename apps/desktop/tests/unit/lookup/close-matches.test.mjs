@@ -59,3 +59,33 @@ test('close matches are capped at the limit', () => {
 test('formatKey normalizes separators, case and #', () => {
   assert.equal(formatKey(' #Billing__Incidents '), 'billing incidents');
 });
+
+test('short or empty names do not match inside longer queries', () => {
+  assert.deepEqual(
+    matchNames('email-alerts', ['ai', 'ops', '-', '...'], id).close,
+    [],
+  );
+  assert.deepEqual(matchNames('devops-alerts', ['ops'], id).close, []);
+});
+
+test('a short query only matches at the start of a word', () => {
+  assert.deepEqual(
+    matchNames(
+      'api',
+      ['rapid-response', 'capital-planning', 'therapist-notes'],
+      id,
+    ).close,
+    [],
+  );
+});
+
+test('names that differ only by a number are not typos', () => {
+  assert.deepEqual(
+    matchNames('incident-2024', ['incident-2023', 'incident-2042'], id).close,
+    [],
+  );
+  assert.deepEqual(
+    matchNames('refund q3', ['Refund Q1', 'Refund Q2'], id).close,
+    [],
+  );
+});

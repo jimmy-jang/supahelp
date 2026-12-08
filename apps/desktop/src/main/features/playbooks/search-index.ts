@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { matchNames } from '../lookup/close-matches.ts';
 import type { CaseRecord } from '../../../contracts/cases';
 import type {
   DocumentMatch,
@@ -338,6 +339,23 @@ export class SearchIndex {
       const { id, title, number } = JSON.parse(String(row.value)) as Metadata;
       return { id, title, ...(number ? { number } : {}) };
     });
+  }
+
+  closeTitles(query: string) {
+    const { formatting, close } = matchNames(
+      query,
+      this.metadata('playbook'),
+      (item) => item.title,
+    );
+    const reference = ({ id, title }: Metadata): SavedWorkReference => ({
+      id,
+      title,
+    });
+    return {
+      complete: true,
+      formatting: formatting.map(reference),
+      close: close.map(reference),
+    };
   }
 
   search(query: string): DocumentSearch {

@@ -117,8 +117,16 @@ export class PlaybookService {
     } else {
       matches = this.searchIndex(op).lookup(kind, query);
     }
+    const near =
+      kind === 'playbook_title' && !matches.length
+        ? this.searchIndex(op).closeTitles(query)
+        : undefined;
     this.guard(op);
-    return { matches: matches.slice(0, 10), overflow: matches.length > 10 };
+    return {
+      matches: matches.slice(0, 10),
+      overflow: matches.length > 10,
+      ...near,
+    };
   }
   search(query: string, op: CaseOperation) {
     this.guard(op);

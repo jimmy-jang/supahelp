@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { matchNames } from '../lookup/close-matches.ts';
 import { CASE_REQUEST_TITLE } from '../../../contracts/cases.ts';
 import { documentId } from '../../../contracts/document-id.ts';
 import { changeQuestionAnswer, uuid } from '../collaboration/questions.ts';
@@ -688,6 +689,10 @@ export function caseAgent(
                 ),
               )
             : [];
+          const near =
+            term && !matches.length
+              ? matchNames(term, customers, (customer) => customer.name)
+              : undefined;
           result = {
             linked:
               customers.find(
@@ -695,6 +700,7 @@ export function caseAgent(
               ) ?? null,
             matches: matches.slice(0, 10),
             moreMatches: matches.length > 10,
+            ...(near && { close: [...near.formatting, ...near.close] }),
             canWrite: !team || canWrite === true,
           };
         } else if (name === 'set_case_customer') {

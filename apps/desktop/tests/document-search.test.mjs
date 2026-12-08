@@ -235,6 +235,34 @@ test('search uses current accessible saved content, survives restart and recheck
   );
   assert.equal((await agent.call('read_playbook', { id: p.id })).isError, true);
   cases.remove(resolved, op);
+  const lookupTitle = async (query) =>
+    JSON.parse(
+      (await agent.call('lookup_saved_work', { kind: 'playbook_title', query }))
+        .content[0].text,
+    );
+  const typo = await lookupTitle('Invoce retry');
+  assert.deepEqual(typo.matches, []);
+  assert.ok(typo.close.some(({ id }) => id === p.id));
+  assert.equal(typo.complete, true);
+  assert.ok(
+    (await lookupTitle('invoice_retry')).formatting.some(
+      ({ id }) => id === p.id,
+    ),
+  );
+  assert.equal((await lookupTitle('Invoice retry')).close, undefined);
+  const managing = playbookAgent(books, [], op, {
+    focus: () => undefined,
+    caseId: () => undefined,
+    userText: () => '',
+    offer() {},
+  });
+  const found = JSON.parse(
+    (await managing.call('find_playbooks', { query: 'Invoce retry' }))
+      .content[0].text,
+  );
+  assert.deepEqual(found.playbooks, []);
+  assert.ok(found.close.some(({ id }) => id === p.id));
+  assert.equal(found.complete, true);
   books.remove(p.id, books.read(p.id, op).version, op);
   assert.deepEqual(books.search('invoice', op), {
     cases: [],

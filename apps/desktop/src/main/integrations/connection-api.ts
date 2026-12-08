@@ -1,4 +1,5 @@
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import { formatKey, matchNames } from '../features/lookup/close-matches.ts';
 import { gmailSender, gmailThread } from './connection-api/gmail.ts';
 import {
   isMailId,
@@ -419,7 +420,7 @@ export class ApiConnection {
     name: string,
     signal?: AbortSignal,
   ) {
-    const channels: { id: string; name: string }[] = [];
+    const readable: { id: string; name: string }[] = [];
     const unavailable: string[] = [];
     const lookup = AbortSignal.any([
       ...(signal ? [signal] : []),
@@ -441,15 +442,25 @@ export class ApiConnection {
           !channel.name
         )
           unavailable.push(id);
-        else if (channel.name === name)
-          channels.push({ id, name: channel.name });
+        else readable.push({ id, name: channel.name });
       } catch {
         signal?.throwIfAborted();
         unavailable.push(id);
       }
     }
     signal?.throwIfAborted();
-    return { channels, unavailable };
+    const { exact, formatting, close } = matchNames(
+      name,
+      readable,
+      (channel) => channel.name,
+    );
+    return {
+      channels: exact,
+      formatting,
+      close,
+      unavailable,
+      complete: !unavailable.length,
+    };
   }
 
   async draftTarget(
@@ -573,6 +584,57 @@ export class ApiConnection {
     }
   }
 
+  /** Drive matches word prefixes only, so retry an empty search by each word's first letters. */
+  private async closeDriveFiles(
+    query: string,
+    value: unknown,
+    signal?: AbortSignal,
+  ) {
+    type File = { id: string; name?: string };
+    const first = value as { files?: File[]; nextPageToken?: string };
+    if (first.files?.length !== 0 || first.nextPageToken) return value;
+    const prefixes = formatKey(query)
+      .split(' ')
+      .filter((word) => word.length >= 3)
+      .slice(0, 5)
+      .map(
+        (word) =>
+          `name contains '${word.slice(0, 3).replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`,
+      );
+    if (!prefixes.length) return value;
+    let retry: { files?: File[] };
+    try {
+      retry = (await this.request(
+        'GET',
+        `/drive/v3/files?${new URLSearchParams({
+          q: `trashed = false and (${prefixes.join(' or ')})`,
+          fields: 'files(id,name,mimeType,webViewLink),nextPageToken',
+          pageSize: '50',
+        })}`,
+        undefined,
+        signal,
+      )) as { files?: File[] };
+    } catch {
+      // The first search succeeded; a failed retry should not turn it into an error.
+      signal?.throwIfAborted();
+      return value;
+    }
+    const { exact, formatting, close } = matchNames(
+      query,
+      retry.files ?? [],
+      (file) => file.name,
+    );
+    const candidates = [...exact, ...formatting, ...close].slice(0, 5);
+    return candidates.length
+      ? {
+          files: [],
+          close: candidates,
+          notice:
+            'No file matched the exact words. These names are close; ask the user before using one.',
+        }
+      : value;
+  }
+
   async callTool(
     name: string,
     args: Record<string, unknown>,
@@ -648,6 +710,12 @@ export class ApiConnection {
       signal,
       raw ? { 'Content-Type': raw.type } : {},
     );
+    if (
+      this.provider.id === 'google-drive' &&
+      name === 'find_files' &&
+      !args.pageToken
+    )
+      value = await this.closeDriveFiles(String(args.query), value, signal);
     if (this.provider.id === 'helpscout' && name === 'search_customers') {
       const result = value as {
         _embedded?: {

@@ -96,6 +96,7 @@ test('Slack chat resolves #new_channel and saves a draft without posting', async
   });
 });
 
+let slackApi;
 function slackWith(t, names) {
   const requested = [];
   t.mock.method(globalThis, 'fetch', async (url) => {
@@ -110,13 +111,17 @@ function slackWith(t, names) {
     {
       access: 'write',
       actions: [],
-      values: { channels: Object.keys(names).join(','), clientId: 'test-client' },
+      values: {
+        channels: Object.keys(names).join(','),
+        clientId: 'test-client',
+      },
       tokens: { access_token: 'test-token', token_type: 'Bearer' },
     },
     async () => {},
     async () => {},
   );
   t.after(() => api.close());
+  slackApi = api;
   const find = async (name) =>
     JSON.parse((await api.callTool('find_channel', { name })).content[0].text);
   return { find, requested };
@@ -160,4 +165,15 @@ test('Slack instructions offer close matches instead of asking for an ID', () =>
   assert.match(text, /ask_chat_choice/);
   assert.match(text, /single formatting match and a complete lookup/);
   assert.doesNotMatch(text, /ask for the configured channel ID and mention/);
+});
+
+test('a Slack draft shows the resolved channel name', async (t) => {
+  slackWith(t, { C1234567: 'new-channel' });
+  assert.equal(
+    await slackApi.draftTarget('post_message', {
+      channel: 'C1234567',
+      text: 'We’re investigating.',
+    }),
+    '#new-channel',
+  );
 });
