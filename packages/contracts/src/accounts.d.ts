@@ -22,6 +22,7 @@ export type OrganizationView = {
   reserved: number;
   source: 'none' | 'pilot' | 'trial' | 'paid';
   expiresAt: string | null;
+  trialWillRenew?: boolean;
 };
 
 export type BillingView = {

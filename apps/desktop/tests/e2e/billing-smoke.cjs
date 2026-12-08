@@ -60,6 +60,33 @@ app.whenReady().then(async () => {
       wait(
         `document.querySelector('${workspace}')?.textContent.includes(${JSON.stringify(label)})`,
       );
+    const notice = 'document.querySelector("dialog[open]")';
+    await reset('trial-renewing');
+    assert.equal(await run(`!!${notice}`), false);
+    await reset('trial-ending');
+    await wait(`${notice}?.textContent.includes('Your Team trial ends soon')`);
+    await wait(`${notice}?.textContent.includes('read-only for 30 days')`);
+    await run(
+      `[...${notice}.querySelectorAll('button')].find(b => b.textContent === 'Plan & billing').click()`,
+    );
+    await wait(`window.billingTest.billingTarget() === 'org' && !${notice}`);
+    await reset('trial-ending');
+    assert.equal(await run(`!!${notice}`), false);
+    await reset('trial-ended');
+    await wait(`${notice}?.textContent.includes('Your Team trial ended')`);
+    await click('Got it');
+    await reset('trial-member');
+    await wait(`${notice}?.textContent.includes('Your Team trial ended')`);
+    await wait(
+      `${notice}?.textContent.includes('Ask your organization owner')`,
+    );
+    assert.equal(await run(`${notice}.querySelectorAll('button').length`), 1);
+    await click('Got it');
+    await wait(`!${notice}`);
+    console.log(
+      'Trial notices show before and after expiry, with the right billing action.',
+    );
+
     await reset('paid');
     await run("window.billingTest.confirm('active')");
     await wait(has('Review change'));

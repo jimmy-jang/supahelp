@@ -21,6 +21,7 @@ import { Icon, IconButton } from './components/Icon';
 import { FindBar } from './components/FindBar';
 import { InlineTitle } from './components/InlineTitle';
 import { useAccount } from './features/accounts/AccountProvider';
+import { TrialNotice } from './features/accounts/TrialNotice';
 import { CasePanel } from './features/cases/CasePanel';
 import { ResolutionReview } from './features/cases/ResolutionReview';
 import { ResolveControls } from './features/cases/ResolveControls';
@@ -893,6 +894,14 @@ export function App() {
 
   return (
     <div className="grid h-full grid-cols-[auto_auto_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]">
+      {account.status === 'ready' &&
+        account.view &&
+        !account.pendingInvitation && (
+          <TrialNotice
+            view={account.view}
+            onBilling={(id) => void openSettings('billing', { id })}
+          />
+        )}
       <header
         aria-label="Window toolbar"
         className="drag col-span-full flex h-[52px] items-center gap-2 border-b border-line bg-surface pr-[calc(14px+var(--bar-right))] pl-[var(--bar-left)] select-none"

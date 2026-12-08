@@ -1,7 +1,11 @@
 // Controlled renderer fixture: no provider login, network or payment execution.
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
-import { AccountProvider } from '../../src/renderer/features/accounts/AccountProvider';
+import {
+  AccountProvider,
+  useAccount,
+} from '../../src/renderer/features/accounts/AccountProvider';
+import { TrialNotice } from '../../src/renderer/features/accounts/TrialNotice';
 import { SettingsView } from '../../src/renderer/features/settings/SettingsView';
 import {
   OrganizationSwitcher,
@@ -18,6 +22,7 @@ const image = (color) => {
   context.fillRect(0, 0, 8, 8);
   return canvas.toDataURL('image/jpeg');
 };
+const trialExpiry = new Date(Date.now() + 12 * 3600000).toISOString();
 const org = {
   id: 'org',
   name: 'Acme',
@@ -83,7 +88,13 @@ window.supahelp = {
     });
   },
 };
-function Fixture() {
+function TrialFixture({ onBilling }) {
+  const { snapshot } = useAccount();
+  return (
+    snapshot.view && <TrialNotice view={snapshot.view} onBilling={onBilling} />
+  );
+}
+function Fixture({ trialNotice }) {
   const [page, setPage] = useState('billing');
   return (
     <AccountProvider>
@@ -99,6 +110,13 @@ function Fixture() {
             onContextChange={async () => true}
           />
         </header>
+        {trialNotice && (
+          <TrialFixture
+            onBilling={(id) => {
+              billingTarget = id;
+            }}
+          />
+        )}
         <SettingsView page={page} onPage={setPage} />
       </div>
     </AccountProvider>
@@ -110,12 +128,12 @@ window.billingTest = {
     calls = [];
     reads = 0;
     billingTarget = undefined;
+    const member = mode === 'member' || mode === 'trial-member';
     snapshot = {
       revision: 1,
       context: {
         generation: ++generation,
-        accountId:
-          mode === 'signed-out' ? null : mode === 'member' ? 'member' : 'owner',
+        accountId: mode === 'signed-out' ? null : member ? 'member' : 'owner',
         context: { kind: 'personal' },
       },
       status: mode === 'signed-out' ? 'signed-out' : 'ready',
@@ -124,11 +142,8 @@ window.billingTest = {
           ? null
           : {
               account: {
-                id: mode === 'member' ? 'member' : 'owner',
-                email:
-                  mode === 'member'
-                    ? 'member@example.test'
-                    : 'owner@example.test',
+                id: member ? 'member' : 'owner',
+                email: member ? 'member@example.test' : 'owner@example.test',
               },
               organizations: mode === 'no-org' ? [] : [{ ...org }],
               workspaces:
@@ -160,6 +175,16 @@ window.billingTest = {
     };
     if (mode === 'expired')
       snapshot.view.organizations[0].expiresAt = '2020-01-01T00:00:00Z';
+    if (mode.startsWith('trial-')) {
+      const trial = snapshot.view.organizations[0];
+      trial.expiresAt = trialExpiry;
+      if (mode === 'trial-ended') trial.access = 'read-only';
+      if (mode === 'trial-member') {
+        trial.expiresAt = '2026-12-01T00:00:00Z';
+        trial.access = 'read-only';
+      }
+      if (mode === 'trial-renewing') trial.trialWillRenew = true;
+    }
     if (mode === 'icon-switcher') {
       snapshot.view.organizations[0].icon = image('red');
       snapshot.view.organizations.push(
@@ -179,7 +204,9 @@ window.billingTest = {
       reviewRequired: false,
       pendingAction: false,
     };
-    root.render(<Fixture key={++key} />);
+    root.render(
+      <Fixture key={++key} trialNotice={mode.startsWith('trial-')} />,
+    );
   },
   confirm(status = 'trialing', capacity = 5) {
     billing = { ...billing, hasSubscription: true, status, capacity };
