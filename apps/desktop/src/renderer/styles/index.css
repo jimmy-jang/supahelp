@@ -136,6 +136,11 @@ body,
   margin: 0;
 }
 
+/* Keep pane transitions inside the window while each pane scrolls independently. */
+#root {
+  overflow: clip;
+}
+
 body {
   background: var(--canvas);
   color: var(--ink);

@@ -332,7 +332,8 @@ export function Thread({
 
   return (
     <>
-      <div ref={transcript} className="min-h-0 flex-1 overflow-y-auto">
+      {/* Keep absolutely positioned screen-reader labels inside the scroll area. */}
+      <div ref={transcript} className="relative min-h-0 flex-1 overflow-y-auto">
         <div className={`${col} flex flex-col gap-4 py-6`}>
           {replyControls?.(-1, drafts)}
           {messages.map((m, i) => (
