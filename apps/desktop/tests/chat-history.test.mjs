@@ -236,11 +236,25 @@ test('response cards keep their reply when later turns write more cards and the 
               parameters: { body: 'Draft' },
               version: 1,
             },
+            investigation: {
+              goal: 'Find the customer record',
+              requestType: 'access',
+              steps: [{ text: 'Check the account', status: 'pending' }],
+            },
           });
           chats.offerResolutionReview(id, { id: 'resolution', version: 1 });
           chats.offerPlaybookAction(id, {
             requestId: 'playbook',
             kind: 'saved',
+          });
+        }
+        if (userText === 'Repeat read') {
+          const { investigation } = chats.chatWork(id);
+          chats.chatWork(id, {
+            investigation: {
+              ...investigation,
+              steps: [{ text: 'Check the account', status: 'done' }],
+            },
           });
         }
         yield { type: 'text', text: userText };
@@ -265,6 +279,8 @@ test('response cards keep their reply when later turns write more cards and the 
     [5, 1],
   );
   assert.equal(chat.connectorDraft.replyIndex, 1);
+  assert.equal(chat.investigation.replyIndex, 1);
+  assert.equal(chat.investigation.steps[0].status, 'done');
   assert.equal(chat.playbookAction.replyIndex, 1);
   assert.equal(chat.resolutionReview.replyIndex, 1);
   assert.equal(chat.resolutionReview.dismissed, true);
@@ -312,5 +328,57 @@ test('legacy evidence gets a fixed position when newer messages are added', asyn
   const chat = chats.snapshot().chats[0];
   assert.equal(chat.messages.length, 4);
   assert.equal(chat.connectorChecks[0].replyIndex, 1);
+  await chats.close();
+});
+
+test('an existing Auto run plan goes back to the run and a new plan gets its own reply', async () => {
+  const investigation = {
+    requestType: 'billing',
+    goal: 'Check charges',
+    steps: [],
+  };
+  const store = {
+    list: () => [
+      {
+        version: 1,
+        chat: {
+          id: 'run',
+          title: 'Saved Auto run',
+          status: 'idle',
+          autoRun: true,
+          investigation,
+          messages: [
+            { role: 'user', text: 'Run prompt' },
+            { role: 'assistant', text: 'Auto run result' },
+            { role: 'user', text: 'What is the issue at a high level?' },
+            { role: 'assistant', text: 'A short summary of the issue.' },
+          ],
+        },
+      },
+    ],
+    put() {},
+  };
+  const chats = new ChatService(
+    {
+      open: () => ({
+        async *reply() {
+          chats.chatWork('run', {
+            investigation: {
+              ...investigation,
+              goal: 'Check this month’s invoice',
+            },
+          });
+          yield { type: 'text', text: 'A new investigation' };
+        },
+        close() {},
+      }),
+    },
+    () => {},
+    store,
+  );
+  assert.equal(chats.snapshot().chats[0].investigation.replyIndex, 1);
+  chats.send({ chatId: 'run', text: 'Investigate this month’s invoice' });
+  await settled(chats, 'run');
+  assert.equal(chats.snapshot().chats[0].investigation.replyIndex, 5);
   await chats.close();
 });

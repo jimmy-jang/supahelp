@@ -111,7 +111,7 @@ export type InvestigationStep = {
   status: 'pending' | 'active' | 'done' | 'skipped';
   note?: string;
 };
-export type Investigation = {
+export type Investigation = ReplyAnchor & {
   requestType: RequestType;
   goal: string;
   steps: InvestigationStep[];

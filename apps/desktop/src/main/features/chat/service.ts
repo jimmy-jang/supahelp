@@ -208,7 +208,14 @@ export class ChatService {
       delete chat.step;
       delete chat.toolServers;
       delete chat.fileApproval;
-      // Older records have no turn metadata. Freeze them at the last saved
+      // Older Auto run plans belong to the run at the start of the chat.
+      // For other legacy plans, the last saved reply is the only known position.
+      if (chat.investigation && chat.investigation.replyIndex === undefined) {
+        chat.investigation.replyIndex = chat.autoRun
+          ? chat.messages.findIndex((m) => m.role === 'assistant')
+          : chat.messages.findLastIndex((m) => m.role === 'assistant');
+      }
+      // Older response cards have no turn metadata. Freeze them at the last saved
       // reply so subsequent messages cannot move them again.
       const replyIndex = chat.messages.findLastIndex(
         (m) => m.role === 'assistant',
@@ -878,9 +885,16 @@ export class ChatService {
         ticketRead,
         connectorCheck,
         connectorChecks,
+        investigation,
         ...otherWork
       } = update;
       Object.assign(chat, otherWork);
+      if (investigation) {
+        chat.investigation = {
+          ...investigation,
+          replyIndex: investigation.replyIndex ?? replyIndex,
+        };
+      }
       if (connectorChecks) {
         const newest = connectorChecks[0];
         if (newest) {
