@@ -234,14 +234,20 @@ export function usePreviewConversations() {
     ]);
   };
 
-  // Undo reverts that one entry, or says why it can't.
-  const undo = (threadId: string, index: number) => {
+  // Reverse a single preview change if the entry still matches.
+  const reverseChange = (threadId: string, index: number) => {
     const all = [...chats, ...cases];
     const msg = all.find((t) => t.id === threadId)?.messages[index];
-    if (msg?.kind !== 'case-updated' || msg.note) return;
+    if (msg?.kind !== 'case-updated') return;
     const c = cases.find((x) => x.id === msg.caseId);
     if (!c) return;
-    const result = undoChange(c.doc, msg.change);
+    const { change, undone } = msg;
+    const result = undoChange(
+      c.doc,
+      undone
+        ? { ...change, before: change.after, after: change.before }
+        : change,
+    );
     if ('doc' in result)
       updateCase(c.id, (x) => ({
         ...x,
@@ -251,7 +257,7 @@ export function usePreviewConversations() {
           log: [
             {
               time: now(),
-              text: `Jimmy · ${sectionTitle(msg.section)}: undid “${msg.what}”`,
+              text: `Jimmy · ${sectionTitle(msg.section)}: ${undone ? 'redid' : 'undid'} “${msg.what}”`,
             },
             ...x.doc.log,
           ],
@@ -260,7 +266,9 @@ export function usePreviewConversations() {
     updateThread(threadId, (ms) =>
       ms.map((m, i) =>
         i === index && m.kind === 'case-updated'
-          ? { ...m, note: 'doc' in result ? 'Undone' : result.error }
+          ? 'doc' in result
+            ? { ...m, undone: !undone, note: undefined }
+            : { ...m, note: result.error }
           : m,
       ),
     );
@@ -470,7 +478,7 @@ export function usePreviewConversations() {
     createCase,
     keepChat,
     approve,
-    undo,
+    reverseChange,
     attach,
     detach,
     bringIn,

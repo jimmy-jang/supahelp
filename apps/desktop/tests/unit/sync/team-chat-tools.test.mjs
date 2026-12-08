@@ -83,6 +83,7 @@ test('Team chat customer and question tools use the attached case and preserve t
     assertContext: (stamp) => assert.deepEqual(stamp, context),
     guard: () => ({ accountId, enrollment: 'test' }),
     cases: () => [record],
+    outbox: () => [],
     caseRecord: (id) => (id === record.id ? record : undefined),
     sync: async () => {},
     onlineFor: (_context, fn) =>

@@ -8,5 +8,6 @@ export type LinearRecord = {
   client?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
   redirect?: string;
+  draftBinding?: string;
   actions: LinearAction[];
 };

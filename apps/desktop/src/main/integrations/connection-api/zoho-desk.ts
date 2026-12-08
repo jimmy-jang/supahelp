@@ -1,5 +1,6 @@
 import { type AuthEndpoints, type CatalogRecord } from '../connection-oauth.ts';
 import {
+  asQuery,
   id,
   operation,
   query,
@@ -27,7 +28,7 @@ export function configureZohoDesk(record: CatalogRecord) {
     token: `https://accounts.${host}/oauth/v2/token`,
     scopes: scope(
       record,
-      'Desk.tickets.READ,Desk.contacts.READ,Desk.basic.READ',
+      'Desk.tickets.READ,Desk.contacts.READ,Desk.basic.READ,Desk.search.READ',
       'Desk.tickets.UPDATE,Desk.tickets.CREATE',
     ),
     extra: { access_type: 'offline', prompt: 'consent' },
@@ -42,6 +43,55 @@ export function configureZohoDesk(record: CatalogRecord) {
       '/tickets/search',
       query,
       { query: (a) => ({ subject: String(a.query) }) },
+    ),
+    operation(
+      'find_ticket_by_number',
+      'Find a Zoho Desk ticket by its displayed ticket number.',
+      'GET',
+      '/tickets/search',
+      {
+        ticketNumber: { type: 'string', pattern: '^[0-9]{1,32}$' },
+      },
+      { query: asQuery },
+    ),
+    operation(
+      'find_customer_tickets',
+      'Find Zoho Desk tickets by customer email or contact ID. Use from to continue.',
+      'GET',
+      '/tickets/search',
+      {},
+      {
+        inputSchema: {
+          type: 'object',
+          properties: {
+            email: { type: 'string', format: 'email' },
+            contactId: { type: 'string', pattern: '^[0-9]{1,32}$' },
+            from: { type: 'integer', minimum: 0, maximum: 4999 },
+          },
+          oneOf: [{ required: ['email'] }, { required: ['contactId'] }],
+          additionalProperties: false,
+        },
+        query: (a) => ({ ...asQuery(a), limit: '50' }),
+      },
+    ),
+    operation(
+      'find_contacts_by_last_name',
+      'Find Zoho Desk contacts by last name. Use the returned contact ID to find their tickets. Use from to continue.',
+      'GET',
+      '/contacts/search',
+      {},
+      {
+        inputSchema: {
+          type: 'object',
+          properties: {
+            lastName: string,
+            from: { type: 'integer', minimum: 0, maximum: 4999 },
+          },
+          required: ['lastName'],
+          additionalProperties: false,
+        },
+        query: (a) => ({ ...asQuery(a), limit: '50' }),
+      },
     ),
     operation('get_ticket', 'Read a ticket', 'GET', '/tickets/{id}', id),
     operation(

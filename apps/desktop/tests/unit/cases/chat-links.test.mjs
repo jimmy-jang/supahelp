@@ -45,7 +45,7 @@ function team() {
       if (!c) throw Error('unknown-case');
       return c;
     },
-    sync: { cases: () => records, guard() {} },
+    sync: { cases: () => records, outbox: () => [], guard() {} },
   };
   const links = new Map();
   cases.teamChats = {

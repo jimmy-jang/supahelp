@@ -75,8 +75,15 @@ export type ChatMessage =
   | { role: 'user'; text: string; question?: string; auto?: true }
   | { role: 'assistant'; text: string }
   | (CaseUpdate & { role: 'case'; note?: string });
+/** Index of the originating assistant message in the append-only chat log. */
+export type ReplyAnchor = { replyIndex?: number };
+export type ConnectorCheck = ReplyAnchor & {
+  connector: string;
+  tool: string;
+  checkedAt: string;
+};
 /** A project file change the model is waiting for the user to approve. */
-export type FileApproval = {
+export type FileApproval = ReplyAnchor & {
   requestId: string;
   tool: 'Edit' | 'Write';
   /** Relative to the selected project folder. */
@@ -86,12 +93,12 @@ export type FileApproval = {
   /** Edit: the replacement. Write: the new file contents. Truncated for display. */
   after: string;
 };
-export type ZendeskEvidence = {
+export type ZendeskEvidence = ReplyAnchor & {
   site: string;
   ticketId: number;
   checkedAt: string;
 };
-export type ConnectorDraft = {
+export type ConnectorDraft = ReplyAnchor & {
   connection: string;
   destination: string;
   binding: string;
@@ -113,6 +120,7 @@ export type EvidenceRead = {
   id: string;
   connector: string;
   tool: string;
+  binding?: string;
   record?: string;
   ids?: string[];
   summary: string;
@@ -124,25 +132,29 @@ export type Conversation = {
   decision?: Decision;
   connectorDraft?: ConnectorDraft;
   evidence?: ZendeskEvidence[];
-  connectorChecks?: { connector: string; tool: string; checkedAt: string }[];
-  clarification?: {
+  connectorChecks?: ConnectorCheck[];
+  clarification?: ReplyAnchor & {
     id: string;
     question: string;
     options: string[];
     details?: string[];
     kind?: 'record';
   };
-  customerReply?: {
+  customerReply?: ReplyAnchor & {
     site: string;
     ticketId: number;
     body: string;
     version: number;
   };
   fileApproval?: FileApproval;
-  resolutionReview?: { id: string; version: number };
+  resolutionReview?: ReplyAnchor & {
+    id: string;
+    version: number;
+    dismissed?: boolean;
+  };
   playbookIds?: string[];
   playbookFocusId?: string;
-  playbookAction?: import('./playbooks.ts').PlaybookChatAction;
+  playbookAction?: ReplyAnchor & import('./playbooks.ts').PlaybookChatAction;
   /** Team workspaces: the shared case this local chat works on. */
   teamCaseId?: string;
   /** Set on the one chat that belongs to this Playbook. */
@@ -155,6 +167,8 @@ export type Conversation = {
   status: 'idle' | 'running' | 'stopping';
   /** The connected tool the running reply is calling now; cleared when text arrives or the turn ends. */
   step?: { server: string; tool: string };
+  /** Distinct tool servers called during the active reply, in order of first use. */
+  toolServers?: string[];
   model: string;
   options?: ChatOptions;
   error?: string;
@@ -421,8 +435,12 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
     editConnectorDraft(input: {
       chatId: string;
       version: number;
-      body: string;
+      changes: Record<string, string>;
     }): Promise<Reply<void>>;
+    getConnectorDraftTeams(input: {
+      chatId: string;
+      version: number;
+    }): Promise<Reply<import('./connector-draft').ConnectorDraftTeam[]>>;
     reviewConnectorDraft(input: {
       chatId: string;
       version: number;
@@ -509,6 +527,11 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
       context: ContextStamp;
     }): Promise<Reply<string>>;
     undoCaseChange(input: {
+      caseId: string;
+      changeId: string;
+      context: ContextStamp;
+    }): Promise<Reply<void>>;
+    redoCaseChange(input: {
       caseId: string;
       changeId: string;
       context: ContextStamp;

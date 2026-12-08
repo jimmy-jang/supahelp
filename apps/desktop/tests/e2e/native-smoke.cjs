@@ -1026,7 +1026,14 @@ app.whenReady().then(async () => {
       { length: 80 },
       (_, i) => `Conversation history line ${i + 1}`,
     ).join('\n');
-    const publishHistory = (revision, title, text, status = 'idle', step) =>
+    const publishHistory = (
+      revision,
+      title,
+      text,
+      status = 'idle',
+      step,
+      toolServers,
+    ) =>
       window.webContents.send('chat:changed', {
         context: accountContext,
         revision,
@@ -1036,6 +1043,7 @@ app.whenReady().then(async () => {
             title,
             status,
             step,
+            toolServers,
             model: 'gpt-test',
             options: submitted.options,
             messages: [
@@ -1099,7 +1107,26 @@ app.whenReady().then(async () => {
       evaluate(`document.body.textContent.includes('Reading the case…')`),
     );
     assert.deepEqual(await replyStatuses(), ['Reading the case…']);
-    publishHistory(107, 'Renamed GPT reply test', partialReply, 'stopping');
+    publishHistory(
+      107,
+      'Renamed GPT reply test',
+      partialReply,
+      'running',
+      { server: 'linear', tool: 'get_issue' },
+      ['zendesk', 'linear'],
+    );
+    await waitFor(
+      async () => (await replyStatuses())[0] === 'Linear · Get Issue…',
+    );
+    assert.deepEqual(
+      await evaluate(`[...document.querySelectorAll('p.select-text [role="status"] [role="img"]')]
+        .map(el => [el.getAttribute('aria-label'), !!el.querySelector('img')])`),
+      [
+        ['Zendesk', true],
+        ['Linear', true],
+      ],
+    );
+    publishHistory(108, 'Renamed GPT reply test', partialReply, 'stopping');
     await waitFor(() =>
       evaluate(`document.body.textContent.includes('Stopping…')`),
     );
@@ -1110,7 +1137,7 @@ app.whenReady().then(async () => {
       await new Promise(requestAnimationFrame);
     })()`);
     publishHistory(
-      108,
+      109,
       'Renamed GPT reply test',
       `${partialReply}\nThe reply is complete`,
     );

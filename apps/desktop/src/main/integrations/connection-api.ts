@@ -23,6 +23,8 @@ import type { ConnectionProvider } from './connection-providers.ts';
 import { oauthApp } from './oauth-apps.ts';
 import type { OAuthBroker } from './oauth-broker.ts';
 
+export class DraftTargetError extends Error {}
+
 export class ApiConnection {
   private provider: ConnectionProvider;
   private record: CatalogRecord;
@@ -412,6 +414,165 @@ export class ApiConnection {
     );
   }
 
+  private async findSlackChannel(
+    path: string,
+    name: string,
+    signal?: AbortSignal,
+  ) {
+    const channels: { id: string; name: string }[] = [];
+    const unavailable: string[] = [];
+    const lookup = AbortSignal.any([
+      ...(signal ? [signal] : []),
+      AbortSignal.timeout(25000),
+    ]);
+    for (const id of this.record.values.channels.split(',')) {
+      try {
+        lookup.throwIfAborted();
+        const result = (await this.request(
+          'GET',
+          `${path}?${new URLSearchParams({ channel: id })}`,
+          undefined,
+          lookup,
+        )) as { channel?: { id?: unknown; name?: unknown } };
+        const channel = result.channel;
+        if (
+          channel?.id !== id ||
+          typeof channel.name !== 'string' ||
+          !channel.name
+        )
+          unavailable.push(id);
+        else if (channel.name === name)
+          channels.push({ id, name: channel.name });
+      } catch {
+        signal?.throwIfAborted();
+        unavailable.push(id);
+      }
+    }
+    signal?.throwIfAborted();
+    return { channels, unavailable };
+  }
+
+  async draftTarget(
+    operation: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+    preparing = true,
+  ): Promise<string | undefined> {
+    if (this.provider.id === 'teams' && operation === 'post_message') {
+      const channelId = this.record.values.channelId;
+      const requested =
+        typeof args.channel === 'string' ? args.channel.trim() : '';
+      if (!requested)
+        throw new DraftTargetError(
+          'Specify the Teams channel name or its configured ID before reviewing this post.',
+        );
+      let info: { id?: string; displayName?: string } | undefined;
+      try {
+        const path = this.operations.find(
+          (tool) => tool.name === 'channel_info',
+        )!.path;
+        info = (await this.request(
+          'GET',
+          path,
+          undefined,
+          signal,
+        )) as typeof info;
+      } catch {
+        signal?.throwIfAborted();
+        if (requested === channelId) return channelId;
+        throw new DraftTargetError(
+          'Teams could not confirm the channel name. Reconnect Teams to grant channel-name access or supply the configured channel ID.',
+        );
+      }
+      if (
+        info?.id !== channelId ||
+        (requested !== channelId &&
+          requested.replace(/^#/, '').toLowerCase() !==
+            info.displayName?.toLowerCase())
+      )
+        throw new DraftTargetError(
+          'The requested Teams channel does not match the channel configured in Settings.',
+        );
+      return typeof info.displayName === 'string'
+        ? info.displayName
+        : channelId;
+    }
+    if (
+      this.provider.id === 'google-drive' &&
+      operation === 'replace_google_doc_text'
+    ) {
+      if (typeof args.id !== 'string' || !/^[\w-]{1,256}$/.test(args.id))
+        throw new DraftTargetError(
+          'Use the Google Doc ID returned by Drive search.',
+        );
+      let file:
+        | {
+            id?: string;
+            name?: string;
+            mimeType?: string;
+            isAppAuthorized?: boolean;
+            capabilities?: { canEdit?: boolean; canModifyContent?: boolean };
+          }
+        | undefined;
+      try {
+        file = (await this.request(
+          'GET',
+          `/drive/v3/files/${args.id}?fields=id,name,mimeType,isAppAuthorized,capabilities(canEdit,canModifyContent)`,
+          undefined,
+          signal,
+        )) as typeof file;
+      } catch {
+        signal?.throwIfAborted();
+        throw new DraftTargetError(
+          'Drive could not verify this document. Check that the file is available to the connected account.',
+        );
+      }
+      if (
+        file?.id !== args.id ||
+        file.mimeType !== 'application/vnd.google-apps.document'
+      )
+        throw new DraftTargetError(
+          'The selected Drive file must be a Google Doc.',
+        );
+      if (
+        file.isAppAuthorized !== true ||
+        file.capabilities?.canEdit !== true ||
+        file.capabilities.canModifyContent !== true
+      )
+        throw new DraftTargetError(
+          'Supahelp cannot edit this Google Doc. Choose a document created or opened with Supahelp and check that your account can edit it.',
+        );
+      return typeof file.name === 'string' ? file.name : undefined;
+    }
+    if (
+      preparing &&
+      this.provider.id === 'slack' &&
+      operation === 'post_message'
+    ) {
+      const id = args.channel;
+      if (
+        typeof id !== 'string' ||
+        !this.record.values.channels.split(',').includes(id)
+      )
+        throw new DraftTargetError(
+          'Select a channel configured for this Slack connection.',
+        );
+      try {
+        const data = (await this.request(
+          'GET',
+          `/conversations.info?${new URLSearchParams({ channel: id })}`,
+          undefined,
+          signal,
+        )) as { channel?: { id?: string; name?: string } };
+        if (data.channel?.id === id && typeof data.channel.name === 'string')
+          return '#' + data.channel.name;
+      } catch {
+        signal?.throwIfAborted();
+      }
+      return id;
+    }
+  }
+
   async callTool(
     name: string,
     args: Record<string, unknown>,
@@ -419,6 +580,23 @@ export class ApiConnection {
   ) {
     const op = this.operations.find((item) => item.name === name);
     if (!op) throw Error('Tool unavailable.');
+    if (this.provider.id === 'slack' && name === 'find_channel') {
+      const channelName =
+        typeof args.name === 'string'
+          ? args.name.trim().replace(/^#/, '').toLowerCase()
+          : '';
+      if (!channelName) throw Error('Enter a Slack channel name.');
+      const match = await this.findSlackChannel(op.path, channelName, signal);
+      return {
+        content: [{ type: 'text' as const, text: JSON.stringify(match) }],
+      };
+    }
+    if (
+      (this.provider.id === 'teams' && name === 'post_message') ||
+      (this.provider.id === 'google-drive' &&
+        name === 'replace_google_doc_text')
+    )
+      await this.draftTarget(name, args, signal, false);
     if (this.provider.id === 'helpscout' && name === 'reply_to_customer') {
       const conversation = (await this.request(
         'GET',

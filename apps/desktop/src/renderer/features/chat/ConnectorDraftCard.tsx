@@ -1,6 +1,10 @@
-import { connectorDraftTextField } from '../../../contracts/connector-draft';
+import {
+  CONNECTOR_DRAFT_TEXT_LIMIT,
+  connectorDraftEditableFields,
+  type ConnectorDraftTeam,
+} from '../../../contracts/connector-draft';
 import { useLinear } from '../settings/useLinear';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ConnectorDraft } from '../../../contracts/chat';
 import { Button } from '../../components/Button';
 import { DecisionCard } from '../../components/DecisionCard';
@@ -11,11 +15,13 @@ import { useConnections } from '../settings/useConnections';
 export function ConnectorDraftCard({
   chatId,
   draft,
+  reviewError,
   busy,
   onConnections,
 }: {
   chatId: string;
   draft: ConnectorDraft;
+  reviewError?: string;
   busy: boolean;
   onConnections(): void;
 }) {
@@ -32,16 +38,48 @@ export function ConnectorDraftCard({
     );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const [edit, setEdit] = useState<{ body: string; version: number }>();
-  const field = connectorDraftTextField(draft.parameters);
+  const [edit, setEdit] = useState<{
+    values: Record<string, string>;
+    version: number;
+  }>();
+  const [teams, setTeams] = useState<ConnectorDraftTeam[]>([]);
+  const { body, title, team } = connectorDraftEditableFields(draft);
+  const fields = [title, body, team].filter((key) => key !== undefined);
+  const editVersion = edit?.version;
+  const changes = Object.fromEntries(
+    Object.entries(edit?.values ?? {}).filter(
+      ([key, value]) => value !== draft.parameters[key],
+    ),
+  );
+  const canSave =
+    Object.entries(changes).length > 0 &&
+    Object.entries(changes).every(
+      ([key, value]) => value.trim() || (key === body && key === 'description'),
+    );
+
+  useEffect(() => {
+    if (editVersion === undefined || !team || !canReview) return;
+    let active = true;
+    void window.supahelp
+      .getConnectorDraftTeams({ chatId, version: editVersion })
+      .then((reply) => {
+        if (active && reply.ok) setTeams(reply.value);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [chatId, editVersion, team, canReview]);
+
   const save = async () => {
-    if (edit === undefined || pending) return;
+    if (!edit || busy || pending || !canSave) return;
     setPending(true);
     setError('');
     try {
       const result = await window.supahelp.editConnectorDraft({
         chatId,
-        ...edit,
+        version: edit.version,
+        changes,
       });
       if (result.ok) setEdit(undefined);
       else setError(result.error);
@@ -57,18 +95,21 @@ export function ConnectorDraftCard({
       context={draft.destination}
       status="Draft"
       busy={pending}
-      error={error}
+      error={error || reviewError}
       actions={
         edit === undefined ? (
           <>
-            {field && (
+            {fields.length > 0 && (
               <Button
                 kind="secondary"
                 disabled={busy || pending}
                 onClick={() => {
                   setError('');
+                  setTeams([]);
                   setEdit({
-                    body: String(draft.parameters[field]),
+                    values: Object.fromEntries(
+                      fields.map((key) => [key, String(draft.parameters[key])]),
+                    ),
                     version: draft.version,
                   });
                 }}
@@ -109,7 +150,7 @@ export function ConnectorDraftCard({
         ) : (
           <>
             <Button
-              disabled={busy || pending || !edit.body.trim()}
+              disabled={busy || pending || !canSave}
               onClick={() => void save()}
             >
               Save draft
@@ -125,17 +166,60 @@ export function ConnectorDraftCard({
         )
       }
     >
-      {edit !== undefined && (
-        <textarea
-          aria-label="Draft text"
-          rows={6}
-          className="w-full rounded-item border border-line bg-canvas p-2.5"
-          value={edit.body}
-          maxLength={12000}
-          onChange={(event) => setEdit({ ...edit, body: event.target.value })}
-        />
-      )}
-      <ActionFields fields={actionFields(draft.operation, draft.parameters)} />
+      <ActionFields
+        fields={actionFields(draft.operation, draft.parameters, edit?.values)}
+        renderEditor={({ key, label }) => {
+          if (!edit || !Object.hasOwn(edit.values, key)) return undefined;
+          const value = edit.values[key];
+          const change = (next: string) =>
+            setEdit({ ...edit, values: { ...edit.values, [key]: next } });
+          const control = {
+            'aria-label': label,
+            value,
+            disabled: busy || pending,
+            className:
+              'w-full rounded-item border border-line bg-canvas px-2.5 py-1.5 focus-visible:outline-2 focus-visible:outline-busy',
+          };
+          if (key === team) {
+            if (!canReview || !teams.length) return undefined;
+            const original = String(draft.parameters[key]);
+            return (
+              <select
+                {...control}
+                onChange={(event) => change(event.target.value)}
+              >
+                {!teams.some((option) => option.value === original) && (
+                  <option value={original}>{original || 'Current team'}</option>
+                )}
+                {teams.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            );
+          }
+          if (key === title)
+            return (
+              <input
+                {...control}
+                type="text"
+                autoFocus
+                maxLength={CONNECTOR_DRAFT_TEXT_LIMIT}
+                onChange={(event) => change(event.target.value)}
+              />
+            );
+          return (
+            <textarea
+              {...control}
+              rows={6}
+              autoFocus={!title}
+              maxLength={CONNECTOR_DRAFT_TEXT_LIMIT}
+              onChange={(event) => change(event.target.value)}
+            />
+          );
+        }}
+      />
     </DecisionCard>
   );
 }

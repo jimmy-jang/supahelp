@@ -1,11 +1,5 @@
 import { type AuthEndpoints, type CatalogRecord } from '../connection-oauth.ts';
-import {
-  asQuery,
-  id,
-  operation,
-  string,
-  type Operation,
-} from './operations.ts';
+import { id, operation, string, type Operation } from './operations.ts';
 
 export function configureStripe(record: CatalogRecord) {
   const v = record.values;
@@ -57,25 +51,70 @@ export function configureStripe(record: CatalogRecord) {
         },
       },
     );
-  const operations: Operation[] = [
+  const list = (
+    name: string,
+    description: string,
+    path: string,
+    required: Record<string, object>,
+    parameters: (a: Record<string, unknown>) => Record<string, string>,
+    optional: Record<string, object> = {},
+  ) =>
     operation(
-      'find_customer',
-      'Find customers by exact email',
+      name,
+      description + ' If has_more is true, pass the last ID as starting_after.',
       'GET',
+      path,
+      {},
+      {
+        inputSchema: {
+          type: 'object',
+          properties: { ...required, ...optional, starting_after: string },
+          required: Object.keys(required),
+          additionalProperties: false,
+        },
+        query: (a) => ({
+          ...parameters(a),
+          limit: '50',
+          ...(a.starting_after
+            ? { starting_after: String(a.starting_after) }
+            : {}),
+        }),
+      },
+    );
+  const operations: Operation[] = [
+    list(
+      'find_customer',
+      'Find customers by exact email.',
       '/customers',
       { email: string },
-      { query: asQuery },
+      (a) => ({ email: String(a.email) }),
+    ),
+    operation(
+      'search_customers_by_name',
+      'Find Stripe customers by name. Pass next_page as page to continue. Confirm the customer before drafting a change.',
+      'GET',
+      '/customers/search',
+      {},
+      {
+        inputSchema: {
+          type: 'object',
+          properties: { name: string, page: string },
+          required: ['name'],
+          additionalProperties: false,
+        },
+        query: (a) => ({
+          query: 'name:' + JSON.stringify(a.name),
+          ...(a.page ? { page: String(a.page) } : {}),
+        }),
+      },
     ),
     operation('get_customer', 'Read a customer', 'GET', '/customers/{id}', id),
-    operation(
+    list(
       'list_charges',
-      'Read customer charges',
-      'GET',
+      'Read customer charges.',
       '/charges',
       customer,
-      {
-        query: (a) => ({ customer: String(a.customer_id), limit: '50' }),
-      },
+      (a) => ({ customer: String(a.customer_id) }),
     ),
     operation(
       'get_charge',
@@ -84,25 +123,19 @@ export function configureStripe(record: CatalogRecord) {
       '/charges/{id}',
       id,
     ),
-    operation(
+    list(
       'list_invoices',
-      'Read customer invoices',
-      'GET',
+      'Read customer invoices.',
       '/invoices',
       customer,
-      {
-        query: (a) => ({ customer: String(a.customer_id), limit: '50' }),
-      },
+      (a) => ({ customer: String(a.customer_id) }),
     ),
-    operation(
+    list(
       'list_subscriptions',
-      'Read customer subscriptions',
-      'GET',
+      'Read customer subscriptions, including inactive subscriptions.',
       '/subscriptions',
       customer,
-      {
-        query: (a) => ({ customer: String(a.customer_id), limit: '50' }),
-      },
+      (a) => ({ customer: String(a.customer_id), status: 'all' }),
     ),
     operation(
       'get_subscription',
@@ -110,6 +143,45 @@ export function configureStripe(record: CatalogRecord) {
       'GET',
       '/subscriptions/{id}',
       id,
+    ),
+    operation(
+      'find_products',
+      'Find active Stripe products by name. Pass next_page as page to continue, then use list_prices for the selected product.',
+      'GET',
+      '/products/search',
+      {},
+      {
+        inputSchema: {
+          type: 'object',
+          properties: { name: string, page: string },
+          required: ['name'],
+          additionalProperties: false,
+        },
+        query: (a) => ({
+          query: 'active:"true" AND name:' + JSON.stringify(a.name),
+          ...(a.page ? { page: String(a.page) } : {}),
+        }),
+      },
+    ),
+    list(
+      'list_products',
+      'List active Stripe products when product search is unavailable or still indexing recent changes.',
+      '/products',
+      {},
+      () => ({ active: 'true' }),
+    ),
+    list(
+      'list_prices',
+      'List active recurring prices for a product or exact lookup key. Confirm the currency and billing interval when several prices match.',
+      '/prices',
+      {},
+      (a) => ({
+        active: 'true',
+        type: 'recurring',
+        ...(a.product_id ? { product: String(a.product_id) } : {}),
+        ...(a.lookup_key ? { 'lookup_keys[0]': String(a.lookup_key) } : {}),
+      }),
+      { product_id: string, lookup_key: string },
     ),
     operation('get_price', 'Read a plan price', 'GET', '/prices/{id}', id),
     operation('list_disputes', 'Read disputes', 'GET', '/disputes'),

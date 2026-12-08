@@ -2,6 +2,7 @@
 // plain-language labels and values for the approval/receipt card.
 
 export type ActionField = {
+  key: string;
   label: string;
   text?: string;
   long?: boolean;
@@ -53,34 +54,40 @@ function field(
   key: string,
   value: unknown,
   depth: number,
+  showEmpty = false,
 ): ActionField | undefined {
   const label = fieldLabel(tool, key);
-  if (value == null || value === '') return undefined;
+  if (value == null || (value === '' && !showEmpty)) return undefined;
   if (isPlain(value)) {
     const text = plain(value);
     const mailBody =
       key === 'body' &&
       ['send_mail', 'reply_to_mail', 'send_message'].includes(tool);
     return {
+      key,
       label,
       text,
       long: mailBody || text.includes('\n') || text.length > 80,
     };
   }
   if (Array.isArray(value) && value.every(isPlain))
-    return { label, items: value.map(plain) };
+    return { key, label, items: value.map(plain) };
   if (depth >= MAX_DEPTH)
-    return { label, text: JSON.stringify(value), long: true };
+    return { key, label, text: JSON.stringify(value), long: true };
   const entries = Array.isArray(value)
     ? value.map((v, i) => [String(i + 1), v] as const)
     : Object.entries(value as Record<string, unknown>);
   const fields = entries.flatMap(
     ([k, v]) => field(tool, k, v, depth + 1) ?? [],
   );
-  return fields.length ? { label, fields } : undefined;
+  return fields.length ? { key, label, fields } : undefined;
 }
 
-export const actionFields = (tool: string, args: Record<string, unknown>) => {
+export const actionFields = (
+  tool: string,
+  args: Record<string, unknown>,
+  editable?: Record<string, string>,
+) => {
   let entries = Object.entries(args);
   if (tool === 'send_mail' || tool === 'reply_to_mail') {
     const mail = { ...args, from: args.from ?? args.mailbox };
@@ -123,6 +130,7 @@ export const actionFields = (tool: string, args: Record<string, unknown>) => {
   return entries.flatMap(([key, value]) =>
     Array.isArray(value) && value.length === 0
       ? []
-      : (field(tool, key, value, 1) ?? []),
+      : (field(tool, key, value, 1, editable && Object.hasOwn(editable, key)) ??
+        []),
   );
 };

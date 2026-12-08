@@ -106,6 +106,20 @@ export function configureSalesforce(
   ];
   if (object === 'Case')
     operations.push(
+      operation(
+        'find_case_by_number',
+        'Find a Salesforce case by its exact displayed case number, including leading zeros.',
+        'GET',
+        '/query',
+        {
+          number: { type: 'string', pattern: '^[0-9]{1,32}$' },
+        },
+        {
+          query: (a) => ({
+            q: `SELECT Id,CaseNumber,Subject,Status,ContactId,AccountId FROM Case WHERE CaseNumber = '${escape(a.number)}' LIMIT 50`,
+          }),
+        },
+      ),
       operation('get_comments', 'Read case comments', 'GET', '/query', id, {
         query: (a) => {
           if (!/^[a-zA-Z0-9]{15,18}$/.test(String(a.id)))

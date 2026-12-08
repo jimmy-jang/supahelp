@@ -15,12 +15,19 @@ export function configureTeams(record: CatalogRecord) {
     token: `https://login.microsoftonline.com/${v.tenant}/oauth2/v2.0/token`,
     scopes: scope(
       record,
-      'offline_access User.Read ChannelMessage.Read.All',
+      'offline_access User.Read ChannelMessage.Read.All Channel.ReadBasic.All',
       'ChannelMessage.Send',
     ),
   };
-  const path = `/teams/${encodeURIComponent(v.teamId)}/channels/${encodeURIComponent(v.channelId)}/messages`;
+  const channelPath = `/teams/${encodeURIComponent(v.teamId)}/channels/${encodeURIComponent(v.channelId)}`;
+  const path = `${channelPath}/messages`;
   const operations: Operation[] = [
+    operation(
+      'channel_info',
+      'Get the name and ID of the one configured Teams channel. Check it before preparing a post.',
+      'GET',
+      channelPath,
+    ),
     operation(
       'read_channel',
       'Read messages in the selected Teams channel',
@@ -36,11 +43,17 @@ export function configureTeams(record: CatalogRecord) {
     ),
     operation(
       'post_message',
-      'Post the exact text to the selected channel',
+      'Post to the configured channel. Pass the channel name supplied by the user or the confirmed configured channel ID.',
       'POST',
       path,
-      { text: string },
+      { text: string, channel: string },
       {
+        inputSchema: {
+          type: 'object',
+          properties: { text: string, channel: string },
+          required: ['text'],
+          additionalProperties: false,
+        },
         body: (a) => ({ body: { contentType: 'text', content: a.text } }),
       },
     ),

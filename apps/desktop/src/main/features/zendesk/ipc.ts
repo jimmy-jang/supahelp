@@ -45,8 +45,8 @@ export function registerZendeskIpc(
       ticketId < 1
     )
       throw Error('Evidence unavailable.');
-    const record = chats.readChatEvidence(chatId, ticketId);
     const snapshot = zendesk.snapshot();
+    const record = chats.readChatEvidence(chatId, ticketId, snapshot.site);
     guard?.();
     if (
       !openExternal ||
@@ -91,7 +91,13 @@ export function registerZendeskIpc(
     };
     check();
     zendesk.resumeChat(chatId);
-    const agent = await zendesk.agent(chatId, undefined, check);
+    const agent = await zendesk.agent(
+      chatId,
+      undefined,
+      check,
+      undefined,
+      () => draft.replyIndex,
+    );
     if (!agent?.tools.some((tool) => tool.name === 'reply_to_ticket'))
       throw Error('Zendesk reply access is unavailable.');
     try {

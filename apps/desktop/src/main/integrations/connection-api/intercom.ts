@@ -1,5 +1,12 @@
 import { type AuthEndpoints, type CatalogRecord } from '../connection-oauth.ts';
-import { id, operation, query, text, type Operation } from './operations.ts';
+import {
+  id,
+  operation,
+  query,
+  string,
+  text,
+  type Operation,
+} from './operations.ts';
 
 export function configureIntercom(
   record: CatalogRecord,
@@ -17,7 +24,55 @@ export function configureIntercom(
     scopes: '',
     pkce: false,
   };
+  const search = (
+    name: string,
+    description: string,
+    path: string,
+    fields: Record<string, string>,
+  ) =>
+    operation(
+      name,
+      description,
+      'POST',
+      path,
+      {},
+      {
+        annotations: { readOnlyHint: true },
+        inputSchema: {
+          type: 'object',
+          properties: {
+            ...query,
+            field: { enum: Object.keys(fields) },
+            starting_after: string,
+          },
+          required: ['query', 'field'],
+          additionalProperties: false,
+        },
+        body: (args) => ({
+          query: {
+            field: fields[String(args.field)],
+            operator: '=',
+            value: args.query,
+          },
+          ...(args.starting_after
+            ? { pagination: { starting_after: args.starting_after } }
+            : {}),
+        }),
+      },
+    );
   const operations: Operation[] = [
+    search(
+      'search_contacts',
+      'Find a contact by exact email or name. Use the contact ID to search their conversations.',
+      '/contacts/search',
+      { email: 'email', name: 'name' },
+    ),
+    search(
+      'search_contact_conversations',
+      'Find conversations for a contact ID returned by search_contacts. Use pages.next.starting_after to continue.',
+      '/conversations/search',
+      { contact: 'contact_ids' },
+    ),
     operation(
       'search_conversations',
       'Find conversations matching text',

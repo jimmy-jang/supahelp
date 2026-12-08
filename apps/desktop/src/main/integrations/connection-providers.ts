@@ -57,7 +57,7 @@ const api = (
     ['intercom', 'helpscout', 'zoho-desk', 'stripe'].includes(id) || undefined,
 });
 const jiraReads =
-  /^(getJira(Issue|IssueRemoteIssueLinks|IssueTypeMetaWithFields|ProjectIssueTypesMetadata|AllProjects|Transitions|IssueComments|CurrentUser)|listJira(IssueComments|IssueTransitions|Projects|ProjectIssueTypesMetadata)|searchJiraIssuesUsingJql|getAccessibleAtlassianResources|atlassianUserInfo)$/;
+  /^(getJira(Issue|IssueRemoteIssueLinks|IssueTypeMetaWithFields|ProjectIssueTypesMetadata|AllProjects|Transitions|IssueComments|CurrentUser)|listJira(IssueComments|IssueTransitions|Projects|ProjectIssueTypesMetadata|IssueAssignableUsers|ProjectComponents|Statuses)|lookupJiraAccountId|getJiraUser|getJiraProjectVersions|searchJiraIssuesUsingJql|getAccessibleAtlassianResources|atlassianUserInfo)$/;
 const atlassian = 'https://mcp.atlassian.com/v2/mcp?tools=all';
 const salesforceFields = [site];
 
@@ -101,7 +101,7 @@ export const connectionProviders: ConnectionProvider[] = [
       // Front rejects read/write/send as OAuth scopes (invalid_scope); the MCP feature carries those permissions.
       scopes: 'feature:mcp',
       reads:
-        /^(search_conversations|get_conversation|read_conversation|list_messages|read_message|list_comments|list_channels|list_inboxes|get_contact|search_contacts)$/,
+        /^(search_conversations|get_conversation|read_conversation|list_messages|read_message|list_drafts|list_comments|list_channels|list_inboxes|get_contact|search_contacts)$/,
       instructions:
         'Sign in with Front in your browser. Your company may need to approve or install Supahelp’s Front app once; each teammate then authorizes their own account.',
     },
@@ -129,7 +129,7 @@ export const connectionProviders: ConnectionProvider[] = [
       {
         managedOAuth: true,
         reads:
-          /^(get_user_details|search|fetch|search_crm_objects|get_crm_objects|get_properties|get_associations|list_owners|get_owner|hubspot_read|crm_search|crm_get)$/,
+          /^(get_user_details|search|fetch|search_crm_objects|get_crm_objects|get_properties|search_properties|get_associations|list_owners|search_owners|get_owner|hubspot_read|crm_search|crm_get)$/,
         instructions:
           'Sign in with HubSpot and choose your account. Available tools depend on your permissions, subscription and Supahelp’s approved connector.',
       },
@@ -312,7 +312,8 @@ export const connectionProviders: ConnectionProvider[] = [
     'https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md',
     {
       fields: [],
-      reads: /^(issue_read|search_issues|list_issues|get_me|list_issue_types)$/,
+      reads:
+        /^(issue_read|search_issues|list_issues|search_repositories|get_me|list_issue_types)$/,
       instructions:
         'Sign in with GitHub in your browser and enter the code shown here. Your organization may require app approval. The GitHub grant can include repository access; Supahelp only exposes the issue actions allowed by your access choice.',
     },
@@ -331,7 +332,7 @@ export const connectionProviders: ConnectionProvider[] = [
     'https://developers.notion.com/guides/mcp/build-mcp-client',
     {
       reads:
-        /^(notion-search|notion-fetch|notion-get-self|notion-get-page|notion-get-block|notion-get-block-children|notion-query-database)$/,
+        /^(notion-search|notion-fetch|notion-get-self|notion-get-tool-access|notion-get-users|notion-get-page|notion-get-block|notion-get-block-children|notion-query-database)$/,
     },
   ),
   mcp(

@@ -7,6 +7,7 @@ import { isTrustedSender } from '../../ipc/trusted-sender.ts';
 import type { ChatResources } from '../../platform/chat-resources';
 import { isClaudeModel } from '../../platform/claude-settings.ts';
 import { isModelSelection, isProvider } from '../../platform/model-settings.ts';
+import { ConnectionActionError } from '../connections/actions.ts';
 import type { ChatModels } from './models';
 import type { ChatService } from './service';
 import { publicChatError } from './service.ts';
@@ -187,30 +188,60 @@ export function registerChatIpc({
     sent?.(id);
     return id;
   });
-  handle('chat:edit-connector-draft', (input) => {
-    const { chatId, version, body } = (input ?? {}) as Record<string, unknown>;
-    if (
-      typeof chatId !== 'string' ||
-      !Number.isSafeInteger(version) ||
-      typeof version !== 'number' ||
-      typeof body !== 'string'
-    )
-      throw Error('invalid-message');
-    chats.editConnectorDraft(chatId, version, body);
-  });
-  handle('chat:review-connector-draft', async (input, guard) => {
+  const draftRef = (input: unknown) => {
     const { chatId, version } = (input ?? {}) as Record<string, unknown>;
     if (
       typeof chatId !== 'string' ||
-      !Number.isSafeInteger(version) ||
-      typeof version !== 'number'
+      typeof version !== 'number' ||
+      !Number.isSafeInteger(version)
     )
       throw Error('invalid-message');
-    await models.reviewConnectorDraft(
+    return { chatId, version };
+  };
+  handle('chat:edit-connector-draft', async (input, guard) => {
+    const { chatId, version } = draftRef(input);
+    const { changes } = input as { changes?: Record<string, unknown> };
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes))
+      throw Error('invalid-message');
+    const teams =
+      typeof changes.team === 'string'
+        ? await models.connectorDraftTeams(
+            chatId,
+            () => chats.readConnectorDraft(chatId, version),
+            guard,
+          )
+        : [];
+    guard();
+    chats.editConnectorDraft(
+      chatId,
+      version,
+      changes,
+      teams.map((team) => team.value),
+    );
+  });
+  handle('chat:connector-draft-teams', (input, guard) => {
+    const { chatId, version } = draftRef(input);
+    return models.connectorDraftTeams(
       chatId,
       () => chats.readConnectorDraft(chatId, version),
       guard,
     );
+  });
+  handle('chat:review-connector-draft', async (input, guard) => {
+    const { chatId, version } = draftRef(input);
+    try {
+      await models.reviewConnectorDraft(
+        chatId,
+        () => chats.readConnectorDraft(chatId, version),
+        guard,
+      );
+    } catch (error) {
+      if (
+        !(error instanceof ConnectionActionError) ||
+        error.receipt.status !== 'cancelled'
+      )
+        throw error;
+    }
   });
   // Exactly these keys, with a chat ID and a decision ID.
   const decisionInput = (input: unknown, keys: string[]) => {
@@ -282,6 +313,7 @@ export function registerChatIpc({
         () => chats.readConnectorDraft(chatId, action.draftVersion),
         guard,
         () => void record(),
+        decisionId,
       );
     } catch (error) {
       if (opened) await recorded;

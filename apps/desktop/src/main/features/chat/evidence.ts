@@ -20,14 +20,52 @@ export function recordOf(args: Record<string, unknown>): string | undefined {
       return maskCasePatterns(String(value)).slice(0, 120);
 }
 
-export function idsOf(maskedText: string): string[] {
-  return [
-    ...new Set(
-      maskedText.match(
-        /\b[a-z]{2,4}_[A-Za-z0-9]{4,}\b|\b[A-Z][A-Z0-9_]*-\d+\b/g,
-      ),
-    ),
-  ].slice(0, 50);
+const isTargetField = (key: string) =>
+  /^id$/i.test(key) ||
+  /(?:_id|[a-z]Id)$/.test(key) ||
+  ['identifier', 'channel', 'product'].includes(key);
+
+function targetId(value: unknown) {
+  const id =
+    typeof value === 'number' && Number.isSafeInteger(value)
+      ? String(value)
+      : typeof value === 'string'
+        ? value
+        : '';
+  const masked = maskCasePatterns(id);
+  return /^[A-Za-z0-9][A-Za-z0-9_.:@=+/-]{0,255}$/.test(id) && masked === id
+    ? id
+    : undefined;
+}
+
+function idsOf(result: CallToolResult) {
+  const ids = new Set<string>();
+  const visit = (value: unknown, depth = 0) => {
+    if (!value || typeof value !== 'object' || depth > 12 || ids.size >= 100)
+      return;
+    for (const [key, field] of Object.entries(value)) {
+      if (ids.size >= 100) break;
+      const id = isTargetField(key)
+        ? targetId(field)
+        : (key === 'key' || key === 'issue') &&
+            typeof field === 'string' &&
+            /^[A-Z][A-Z0-9_]*-\d+$/.test(field)
+          ? field
+          : undefined;
+      if (id) ids.add(id);
+      else visit(field, depth + 1);
+    }
+  };
+  visit(result.structuredContent);
+  for (const part of result.content) {
+    if (part.type !== 'text') continue;
+    try {
+      visit(JSON.parse(part.text));
+    } catch {
+      /* Prose is not record metadata. */
+    }
+  }
+  return [...ids];
 }
 
 export function evidenceRecord(
@@ -36,6 +74,7 @@ export function evidenceRecord(
   args: Record<string, unknown>,
   result: CallToolResult,
   now: string,
+  binding?: string,
 ): EvidenceRead {
   const masked = maskCasePatterns(
     result.content
@@ -43,11 +82,12 @@ export function evidenceRecord(
       .join('\n'),
   );
   const record = recordOf(args);
-  const ids = idsOf(masked);
+  const ids = idsOf(result);
   return {
     id: 'ev_' + randomBytes(4).toString('hex'),
     connector,
     tool,
+    ...(binding && { binding }),
     ...(record && { record }),
     ...(ids.length && { ids }),
     summary: masked.slice(0, SUMMARY_CHARS),
@@ -70,12 +110,13 @@ export function observeReads(
   connector: string,
   agent: AgentTools,
   start: () => ((update?: ReadWork) => ReadWork | undefined) | undefined,
+  binding?: string,
 ): AgentTools {
   return {
     ...agent,
-    call: async (tool, args, signal) => {
+    call: async (tool, args, signal, draftReview) => {
       const work = start();
-      const result = await agent.call(tool, args, signal);
+      const result = await agent.call(tool, args, signal, draftReview);
       if (
         !work ||
         result.isError ||
@@ -93,6 +134,7 @@ export function observeReads(
         args,
         result,
         new Date().toISOString(),
+        binding,
       );
       work({
         reads: [read, ...(current.reads ?? [])].slice(0, MAX_READS),

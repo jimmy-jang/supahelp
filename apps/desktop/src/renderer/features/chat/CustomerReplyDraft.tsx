@@ -1,5 +1,5 @@
 import { DecisionCard } from '../../components/DecisionCard';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { Conversation, Reply } from '../../../contracts/chat';
 import { useAccount } from '../accounts/AccountProvider';
 import { Button } from '../../components/Button';
@@ -8,11 +8,13 @@ import { reconnectZendesk, useZendesk } from '../settings/useZendesk';
 export function CustomerReplyDraft({
   chatId,
   draft,
+  reviewError,
   busy,
   onConnections,
 }: {
   chatId: string;
   draft: NonNullable<Conversation['customerReply']>;
+  reviewError?: string;
   busy: boolean;
   onConnections: () => void;
 }) {
@@ -23,38 +25,10 @@ export function CustomerReplyDraft({
   const [saving, setSaving] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [error, setError] = useState('');
-  const card = useRef<HTMLElement>(null);
-  const receipt = snapshot?.actions.find(
-    (action) =>
-      action.chatId === chatId &&
-      action.scope === draft.site &&
-      action.tool === 'reply_to_ticket' &&
-      action.arguments.ticket_id === draft.ticketId &&
-      action.arguments.body === draft.body,
-  );
-  const posted =
-    receipt?.status === 'verified' || receipt?.zendeskReview === 'reply-found';
-  const checking =
-    receipt?.status === 'unknown' ||
-    receipt?.status === 'returned' ||
-    (receipt?.status === 'reviewed' && !receipt.zendeskReview);
-  const awaitingApproval = receipt?.status === 'pending';
-  const running = receipt?.status === 'running';
   const canSend =
     snapshot?.state === 'connected' &&
     snapshot.site === draft.site &&
     snapshot.tools.some((tool) => tool.name === 'reply_to_ticket');
-  useEffect(() => {
-    if (!reviewing || !awaitingApproval || !receipt) return;
-    const actions = card.current
-      ?.closest('main')
-      ?.querySelectorAll<HTMLElement>('[data-connection-action-id]');
-    const pending = Array.from(actions ?? []).find(
-      (action) => action.dataset.connectionActionId === receipt.id,
-    );
-    pending?.scrollIntoView({ block: 'nearest' });
-    pending?.querySelector('button')?.focus({ preventScroll: true });
-  }, [reviewing, awaitingApproval, receipt]);
 
   const run = async (
     work: () => Promise<Reply<void>>,
@@ -87,112 +61,92 @@ export function CustomerReplyDraft({
     setError(result.error ?? result.message ?? '');
     setReconnecting(false);
   };
-  const disabled = busy || saving || reviewing || awaitingApproval || running;
+  const disabled = busy || saving || reviewing;
   const request = { chatId, version: draft.version };
   return (
     <DecisionCard
-      cardRef={card}
       title="Customer reply draft"
       label="Customer reply draft"
-      context={
-        <>
-          {' '}
-          {draft.site.replace(/^https:\/\//, '')} · Ticket #{draft.ticketId} ·
-          Public reply ·{' '}
-          {posted
-            ? 'Posted'
-            : checking
-              ? 'Check the action receipt'
-              : awaitingApproval
-                ? 'Needs approval'
-                : running
-                  ? 'Sending…'
-                  : 'Unsent'}
-        </>
-      }
+      context={`${draft.site.replace(/^https:\/\//, '')} · Ticket #${draft.ticketId} · Public reply · Unsent`}
       busy={saving || reviewing || reconnecting}
-      error={error}
+      error={error || reviewError}
       actions={
-        (edit || (!posted && !checking)) && (
-          <>
-            {edit === undefined ? (
-              <>
+        <>
+          {edit === undefined ? (
+            <>
+              <Button
+                kind="secondary"
+                disabled={disabled}
+                onClick={() => {
+                  setError('');
+                  setEdit({ body: draft.body, version: draft.version });
+                }}
+              >
+                Edit draft
+              </Button>
+              {!canSend && snapshot && (
                 <Button
-                  kind="secondary"
+                  disabled={
+                    disabled || reconnecting || snapshot.state === 'connecting'
+                  }
+                  onClick={
+                    canReconnect ? () => void reconnect() : onConnections
+                  }
+                >
+                  {reconnecting || snapshot.state === 'connecting'
+                    ? 'Connecting…'
+                    : canReconnect
+                      ? 'Reconnect Zendesk'
+                      : 'Open Connections'}
+                </Button>
+              )}
+              {canSend && (
+                <Button
                   disabled={disabled}
-                  onClick={() => {
-                    setError('');
-                    setEdit({ body: draft.body, version: draft.version });
-                  }}
-                >
-                  Edit draft
-                </Button>
-                {!canSend && snapshot && (
-                  <Button
-                    disabled={
-                      disabled ||
-                      reconnecting ||
-                      snapshot.state === 'connecting'
-                    }
-                    onClick={
-                      canReconnect ? () => void reconnect() : onConnections
-                    }
-                  >
-                    {reconnecting || snapshot.state === 'connecting'
-                      ? 'Connecting…'
-                      : canReconnect
-                        ? 'Reconnect Zendesk'
-                        : 'Open Connections'}
-                  </Button>
-                )}
-                {canSend && (
-                  <Button
-                    disabled={disabled}
-                    onClick={() =>
-                      void run(
-                        () => window.supahelp.reviewCustomerReply(request),
-                        setReviewing,
-                      )
-                    }
-                  >
-                    Review and send
-                  </Button>
-                )}
-              </>
-            ) : (
-              <>
-                <Button
-                  disabled={disabled || !edit.body.trim()}
-                  onClick={async () => {
-                    if (
-                      await run(
-                        () =>
-                          window.supahelp.editCustomerReply({
-                            chatId,
-                            ...edit,
-                          }),
-                        setSaving,
-                      )
+                  onClick={() =>
+                    void run(
+                      () => window.supahelp.reviewCustomerReply(request),
+                      setReviewing,
                     )
-                      setEdit(undefined);
-                  }}
+                  }
                 >
-                  Save draft
+                  Review and send
                 </Button>
-                <Button
-                  kind="ghost"
-                  disabled={saving}
-                  onClick={() => {
-                    setError('');
+              )}
+            </>
+          ) : (
+            <>
+              <Button
+                disabled={disabled || !edit.body.trim()}
+                onClick={async () => {
+                  if (
+                    await run(
+                      () =>
+                        window.supahelp.editCustomerReply({
+                          chatId,
+                          ...edit,
+                        }),
+                      setSaving,
+                    )
+                  )
                     setEdit(undefined);
-                  }}
-                >
-                  Cancel
-                </Button>
-              </>
-            )}
-          </>
-        )
+                }}
+              >
+                Save draft
+              </Button>
+              <Button
+                kind="ghost"
+                disabled={saving}
+                onClick={() => {
+                  setError('');
+                  setEdit(undefined);
+                }}
+              >
+                Cancel
+              </Button>
+            </>
+          )}
+        </>
       }
     >
       {edit === undefined ? (
@@ -209,7 +163,7 @@ export function CustomerReplyDraft({
           onChange={(event) => setEdit({ ...edit, body: event.target.value })}
         />
       )}
-      {!canSend && !posted && !checking && (
+      {!canSend && (
         <p className="m-0 text-meta text-ink-2">
           {snapshot
             ? 'Your draft is saved. Connect this Zendesk workspace with reply access to review and send it.'

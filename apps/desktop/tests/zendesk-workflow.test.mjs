@@ -709,7 +709,9 @@ test('clarification, revision, cancellation and send use the saved public reply'
   });
   const first = work.call('propose_zendesk_reply', { version: 1 });
   const denied = assert.rejects(first, /cancelled/);
-  await connector.decide((await proposed(connector)).id, 'deny');
+  const firstReceipt = await proposed(connector);
+  assert.deepEqual(firstReceipt.draftReview, { version: 1 });
+  await connector.decide(firstReceipt.id, 'deny');
   await denied;
   work = open();
   const body = 'Hi,\n\nWe are investigating the widget.\n\nBest,\nSupport';
@@ -720,6 +722,7 @@ test('clarification, revision, cancellation and send use the saved public reply'
   );
   const send = work.call('propose_zendesk_reply', { version: 2 });
   const receipt = await proposed(connector);
+  assert.deepEqual(receipt.draftReview, { version: 2 });
   assert.equal(receipt.arguments.body, body);
   assert.equal(fixture.writes.length, 0);
   fixture.failures.set('/api/v2/tickets/123/audits/1.json', 503);

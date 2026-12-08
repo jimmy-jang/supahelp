@@ -3,6 +3,7 @@ import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv
 import { randomUUID } from 'node:crypto';
 import type {
   ConnectionAction,
+  DraftReview,
   ZendeskDecision,
 } from '../../../contracts/connections';
 import { RejectedConnectionAction } from '../../integrations/connection-oauth.ts';
@@ -62,6 +63,15 @@ export const requiresApproval = (tool: Tool) =>
 // connections); move it to a constructor option if a 4th appears.
 export const readOnlyChats = new Set<string>();
 
+// A model's tool call can end before a person decides: its turn ends, Codex
+// code mode yields, a tool timeout fires. Approvals it opens must outlive it,
+// so a call marked here gets "waiting on the card" back at once instead.
+const modelCalls = new WeakSet<AbortSignal>();
+export const modelCall = (signal: AbortSignal) => {
+  modelCalls.add(signal);
+  return signal;
+};
+
 export class ConnectionActions {
   private label: string | (() => string);
   private get name() {
@@ -78,6 +88,8 @@ export class ConnectionActions {
   };
   private pending = new Map<string, (approved: boolean) => void>();
   private calls = new Map<AbortController, string>();
+  // Approvals a model opened: they stay until the person decides.
+  private kept = new Set<AbortController>();
   private cancelled = new Set<string>();
   private validator = new AjvJsonSchemaValidator();
   constructor(
@@ -117,7 +129,7 @@ export class ConnectionActions {
   cancelChat(id: string) {
     this.cancelled.add(id);
     for (const [controller, chatId] of this.calls)
-      if (id === chatId) controller.abort();
+      if (id === chatId && !this.kept.has(controller)) controller.abort();
   }
   cancelAll() {
     for (const controller of this.calls.keys()) controller.abort();
@@ -173,6 +185,8 @@ export class ConnectionActions {
     const resolve = this.pending.get(id);
     if (!action || action.status !== 'pending' || !resolve)
       throw Error('This action is no longer pending.');
+    // The turn that asked may be over; the person approving resumes the chat.
+    if (decision === 'approve') this.cancelled.delete(action.chatId);
     resolve(decision === 'approve');
   }
   async run(
@@ -193,6 +207,8 @@ export class ConnectionActions {
     effect = (args: Record<string, unknown>) => args,
     source?: { caseId: string; resolutionId: string },
     pending?: (id: string) => void,
+    replyIndex?: number,
+    draftReview?: DraftReview,
   ) {
     signal?.throwIfAborted();
     // A result, not a throw: connectorAgent replaces thrown errors with
@@ -220,6 +236,92 @@ export class ConnectionActions {
     if (signal?.aborted) controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
     let action: ConnectionAction | undefined;
+    let approval: Promise<boolean> | undefined;
+    const cleanup = () => {
+      controller.abort();
+      if (action) this.pending.delete(action.id);
+      this.calls.delete(controller);
+      this.kept.delete(controller);
+      signal?.removeEventListener('abort', abort);
+    };
+    const fail = async (error: unknown): Promise<never> => {
+      if (action) {
+        action.status =
+          action.status === 'running'
+            ? error instanceof RejectedConnectionAction
+              ? 'failed'
+              : 'unknown'
+            : action.status === 'pending'
+              ? 'cancelled'
+              : action.status;
+        if (action.status === 'unknown')
+          action.message = `The result is uncertain. Check ${this.name} before retrying; Supahelp will not automatically repeat this action.`;
+        if (
+          error instanceof RejectedConnectionAction &&
+          action.status === 'failed'
+        )
+          action.message = error.message;
+        await this.save();
+        this.changed();
+        throw new ConnectionActionError(error, actionReceipt(action));
+      }
+      throw error;
+    };
+    const finish = async () => {
+      try {
+        if (approval) {
+          const approved = await approval;
+          active();
+          if (!approved || controller.signal.aborted)
+            throw Error(`${this.name} action cancelled.`);
+          action!.status = 'running';
+          await this.save();
+          this.changed();
+        }
+        active();
+        controller.signal.throwIfAborted();
+        const result = await execute(args, controller.signal);
+        if (action) {
+          action.status = result.isError ? 'unknown' : 'returned';
+          action.message = result.isError
+            ? `${this.name} reported an error. Check whether the change took effect before trying again.`
+            : (this.returnedMessage ??
+              `Supahelp can’t independently confirm this result. Check ${this.name} to be sure.`);
+          if (
+            this.name === 'Zendesk' &&
+            typeof result._meta?.zendeskAuditId === 'number'
+          )
+            action.zendeskAuditId = result._meta.zendeskAuditId;
+          if (!result.isError && verify) {
+            action.status = 'unknown';
+            if (action.zendeskAuditId) await this.save();
+            try {
+              active();
+              const confirmation = await verify(
+                result,
+                args,
+                controller.signal,
+              );
+              if (confirmation) {
+                action.status = 'verified';
+                action.message = confirmation;
+              } else
+                action.message = `${this.name} returned a result, but the requested fields could not all be verified. Check ${this.name} before repeating the change.`;
+            } catch {
+              action.message = `${this.name} returned a result, but the follow-up check did not finish. Check ${this.name} before repeating the action.`;
+            }
+          }
+          await this.save();
+          this.changed();
+        }
+        if (action) resultReceipts.set(result, actionReceipt(action));
+        return result;
+      } catch (error) {
+        return await fail(error);
+      } finally {
+        cleanup();
+      }
+    };
     try {
       if (requiresApproval(tool)) {
         const context = this.context();
@@ -272,6 +374,8 @@ export class ConnectionActions {
         action = {
           id: randomUUID(),
           chatId,
+          ...(replyIndex === undefined ? {} : { replyIndex }),
+          draftReview: draftReview ?? null,
           tool: tool.name,
           ...context,
           arguments: args,
@@ -279,7 +383,7 @@ export class ConnectionActions {
           status: 'pending',
         };
         this.receipts().unshift(action);
-        const approval = new Promise<boolean>((resolve) => {
+        approval = new Promise<boolean>((resolve) => {
           const done = (approved: boolean) => {
             controller.signal.removeEventListener('abort', cancelled);
             this.pending.delete(action!.id);
@@ -295,75 +399,28 @@ export class ConnectionActions {
         await this.save();
         this.changed();
         pending?.(action.id);
-        const approved = await approval;
-        active();
-        if (!approved || controller.signal.aborted)
-          throw Error(`${this.name} action cancelled.`);
-        action.status = 'running';
-        await this.save();
-        this.changed();
-      }
-      active();
-      controller.signal.throwIfAborted();
-      const result = await execute(args, controller.signal);
-      if (action) {
-        action.status = result.isError ? 'unknown' : 'returned';
-        action.message = result.isError
-          ? `${this.name} reported an error. Check whether the change took effect before trying again.`
-          : (this.returnedMessage ??
-            `Supahelp can’t independently confirm this result. Check ${this.name} to be sure.`);
-        if (
-          this.name === 'Zendesk' &&
-          typeof result._meta?.zendeskAuditId === 'number'
-        )
-          action.zendeskAuditId = result._meta.zendeskAuditId;
-        if (!result.isError && verify) {
-          action.status = 'unknown';
-          if (action.zendeskAuditId) await this.save();
-          try {
-            active();
-            const confirmation = await verify(result, args, controller.signal);
-            if (confirmation) {
-              action.status = 'verified';
-              action.message = confirmation;
-            } else
-              action.message = `${this.name} returned a result, but the requested fields could not all be verified. Check ${this.name} before repeating the change.`;
-          } catch {
-            action.message = `${this.name} returned a result, but the follow-up check did not finish. Check ${this.name} before repeating the action.`;
-          }
+        if (signal && modelCalls.has(signal)) {
+          // The model's call can end before the person decides; the
+          // approval stays on its card and finishes on its own.
+          signal.removeEventListener('abort', abort);
+          this.kept.add(controller);
+          void finish().catch(() => {});
+          const result: CallToolResult = {
+            content: [
+              {
+                type: 'text',
+                text: `Approval requested. Nothing runs until the person approves this exact ${this.name} action on its card in this chat. Tell them it is waiting for their approval there, do not call it again, and end your turn. Its receipt shows the outcome.`,
+              },
+            ],
+          };
+          resultReceipts.set(result, actionReceipt(action));
+          return result;
         }
-        await this.save();
-        this.changed();
       }
-      if (action) resultReceipts.set(result, actionReceipt(action));
-      return result;
     } catch (error) {
-      if (action) {
-        action.status =
-          action.status === 'running'
-            ? error instanceof RejectedConnectionAction
-              ? 'failed'
-              : 'unknown'
-            : action.status === 'pending'
-              ? 'cancelled'
-              : action.status;
-        if (action.status === 'unknown')
-          action.message = `The result is uncertain. Check ${this.name} before retrying; Supahelp will not automatically repeat this action.`;
-        if (
-          error instanceof RejectedConnectionAction &&
-          action.status === 'failed'
-        )
-          action.message = error.message;
-        await this.save();
-        this.changed();
-        throw new ConnectionActionError(error, actionReceipt(action));
-      }
-      throw error;
-    } finally {
-      controller.abort();
-      if (action) this.pending.delete(action.id);
-      this.calls.delete(controller);
-      signal?.removeEventListener('abort', abort);
+      cleanup();
+      return await fail(error);
     }
+    return finish();
   }
 }

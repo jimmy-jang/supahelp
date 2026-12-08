@@ -301,6 +301,8 @@ const api: SupahelpApi = {
   renameCase: (input) => call('cases:rename', input),
   openChatEvidence: (input) => invoke('zendesk:open-chat-evidence', input),
   editConnectorDraft: (input) => invoke('chat:edit-connector-draft', input),
+  getConnectorDraftTeams: (input) =>
+    invoke('chat:connector-draft-teams', input),
   reviewConnectorDraft: (input) => invoke('chat:review-connector-draft', input),
   confirmDecision: (input) => invoke('chat:decision-confirm', input),
   declineDecision: (input) => invoke('chat:decision-decline', input),
@@ -337,6 +339,7 @@ const api: SupahelpApi = {
   cancelCaseEdit: (input) => call('cases:cancelEdit', input),
   createCase: (input) => call('cases:create', input),
   undoCaseChange: (input) => call('cases:undo', input),
+  redoCaseChange: (input) => call('cases:redo', input),
   getCaseMarkdown: (input) => call('cases:markdown', input),
   onCasesChanged: (listener) => {
     const receive = (

@@ -80,6 +80,8 @@ export type CaseChange = {
   onBehalfOf?: string;
   at: string;
   undoneAt?: string;
+  reversal?: true;
+  position?: number;
   baseVersion?: number;
   conflict?: boolean;
   version?: number;

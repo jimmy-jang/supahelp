@@ -195,6 +195,7 @@ export function scopedFeatureIpc(
     'chat:review-customer-reply',
     'chat:review-connector-draft',
     'chat:edit-connector-draft',
+    'chat:connector-draft-teams',
     'chat:decision-confirm',
     'chat:decision-decline',
     'chat:decision-dig',

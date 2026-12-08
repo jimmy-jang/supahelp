@@ -47,6 +47,7 @@ export type SyncOperation = {
     | 'delete'
     | 'publish'
     | 'undo'
+    | 'redo'
     | 'resolve'
     | 'confirm-resolution'
     | 'flag'

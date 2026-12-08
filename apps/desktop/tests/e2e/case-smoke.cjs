@@ -202,6 +202,14 @@ app.whenReady().then(async () => {
           (e) => e.text === 'Human corrected summary',
         ),
       );
+      const redo = `document.querySelector('button[aria-label="Redo change ${human.id}"]')`;
+      await waitFor(() => evaluate(`${redo}?.disabled === false`));
+      await evaluate(`${redo}.click()`);
+      await waitFor(async () =>
+        (await state()).cases[0].entries.some(
+          (e) => e.text === 'Restart correction',
+        ),
+      );
       await showCases('Double invoice investigation');
       await itemAction('Double invoice investigation', 'Remove');
       await waitFor(() => evaluate('!!document.querySelector("dialog[open]")'));
@@ -281,10 +289,25 @@ app.whenReady().then(async () => {
         evaluate(
           `[...document.querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(text)}).click()`,
         );
-      const undo = (index) =>
+      const caseUpdateAction = (index, action) =>
         evaluate(
-          `[...document.querySelectorAll('button')].filter(button=>button.textContent.trim()==='Undo')[${index}].click()`,
+          `(() => {
+            const rows = [...document.querySelectorAll('.slide-in-line')].filter(row => row.textContent.startsWith('Case updated'));
+            const button = rows[${index}].querySelector('button');
+            if (button.textContent !== ${JSON.stringify(action)} || button.disabled)
+              throw Error('Expected an enabled ' + ${JSON.stringify(action)} + ' button');
+            button.click();
+          })()`,
         );
+      const actionLayout = () =>
+        evaluate(`(() => {
+          const row = [...document.querySelectorAll('.slide-in-line')].find(row => row.textContent.startsWith('Case updated'));
+          const bounds = row.getBoundingClientRect();
+          return [...row.querySelectorAll('button')].map(button => {
+            const { right, width, height } = button.getBoundingClientRect();
+            return { inset: bounds.right - right, width, height };
+          });
+        })()`);
       assert.equal(
         await evaluate(
           "[...document.querySelectorAll('aside button')].some(b => b.textContent.trim() === 'Customers')",
@@ -485,14 +508,30 @@ app.whenReady().then(async () => {
       );
       await evaluate(`window.matchMedia=window.__caseMatchMedia;
         Element.prototype.scrollIntoView=window.__caseScroll; void 0;`);
-      await undo(0);
+      const beforeUndo = await actionLayout();
+      await caseUpdateAction(0, 'Undo');
       await waitFor(async () => (await state()).cases[0].entries.length === 0);
       await waitFor(() =>
-        evaluate("document.body.textContent.includes('Undone')"),
+        evaluate(`[...document.querySelectorAll('.slide-in-line')].some(row =>
+          row.textContent.startsWith('Case updated') &&
+          [...row.querySelectorAll('button')].map(b => b.textContent).join(',') === 'Redo,View' &&
+          !row.querySelector('button').disabled)`),
       );
+      assert.deepEqual(await actionLayout(), beforeUndo);
+      await caseUpdateAction(0, 'Redo');
+      await waitFor(async () => (await state()).cases[0].entries.length === 1);
+      await waitFor(() =>
+        evaluate(`[...document.querySelectorAll('.slide-in-line')].some(row =>
+          row.textContent.startsWith('Case updated') &&
+          row.querySelector('button').textContent === 'Undo' &&
+          !row.querySelector('button').disabled)`),
+      );
+      assert.deepEqual(await actionLayout(), beforeUndo);
+      await caseUpdateAction(0, 'Undo');
+      await waitFor(async () => (await state()).cases[0].entries.length === 0);
       await send('Add finding again');
       await send('Update finding');
-      await undo(1);
+      await caseUpdateAction(1, 'Undo');
       await waitFor(() =>
         evaluate(
           "document.body.textContent.includes('Changed since. Edit it instead.')",
@@ -504,7 +543,7 @@ app.whenReady().then(async () => {
       );
       await send('Remove finding');
       await waitFor(async () => (await state()).cases[0].entries.length === 0);
-      await undo(3);
+      await caseUpdateAction(3, 'Undo');
       await waitFor(async () => (await state()).cases[0].entries.length === 1);
       saved = (await state()).cases[0];
       assert.equal(saved.changes.length, 4);

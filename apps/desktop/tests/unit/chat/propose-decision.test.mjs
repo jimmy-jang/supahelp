@@ -221,3 +221,15 @@ test('read id target is accepted', async () => {
   assert.notEqual(result.isError, true, result.content[0].text);
   assert.equal(work().decision.options[0].action.operation, 'add_credit');
 });
+
+test('the same ID read in another connector or connection cannot verify a target', async () => {
+  for (const read of [
+    { ...READ, connector: 'other-stripe' },
+    { ...READ, binding: 'previous-grant' },
+  ]) {
+    const { tools } = agent({ reads: [read] });
+    const result = await tools.call('propose_decision', PROPOSAL);
+    assert.equal(result.isError, true);
+    assert.match(parse(result).error, /no read in this chat/);
+  }
+});

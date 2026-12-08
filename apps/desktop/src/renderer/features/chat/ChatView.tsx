@@ -1,4 +1,3 @@
-import { WorkSummary } from './WorkSummary';
 import {
   Fragment,
   useLayoutEffect,
@@ -26,9 +25,9 @@ import {
 import type { Playbook } from '../playbooks/types';
 import { type AttachProps } from './AttachChips';
 import { Composer } from './Composer';
-import { stepLabel } from './step-label';
+import { stepConnector, stepLabel } from './step-label';
 import type { Msg } from './types';
-import { useChatActions } from './useChatActions';
+import { useChatActions, type DraftActions } from './useChatActions';
 
 // Plain text with **bold** spans.
 const rich = (t: string) =>
@@ -198,12 +197,14 @@ export function Home({
 
 export function Thread({
   chatId,
-  documentControls,
+  work,
+  replyControls,
   messages,
   approved = false,
   cases: caseTools,
   caseChanges,
   creatingCase,
+  suggestCaseAfter,
   attachedCase,
   attachedPlaybooks,
   menu,
@@ -215,6 +216,7 @@ export function Thread({
   busy = false,
   stopping = false,
   step,
+  toolServers,
   onStop,
   error,
   notice,
@@ -229,16 +231,23 @@ export function Thread({
   // Why the composer is closed to typing.
   locked?: string;
   step?: Conversation['step'];
+  toolServers?: Conversation['toolServers'];
   chatId?: string;
-  documentControls?: ReactNode;
+  work?: Parameters<typeof useChatActions>[2];
+  replyControls?: (index: number, drafts: DraftActions) => ReactNode;
   messages: Msg[];
   approved?: boolean;
   cases?: CaseTools;
   caseChanges?: {
-    undo: (caseId: string, changeId: string) => void;
+    reverse: (
+      caseId: string,
+      changeId: string,
+      action: 'undo' | 'redo',
+    ) => void;
     view: (caseId: string, section: SectionKey) => void;
   };
   creatingCase?: boolean;
+  suggestCaseAfter?: number;
   attachedCase?: Case;
   attachedPlaybooks?: Playbook[];
   menu?: AttachProps;
@@ -261,7 +270,11 @@ export function Thread({
   preview?: boolean;
 }) {
   const [text, setText] = useState('');
-  const chatActions = useChatActions(chatId, messages.length);
+  const { drafts, renderChatActions } = useChatActions(
+    chatId,
+    messages.length,
+    work,
+  );
   const transcript = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const log = transcript.current;
@@ -290,13 +303,40 @@ export function Thread({
   const activeReply = busy
     ? messages.findLastIndex((m) => m.kind === 'ai')
     : -1;
+  const current = step && !stopping ? stepLabel(step) : undefined;
+  const connectors =
+    busy && !stopping
+      ? (toolServers ?? (step ? [step.server] : []))
+          .map(stepConnector)
+          .filter((connector) => connector !== undefined)
+      : [];
+
+  const caseSuggestion = (
+    <div className="flex flex-col gap-2.5 rounded-card bg-surface px-3.5 py-3 shadow-1">
+      <div>
+        <b>Track this as a case?</b>
+        <p className="m-0 text-ink-2">
+          Create a case so it’s tracked under Cases and saved for next time.
+        </p>
+      </div>
+      <div className="flex gap-1.5">
+        <Button onClick={onCreateCase} disabled={creatingCase || busy}>
+          {creatingCase ? 'Checking…' : 'Create case'}
+        </Button>
+        <Button kind="ghost" onClick={onKeepChat}>
+          Keep as chat
+        </Button>
+      </div>
+    </div>
+  );
 
   return (
     <>
       <div ref={transcript} className="min-h-0 flex-1 overflow-y-auto">
         <div className={`${col} flex flex-col gap-4 py-6`}>
+          {replyControls?.(-1, drafts)}
           {messages.map((m, i) => (
-            <Fragment key={i}>
+            <Fragment key={m.sourceIndex ?? i}>
               {card?.before === i && card.node}
               {(() => {
                 switch (m.kind) {
@@ -328,8 +368,6 @@ export function Thread({
                   case 'ai': {
                     const active = i === activeReply;
                     if (!m.text && !active) return null;
-                    const current =
-                      active && step && !stopping && stepLabel(step);
                     return (
                       <p
                         key={i}
@@ -339,15 +377,19 @@ export function Thread({
                         {active && (!m.text || step || stopping) && (
                           <span
                             role="status"
-                            className={`flex items-center gap-1.5 ${m.text ? 'mt-2' : ''}`}
+                            className={`flex flex-wrap items-center gap-1.5 ${m.text ? 'mt-2' : ''}`}
                           >
-                            {current && current.logo && (
-                              <ConnectionLogo
-                                id={current.logo}
-                                className="size-3.5"
-                                fallback={null}
-                              />
-                            )}
+                            {connectors.map(({ id, name }) => (
+                              <span
+                                key={id}
+                                role="img"
+                                aria-label={name}
+                                title={name}
+                                className="flex shrink-0"
+                              >
+                                <ConnectionLogo id={id} className="size-3.5" />
+                              </span>
+                            ))}
                             <span
                               className={stopping ? 'text-ink-3' : 'shimmer'}
                             >
@@ -390,31 +432,7 @@ export function Thread({
                       </div>
                     );
                   case 'suggest':
-                    return (
-                      <div
-                        key={i}
-                        className="flex flex-col gap-2.5 rounded-card bg-surface px-3.5 py-3 shadow-1"
-                      >
-                        <div>
-                          <b>Track this as a case?</b>
-                          <p className="m-0 text-ink-2">
-                            Create a case so it’s tracked under Cases and saved
-                            for next time.
-                          </p>
-                        </div>
-                        <div className="flex gap-1.5">
-                          <Button
-                            onClick={onCreateCase}
-                            disabled={creatingCase}
-                          >
-                            {creatingCase ? 'Checking…' : 'Create case'}
-                          </Button>
-                          <Button kind="ghost" onClick={onKeepChat}>
-                            Keep as chat
-                          </Button>
-                        </div>
-                      </div>
-                    );
+                    return caseSuggestion;
                   case 'refund':
                     return (
                       <RefundCard
@@ -430,7 +448,10 @@ export function Thread({
                         section={m.section}
                         what={m.what}
                         note={m.note}
-                        onUndo={() => caseTools?.onUndo(i)}
+                        undone={m.undone}
+                        onReverse={
+                          caseTools ? () => caseTools.onReverse(i) : undefined
+                        }
                         onView={() => caseTools?.onView(m.caseId, m.section)}
                       />
                     );
@@ -442,10 +463,16 @@ export function Thread({
                         what={m.text}
                         note={m.note}
                         pending={m.pending}
-                        onUndo={
-                          m.section === 'resolution'
-                            ? undefined
-                            : () => caseChanges?.undo(m.caseId, m.changeId)
+                        undone={m.undone}
+                        onReverse={
+                          m.canReverse && caseChanges
+                            ? () =>
+                                caseChanges.reverse(
+                                  m.caseId,
+                                  m.changeId,
+                                  m.undone ? 'redo' : 'undo',
+                                )
+                            : undefined
                         }
                         onView={() => caseChanges?.view(m.caseId, m.section)}
                       />
@@ -483,12 +510,14 @@ export function Thread({
                     );
                 }
               })()}
-              {chatActions.render(i)}
+              {m.kind === 'ai' && replyControls?.(m.sourceIndex ?? i, drafts)}
+              {renderChatActions(i, m.sourceIndex ?? i)}
+              {m.sourceIndex !== undefined &&
+                m.sourceIndex === suggestCaseAfter &&
+                caseSuggestion}
             </Fragment>
           ))}
           {card && card.before >= messages.length && card.node}
-          {documentControls}
-          <WorkSummary items={chatActions.items} />
           {preview && (
             <p className="m-0 text-meta text-ink-3">
               Preview conversation. Replies and actions are simulated.
@@ -542,7 +571,7 @@ export function Thread({
 // Preview-only callbacks for case documents in a chat.
 export type CaseTools = {
   attach: AttachProps;
-  onUndo: (index: number) => void;
+  onReverse: (index: number) => void;
   onView: (caseId: string, section: SectionKey) => void;
   onResolveChoice: (
     index: number,

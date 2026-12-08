@@ -1,3 +1,5 @@
+import type { ReplyAnchor } from './chat.ts';
+
 export type ZendeskDecision =
   | 'approve'
   | 'deny'
@@ -5,7 +7,10 @@ export type ZendeskDecision =
   | 'reply-found'
   | 'reply-not-found';
 export type ConnectionAccess = 'read' | 'write';
-export type ConnectionAction = {
+export type DraftReview = { version: number; decisionId?: string };
+export type ConnectionAction = ReplyAnchor & {
+  /** Absent on older receipts, null for actions opened independently of a draft. */
+  draftReview?: DraftReview | null;
   source?: { caseId: string; resolutionId: string };
   principal?: string;
   id: string;

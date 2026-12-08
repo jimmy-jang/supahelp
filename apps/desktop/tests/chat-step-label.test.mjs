@@ -4,7 +4,7 @@ import { stepLabel } from '../src/renderer/features/chat/step-label.ts';
 
 test('names the connected tool a reply is using', () => {
   assert.deepEqual(stepLabel({ server: 'helpscout', tool: 'list' }), {
-    text: 'Using Help Scout…',
+    text: 'Help Scout · List…',
     logo: 'helpscout',
   });
   assert.equal(
@@ -15,7 +15,7 @@ test('names the connected tool a reply is using', () => {
     stepLabel({ server: 'supahelp-case', tool: 'read_case' }).text,
     'Reading the case…',
   );
-  assert.equal(stepLabel({ server: 'acme', tool: 'x' }).text, 'Using Acme…');
+  assert.equal(stepLabel({ server: 'acme', tool: 'x' }).text, 'Acme · X…');
 });
 
 test('names the investigation tools', () => {

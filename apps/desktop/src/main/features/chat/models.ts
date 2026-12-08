@@ -1,3 +1,4 @@
+import { connectorDraftEditableFields } from '../../../contracts/connector-draft.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { chatWorkAgent } from './chat-work.ts';
@@ -11,6 +12,7 @@ import type {
   ModelsSettings,
   ProviderId,
   EvidenceRead,
+  ConnectorDraft,
 } from '../../../contracts/chat';
 import type { ClaudeCode } from '../../integrations/claude-code';
 import type { Codex } from '../../integrations/codex';
@@ -30,6 +32,7 @@ import {
 import { caseAgent } from '../cases/agent.ts';
 import type { ResolveService } from '../cases/resolve';
 import type { CaseService } from '../cases/service';
+import { modelCall } from '../connections/actions.ts';
 import type { Connections } from '../connections/service';
 import type { LinearConnector } from '../linear/service';
 import { playbookAgent } from '../playbooks/agent.ts';
@@ -87,11 +90,11 @@ export class ChatModels {
     this.resolution = { resolve, chats };
   }
   private work?: {
-    chats: Pick<ChatService, 'chatWork'>;
+    chats: Pick<ChatService, 'chatWork' | 'activeReplyIndex'>;
     receipts(id: string): Promise<unknown>;
   };
   configureChatWork(
-    chats: Pick<ChatService, 'chatWork'>,
+    chats: Pick<ChatService, 'chatWork' | 'activeReplyIndex'>,
     receipts: (id: string) => Promise<unknown>,
   ) {
     this.work = { chats, receipts };
@@ -99,13 +102,41 @@ export class ChatModels {
 
   private reviewingConnectorDrafts = new Set<string>();
 
+  async connectorDraftTeams(
+    chatId: string,
+    read: () => ConnectorDraft,
+    guard: () => void,
+  ) {
+    const draft = read();
+    if (
+      !connectorDraftEditableFields(draft).team ||
+      !(await this.canUse('linear', false))
+    )
+      return [];
+    const check = () => {
+      guard();
+      if (read() !== draft) throw Error('reply-draft-changed');
+    };
+    check();
+    this.linear?.resumeChat(chatId);
+    return (
+      (await this.linear?.draftTeams(
+        chatId,
+        draft.binding,
+        draft.operation,
+        check,
+      )) ?? []
+    );
+  }
+
   async reviewConnectorDraft(
     chatId: string,
-    read: () => import('../../../contracts/chat').ConnectorDraft,
+    read: () => ConnectorDraft,
     guard: () => void,
     // Runs once every check passed, as the approval opens. A throw before it
     // means no approval was shown.
     opened?: () => void,
+    decisionId?: string,
   ) {
     if (this.reviewingConnectorDrafts.has(chatId)) throw Error('reply-running');
     const draft = read();
@@ -127,13 +158,17 @@ export class ChatModels {
       const connector = linear ? this.linear : this.connections;
       connector?.resumeChat(chatId);
       const linearAgent = linear
-        ? await this.linear?.agent(chatId, check)
+        ? await this.linear?.agent(chatId, check, () => draft.replyIndex)
         : undefined;
       const destination = linear
         ? linearAgent && { binding: linearAgent.binding, agent: linearAgent }
-        : (await this.connections?.agents(chatId, check))?.find(
-            (item) => item.id === draft.connection,
-          );
+        : (
+            await this.connections?.agents(
+              chatId,
+              check,
+              () => draft.replyIndex,
+            )
+          )?.find((item) => item.id === draft.connection);
       check();
       if (
         !destination ||
@@ -172,6 +207,8 @@ export class ChatModels {
       const result = await destination.agent.call(
         draft.operation,
         draft.parameters,
+        undefined,
+        { version: draft.version, decisionId },
       );
       if (result.isError) throw Error('connector-draft-reviewed');
       return receipts()[0];
@@ -536,16 +573,18 @@ export class ChatModels {
     };
     const secured = (capability: string, agent: AgentTools): AgentTools => ({
       tools: agent.tools,
-      call: async (name, args, signal) => {
+      call: async (name, args, signal, draftReview) => {
         await guard(capability);
         check();
-        const current = AbortSignal.any([
-          contextAbort.signal,
-          ...(currentTurn ? [currentTurn.signal] : []),
-          ...(signal ? [signal] : []),
-        ]);
+        const current = modelCall(
+          AbortSignal.any([
+            contextAbort.signal,
+            ...(currentTurn ? [currentTurn.signal] : []),
+            ...(signal ? [signal] : []),
+          ]),
+        );
         current.throwIfAborted();
-        const result = await agent.call(name, args, current);
+        const result = await agent.call(name, args, current, draftReview);
         if (background) check();
         return result;
       },
@@ -553,8 +592,18 @@ export class ChatModels {
     let session: ChatSession | undefined;
     const connections: AgentConnection[] = [];
     const connectors = [
-      { name: 'linear' as const, service: this.linear },
-      { name: 'zendesk' as const, service: this.zendesk },
+      {
+        name: 'linear' as const,
+        service: this.linear,
+        agent: (id: string, replyIndex: () => number | undefined) =>
+          this.linear?.agent(id, undefined, replyIndex),
+      },
+      {
+        name: 'zendesk' as const,
+        service: this.zendesk,
+        agent: (id: string, replyIndex: () => number | undefined) =>
+          this.zendesk?.agent(id, undefined, undefined, undefined, replyIndex),
+      },
     ];
     let closed = false;
     const load = async () => {
@@ -700,25 +749,35 @@ export class ChatModels {
             Parameters<typeof chatWorkAgent>[0]['destinations']
           > = new Map();
           // Runs record reads too: reads and connectorChecks are run work.
-          const observe = (connector: string, agent: AgentTools) =>
-            observeReads(connector, agent, () => {
-              const turn = currentTurn;
-              if (!chatWork || !turn) return undefined;
-              return (update) => {
-                if (currentTurn !== turn) return undefined;
-                check();
-                turn.signal.throwIfAborted();
-                return chatWork.chats.chatWork(chatId, update);
-              };
-            });
+          const observe = (
+            connector: string,
+            agent: AgentTools,
+            binding?: string,
+          ) =>
+            observeReads(
+              connector,
+              agent,
+              () => {
+                const turn = currentTurn;
+                if (!chatWork || !turn) return undefined;
+                return (update) => {
+                  if (currentTurn !== turn) return undefined;
+                  check();
+                  turn.signal.throwIfAborted();
+                  return chatWork.chats.chatWork(chatId, update);
+                };
+              },
+              binding,
+            );
           let draftZendesk: Parameters<typeof chatWorkAgent>[0]['zendesk'];
+          const replyIndex = () => work?.chats.activeReplyIndex(chatId);
           for (const connector of connectors) {
             if (
               accountContext &&
               !(await this.canUse(connector.name, !!background))
             )
               continue;
-            const agent = await connector.service?.agent(chatId);
+            const agent = await connector.agent(chatId, replyIndex);
             if (agent) {
               const site =
                 connector.name === 'zendesk'
@@ -740,8 +799,19 @@ export class ChatModels {
                   tools: agent.tools,
                 });
               const scoped = secured(connector.name, agent);
-              const wrapped = observe(connector.name, scoped);
-              const call: AgentTools['call'] = async (name, args, signal) => {
+              const wrapped = observe(
+                connector.name,
+                scoped,
+                'binding' in agent && typeof agent.binding === 'string'
+                  ? agent.binding
+                  : undefined,
+              );
+              const call: AgentTools['call'] = async (
+                name,
+                args,
+                signal,
+                draftReview,
+              ) => {
                 const turn = currentTurn;
                 const choose =
                   work && site && name === 'search_tickets'
@@ -753,7 +823,12 @@ export class ChatModels {
                     throw Error('Invalid choice flag.');
                   delete inputs.choose;
                 }
-                const result = await wrapped.call(name, inputs, signal);
+                const result = await wrapped.call(
+                  name,
+                  inputs,
+                  signal,
+                  draftReview,
+                );
                 if (
                   !work ||
                   !site ||
@@ -777,17 +852,11 @@ export class ChatModels {
                   data.id === inputs.ticket_id
                 ) {
                   work.chats.chatWork(chatId, {
-                    evidence: [
-                      {
-                        site,
-                        ticketId: data.id,
-                        checkedAt: new Date().toISOString(),
-                      },
-                      ...(current.evidence ?? []).filter(
-                        (entry) =>
-                          entry.site === site && entry.ticketId !== data.id,
-                      ),
-                    ].slice(0, 6),
+                    ticketRead: {
+                      site,
+                      ticketId: data.id,
+                      checkedAt: new Date().toISOString(),
+                    },
                   });
                 }
                 if (
@@ -855,7 +924,27 @@ export class ChatModels {
                       }
                     : tool,
                 );
-              if (write) draftZendesk = { site, agent: { ...wrapped, call } };
+              if (write)
+                draftZendesk = {
+                  site,
+                  agent: { ...wrapped, call },
+                  approvalAgent: async (version) => {
+                    await guard(connector.name);
+                    return this.zendesk?.agent(
+                      chatId,
+                      undefined,
+                      () => {
+                        if (
+                          work.chats.chatWork(chatId).customerReply?.version !==
+                          version
+                        )
+                          throw Error('reply-draft-changed');
+                      },
+                      undefined,
+                      replyIndex,
+                    );
+                  },
+                };
               connections.push(
                 await connectorAgent(connector.name, {
                   tools,
@@ -869,8 +958,11 @@ export class ChatModels {
             }
           }
 
-          for (const connection of (await this.connections?.agents(chatId)) ??
-            []) {
+          for (const connection of (await this.connections?.agents(
+            chatId,
+            undefined,
+            replyIndex,
+          )) ?? []) {
             if (
               accountContext &&
               !(await this.canUse(`catalog:${connection.id}`, !!background))
@@ -882,6 +974,22 @@ export class ChatModels {
                 binding: connection.binding,
                 destination: connection.destination,
                 tools: connection.agent.tools,
+                draftTarget: async (name, args, signal) => {
+                  const turn = turnSignal();
+                  if (
+                    !(await this.canUse(
+                      `catalog:${connection.id}`,
+                      !!background,
+                    ))
+                  )
+                    throw Error('account-access');
+                  check();
+                  return connection.draftTarget(
+                    name,
+                    args,
+                    signal ? AbortSignal.any([turn, signal]) : turn,
+                  );
+                },
               });
             connections.push(
               await connectorAgent(
@@ -889,6 +997,7 @@ export class ChatModels {
                 observe(
                   connection.id,
                   secured(`catalog:${connection.id}`, connection.agent),
+                  connection.binding,
                 ),
               ),
             );
@@ -946,7 +1055,10 @@ export class ChatModels {
       return session;
     };
     const catalogConnections = this.connections;
+    const toolGeneration = catalogConnections?.toolsGeneration?.();
     return {
+      toolsChanged: () =>
+        catalogConnections?.toolsGeneration?.() !== toolGeneration,
       get provider() {
         return session?.provider;
       },

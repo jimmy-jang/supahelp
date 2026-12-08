@@ -187,7 +187,10 @@ test('a saved clarification survives restart and a choice can only be submitted 
   store.close();
   store = await ChatStore.open(directory, 'local-chats', encryption);
   chats = new ChatService(provider, () => {}, store);
-  assert.deepEqual(chats.snapshot().chats[0].clarification, question);
+  assert.deepEqual(chats.snapshot().chats[0].clarification, {
+    ...question,
+    replyIndex: 1,
+  });
   const choice = {
     chatId: id,
     text: 'Customer reply',
@@ -203,4 +206,111 @@ test('a saved clarification survives restart and a choice can only be submitted 
     question.question,
   );
   assert.throws(() => chats.send(choice), /already been answered/);
+});
+
+test('response cards keep their reply when later turns write more cards and the chat reopens', async () => {
+  let saved;
+  const store = {
+    list: () => (saved ? [structuredClone(saved)] : []),
+    put: (_key, record) => {
+      saved = structuredClone(record);
+    },
+  };
+  let chats;
+  const provider = {
+    open: (_options, id) => ({
+      async *reply(_text, _signal, _files, userText) {
+        if (userText !== 'Unrelated follow-up') {
+          chats.chatWork(id, {
+            connectorCheck: {
+              connector: 'stripe',
+              tool: 'list_disputes',
+              checkedAt: userText,
+            },
+          });
+        }
+        if (userText === 'First read') {
+          chats.chatWork(id, {
+            connectorDraft: {
+              connection: 'linear',
+              parameters: { body: 'Draft' },
+              version: 1,
+            },
+          });
+          chats.offerResolutionReview(id, { id: 'resolution', version: 1 });
+          chats.offerPlaybookAction(id, {
+            requestId: 'playbook',
+            kind: 'saved',
+          });
+        }
+        yield { type: 'text', text: userText };
+      },
+      close() {},
+    }),
+  };
+  chats = new ChatService(provider, () => {}, store);
+  const chatId = chats.send({ text: 'First read' });
+  await settled(chats, chatId);
+  chats.dismissResolutionReview(chatId, 'resolution', 1);
+  chats.send({ chatId, text: 'Unrelated follow-up' });
+  await settled(chats, chatId);
+  chats.send({ chatId, text: 'Repeat read' });
+  await settled(chats, chatId);
+  await chats.close();
+
+  chats = new ChatService(provider, () => {}, store);
+  const chat = chats.snapshot().chats[0];
+  assert.deepEqual(
+    chat.connectorChecks.map((check) => check.replyIndex),
+    [5, 1],
+  );
+  assert.equal(chat.connectorDraft.replyIndex, 1);
+  assert.equal(chat.playbookAction.replyIndex, 1);
+  assert.equal(chat.resolutionReview.replyIndex, 1);
+  assert.equal(chat.resolutionReview.dismissed, true);
+});
+
+test('legacy evidence gets a fixed position when newer messages are added', async () => {
+  const store = {
+    list: () => [
+      {
+        version: 1,
+        chat: {
+          id: 'legacy',
+          title: 'Legacy chat',
+          status: 'idle',
+          messages: [
+            { role: 'user', text: 'Read disputes' },
+            { role: 'assistant', text: 'Read complete' },
+          ],
+          connectorChecks: [
+            {
+              connector: 'stripe',
+              tool: 'list_disputes',
+              checkedAt: '2026-11-01T00:00:00.000Z',
+            },
+          ],
+        },
+      },
+    ],
+    put() {},
+  };
+  const chats = new ChatService(
+    {
+      open: () => ({
+        async *reply() {
+          yield { type: 'text', text: 'Follow-up reply' };
+        },
+        close() {},
+      }),
+    },
+    () => {},
+    store,
+  );
+  const chatId = chats.send({ chatId: 'legacy', text: 'Follow up' });
+  await settled(chats, chatId);
+  const chat = chats.snapshot().chats[0];
+  assert.equal(chat.messages.length, 4);
+  assert.equal(chat.connectorChecks[0].replyIndex, 1);
+  await chats.close();
 });

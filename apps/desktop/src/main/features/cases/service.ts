@@ -395,11 +395,19 @@ export class CaseService {
         ? c
         : { ...c, status, workflowStatus: c.status };
     };
-    if (this.context().context.kind === 'team')
+    if (this.context().context.kind === 'team') {
+      const cases = this.team?.sync.cases() ?? [];
       return {
         revision: this.revision,
         customerRevision: this.customerRevision,
-        cases: (this.team?.sync.cases() ?? []).map((c) => {
+        pendingChangeIds: cases.length
+          ? this.team!.sync.outbox().flatMap((op) =>
+              (op.type === 'undo' || op.type === 'redo') && op.changeId
+                ? [op.changeId]
+                : [],
+            )
+          : [],
+        cases: cases.map((c) => {
           const source = parseRequestKey(c.requestKey)?.kind;
           return shown({
             ...this.withChats(c),
@@ -407,6 +415,7 @@ export class CaseService {
           });
         }),
       };
+    }
     return {
       revision: this.revision,
       customerRevision: this.customerRevision,
@@ -2142,35 +2151,51 @@ export class CaseService {
     changeId: string,
     op: CaseOperation,
   ): { ok: true } | { error: string } {
+    return this.reverseChange(caseId, changeId, op, 'undo');
+  }
+
+  reverseChange(
+    caseId: string,
+    changeId: string,
+    op: CaseOperation,
+    action: 'undo' | 'redo',
+  ): { ok: true } | { error: string } {
     if (op.context.context.kind === 'team')
-      return this.team!.undo(caseId, changeId, op);
+      return this.team!.reverseChange(caseId, changeId, op, action);
     this.authorize(caseId, op);
     const change = this.store.change(caseId, changeId);
     if (!change) throw Error('unknown-change');
-    if (change.undoneAt) throw Error('already-undone');
+    const redo = action === 'redo';
+    if (redo && !change.undoneAt) throw Error('case-changed');
+    if (!redo && change.undoneAt) throw Error('already-undone');
     const owner = this.store.owner(caseId)!;
     if (
       ![change.by, change.onBehalfOf, owner.owner_id].includes(LOCAL_PERSON) ||
       change.systemOwned ||
-      (change.after ?? change.before)?.section === 'resolution' ||
-      (change.before?.section === 'actions' &&
-        change.before.pill !== 'Proposed')
+      [change.before, change.after].some(
+        (value) =>
+          value?.section === 'resolution' ||
+          (value?.section === 'actions' && value.pill !== 'Proposed'),
+      )
     )
       throw Error('reserved-field');
     const version = this.store.version(caseId, change.entryId);
-    if (change.version === undefined || version !== change.version)
+    if (
+      change.version === undefined ||
+      version !== change.version + (redo ? 1 : 0)
+    )
       return { error: CHANGED_SINCE };
     this.guard(op);
     this.store.writeEntry({
       caseId,
       entryId: change.entryId,
-      value: change.before,
+      value: redo ? change.after : change.before,
       position: this.store.position(caseId, change.entryId) ?? 0,
       version: version + 1,
       expectedVersion: version,
       by: LOCAL_PERSON,
       at: this.now(),
-      undo: changeId,
+      reversal: { id: changeId, action },
     });
     this.emit();
     return { ok: true };

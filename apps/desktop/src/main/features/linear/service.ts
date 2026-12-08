@@ -1,4 +1,6 @@
-import { createHash } from 'node:crypto';
+import type { ConnectorDraftTeam } from '../../../contracts/connector-draft';
+import type { DraftReview } from '../../../contracts/connections';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { LinearAccess, LinearSnapshot } from '../../../contracts/linear';
 import { LinearRemote } from '../../integrations/linear.ts';
@@ -147,6 +149,7 @@ export class LinearConnector {
   }
   private async establish(interactive: boolean, guard?: () => void) {
     const epoch = this.epoch;
+    const savedTokens = this.record.tokens;
     const remote = this.createRemote(
       this.record,
       async () => {
@@ -186,7 +189,6 @@ export class LinearConnector {
               annotations: { ...tool.annotations, readOnlyHint: true },
             }))
         : tools;
-    this.state = 'connected';
     this.message = undefined;
     // Identity is optional: do not invent a workspace or identity from a successful login.
     if (
@@ -205,6 +207,18 @@ export class LinearConnector {
         /* Optional identity lookup must not invalidate a working connection. */
       }
     }
+    if (epoch !== this.epoch) throw Error('Linear disconnected.');
+    guard?.();
+    if (!this.record.draftBinding) {
+      this.record.draftBinding = interactive
+        ? randomUUID()
+        : createHash('sha256')
+            .update(JSON.stringify([this.account, savedTokens]))
+            .digest('hex');
+      await this.save();
+      if (epoch !== this.epoch) throw Error('Linear disconnected.');
+    }
+    this.state = 'connected';
   }
   async connect(access: LinearAccess, guard?: () => void) {
     await this.loaded;
@@ -264,7 +278,11 @@ export class LinearConnector {
   cancelChat(chatId: string) {
     this.actions.cancelChat(chatId);
   }
-  async agent(chatId: string, guard?: () => void) {
+  async agent(
+    chatId: string,
+    guard?: () => void,
+    replyIndex?: () => number | undefined,
+  ) {
     const accountGeneration = this.accountContext?.generation();
     if (this.accountContext && !(await this.accountContext.canUse())) return;
     await this.status();
@@ -284,14 +302,13 @@ export class LinearConnector {
         throw Error('Linear disconnected or this request was cancelled.');
     };
     return {
-      binding: createHash('sha256')
-        .update(JSON.stringify([this.account, this.record.tokens]))
-        .digest('hex'),
+      binding: this.record.draftBinding!,
       tools,
       call: async (
         name: string,
         supplied: Record<string, unknown>,
         signal?: AbortSignal,
+        draftReview?: DraftReview,
       ) => {
         active();
         const tool = tools.find((item) => item.name === name);
@@ -343,9 +360,81 @@ export class LinearConnector {
                   return `Read back issue ${issue.id} in Linear and checked the supplied fields.`;
               }
             : undefined,
+          undefined,
+          undefined,
+          undefined,
+          replyIndex?.(),
+          draftReview,
         );
       },
     };
+  }
+  async draftTeams(
+    chatId: string,
+    binding: string,
+    operation: string,
+    guard: () => void,
+  ): Promise<ConnectorDraftTeam[]> {
+    const agent = await this.agent(chatId, guard);
+    guard();
+    if (
+      !agent ||
+      agent.binding !== binding ||
+      !agent.tools.some(
+        (tool) =>
+          tool.name === operation &&
+          tool.annotations?.readOnlyHint !== true &&
+          (tool.inputSchema.properties?.team as { type?: unknown } | undefined)
+            ?.type === 'string',
+      ) ||
+      !agent.tools.some(
+        (tool) =>
+          tool.name === 'list_teams' && tool.annotations?.readOnlyHint === true,
+      )
+    )
+      return [];
+
+    const teams = new Map<string, ConnectorDraftTeam>();
+    const cursors = new Set<string>();
+    const signal = AbortSignal.timeout(8000);
+    let cursor: string | undefined;
+    do {
+      const result = await agent.call(
+        'list_teams',
+        cursor ? { cursor } : {},
+        signal,
+      );
+      guard();
+      if (result.isError) throw Error('linear-teams-unavailable');
+      const text = result.content.find((part) => part.type === 'text');
+      const page =
+        result.structuredContent ??
+        (text?.type === 'text' ? JSON.parse(text.text) : undefined);
+      const rows: unknown = Array.isArray(page) ? page : page?.teams;
+      if (!Array.isArray(rows)) throw Error('linear-teams-unavailable');
+      for (const row of rows) {
+        const value = row?.key || row?.id;
+        const name = row?.hierarchyName || row?.name;
+        if (
+          typeof value === 'string' &&
+          value &&
+          typeof name === 'string' &&
+          name
+        )
+          teams.set(value, {
+            value,
+            label: row.key && name !== value ? `${name} (${value})` : name,
+          });
+      }
+      cursor =
+        page?.hasNextPage && typeof page.cursor === 'string'
+          ? page.cursor
+          : undefined;
+      if (cursor && cursors.has(cursor))
+        throw Error('linear-teams-unavailable');
+      if (cursor) cursors.add(cursor);
+    } while (cursor);
+    return [...teams.values()].sort((a, b) => a.label.localeCompare(b.label));
   }
   async decide(id: string, decision: 'approve' | 'deny' | 'checked') {
     await this.loaded;

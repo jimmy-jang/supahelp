@@ -379,6 +379,51 @@ test('Undo uses the committed version, handles deletion and refuses repeated or 
   a.service.close();
 });
 
+test('Redo restores older undone changes after restart and refuses to overwrite later edits', async () => {
+  let a = open();
+  const id = await a.service.create(chat('redo'), a.op());
+  const entry = () => a.service.read(id, a.op()).entries[0];
+  const redo = (change) =>
+    a.service.reverseChange(id, change.changeId, a.op(), 'redo');
+  const added = await a.service.edit(id, undefined, finding('First'), a.op());
+  a.service.undo(id, added.changeId, a.op());
+  assert.equal(entry(), undefined);
+  a.service.close();
+
+  const old = new DatabaseSync(a.file);
+  old.exec('ALTER TABLE changes DROP COLUMN first_undone_at');
+  old.close();
+  a = open(a.file);
+  await a.service.prepare(a.op());
+  assert.deepEqual(redo(added), { ok: true });
+  assert.equal(entry().id, added.entryId);
+  assert.equal(entry().text, 'First');
+  assert.equal(entry().version, 3);
+  assert.throws(() => redo(added), /case-changed/);
+
+  const edited = await a.service.edit(
+    id,
+    added.entryId,
+    finding('Second'),
+    a.op(),
+  );
+  a.service.undo(id, edited.changeId, a.op());
+  assert.deepEqual(redo(edited), { ok: true });
+  assert.equal(entry().text, 'Second');
+  a.service.undo(id, edited.changeId, a.op());
+  await a.service.edit(id, added.entryId, finding('Third'), a.op());
+  assert.deepEqual(redo(edited), { error: CHANGED_SINCE });
+  assert.equal(entry().text, 'Third');
+
+  const removed = await a.service.edit(id, added.entryId, undefined, a.op());
+  a.service.undo(id, removed.changeId, a.op());
+  assert.deepEqual(redo(removed), { ok: true });
+  assert.equal(entry(), undefined);
+  assert.deepEqual(a.service.undo(id, removed.changeId, a.op()), { ok: true });
+  assert.equal(entry().text, 'Third');
+  a.service.close();
+});
+
 test('reserved metadata, verified action claims and system-owned entries cannot be changed', async () => {
   const a = open(),
     id = await a.service.create(chat('e'), a.op());

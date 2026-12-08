@@ -6,6 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
   CallToolResultSchema,
+  ToolListChangedNotificationSchema,
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
 import {
@@ -31,7 +32,7 @@ export class McpConnection {
   private failedSave = false;
   private directAuth?: ApiAuthorization;
   private broker?: OAuthBroker;
-  private changed: () => void;
+  private changed: (toolsChanged?: boolean) => void;
   get verificationCode() {
     return this.directAuth?.verificationCode;
   }
@@ -40,7 +41,7 @@ export class McpConnection {
     record: CatalogRecord,
     save: () => Promise<void>,
     open: (url: string) => Promise<void>,
-    changed = () => {},
+    changed: (toolsChanged?: boolean) => void = () => {},
     broker?: OAuthBroker,
   ) {
     this.provider = provider;
@@ -50,6 +51,14 @@ export class McpConnection {
     this.changed = changed;
     this.broker = broker;
   }
+  private createClient() {
+    const client = new Client({ name: 'supahelp-desktop', version: '1.0.0' });
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      if (this.client === client) this.changed(true);
+    });
+    return client;
+  }
+
   async connect(interactive: boolean) {
     const endpoint = connectionUrl(
       (this.provider.regions?.[this.record.values.region] ??
@@ -229,7 +238,7 @@ export class McpConnection {
         return bounded;
       },
     };
-    let client = new Client({ name: 'supahelp-desktop', version: '1.0.0' });
+    let client = this.createClient();
     let transport = new StreamableHTTPClientTransport(endpoint, options);
     this.client = client;
     this.transport = transport;
@@ -245,7 +254,7 @@ export class McpConnection {
           throw error;
         await transport.finishAuth(await returning.code());
         await client.close();
-        client = new Client({ name: 'supahelp-desktop', version: '1.0.0' });
+        client = this.createClient();
         transport = new StreamableHTTPClientTransport(endpoint, options);
         this.client = client;
         this.transport = transport;

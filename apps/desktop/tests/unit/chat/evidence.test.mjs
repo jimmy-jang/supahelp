@@ -165,3 +165,29 @@ test('reads cap at 60', async () => {
   assert.equal(work().reads.length, 60);
   assert.equal(work().connectorChecks.length, 1);
 });
+
+test('lookup evidence records provider IDs from structured results without matching prose', () => {
+  const read = evidenceRecord(
+    'salesforce',
+    'find_case_by_number',
+    {},
+    {
+      ...text('Text with an example ch_Ignored1234'),
+      structuredContent: {
+        records: [
+          { id: 4821 },
+          { Id: '1GDriveOpaqueId' },
+          { issueId: 'cc991740-6f7b-4df0-a6ad-cc94bf11791e' },
+        ],
+      },
+    },
+    now,
+    'grant-1',
+  );
+  assert.deepEqual(read.ids, [
+    '4821',
+    '1GDriveOpaqueId',
+    'cc991740-6f7b-4df0-a6ad-cc94bf11791e',
+  ]);
+  assert.equal(read.binding, 'grant-1');
+});

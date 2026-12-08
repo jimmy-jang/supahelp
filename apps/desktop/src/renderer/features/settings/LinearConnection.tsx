@@ -8,7 +8,7 @@ import { useLinear } from './useLinear';
 // Linear's detail page body: sign-in or account, then what it can read and change.
 export function LinearConnection({ tool }: { tool: CatalogTool }) {
   const { snapshot, error, setError } = useLinear();
-  const [access, setAccess] = useState('Read only');
+  const [access, setAccess] = useState('Read + changes');
   const [busy, setBusy] = useState(false);
   const connected = snapshot?.state === 'connected';
   const connecting = snapshot?.state === 'connecting';

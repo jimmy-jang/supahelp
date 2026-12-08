@@ -1,4 +1,8 @@
-import { connectorDraftTextField } from '../../../contracts/connector-draft.ts';
+import { DraftTargetError } from '../../integrations/connection-api.ts';
+import {
+  CONNECTOR_DRAFT_TEXT_LIMIT,
+  connectorDraftEditableFields,
+} from '../../../contracts/connector-draft.ts';
 import type { CaseOperation, CaseService } from '../cases/service';
 import type { PlaybookService } from '../playbooks/service';
 import { randomUUID } from 'node:crypto';
@@ -53,6 +57,7 @@ type ChatProvider = {
   linkCase?(chatId: string, caseId: string, background?: BackgroundCase): void;
 };
 type Turn = {
+  replyIndex: number;
   controller: AbortController;
   done: Promise<void>;
   background: boolean;
@@ -65,6 +70,7 @@ export type ChatOutput =
   | { type: 'step'; server: string; tool: string };
 
 export type ChatSession = {
+  toolsChanged?(): boolean;
   readonly provider?: ProviderId;
   reply(
     text: string,
@@ -127,6 +133,7 @@ const errors: Record<string, string> = {
     'OpenAI authentication failed. Check your selected connection in Models settings.',
   'connector-draft-changed':
     'Connect the original destination or ask Supa to prepare a new draft for the current connection.',
+  'linear-teams-unavailable': 'Linear teams could not be loaded. Try again.',
   'connector-draft-reviewed':
     'Check the existing action receipt before requesting another review.',
   'reply-draft-changed':
@@ -143,6 +150,7 @@ const errors: Record<string, string> = {
 };
 
 export function publicChatError(error: unknown): string {
+  if (error instanceof DraftTargetError) return error.message;
   return (
     (error instanceof Error &&
       Object.hasOwn(errors, error.message) &&
@@ -198,7 +206,24 @@ export class ChatService {
         chat.notice = 'Reply interrupted when Supahelp closed.';
       chat.status = 'idle';
       delete chat.step;
+      delete chat.toolServers;
       delete chat.fileApproval;
+      // Older records have no turn metadata. Freeze them at the last saved
+      // reply so subsequent messages cannot move them again.
+      const replyIndex = chat.messages.findLastIndex(
+        (m) => m.role === 'assistant',
+      );
+      for (const card of [
+        chat.connectorDraft,
+        chat.customerReply,
+        chat.clarification,
+        chat.playbookAction,
+        chat.resolutionReview,
+        ...(chat.evidence ?? []),
+        ...(chat.connectorChecks ?? []),
+      ]) {
+        if (card) card.replyIndex ??= replyIndex;
+      }
       chats.set(chat.id, chat);
     }
     this.chats = chats;
@@ -336,7 +361,11 @@ export class ChatService {
     let session = this.sessions.get(id);
     const text = input.text.trim() ? input.text : '';
     let prompt = text || 'Please review the attached files.';
-    if (session && JSON.stringify(options) !== JSON.stringify(chat.options)) {
+    if (
+      session &&
+      (session.toolsChanged?.() ||
+        JSON.stringify(options) !== JSON.stringify(chat.options))
+    ) {
       session.close();
       session = undefined;
     }
@@ -477,7 +506,12 @@ export class ChatService {
     delete chat.notice;
     const controller = new AbortController();
     // Reserve before the async iterator can publish or accept a second send.
-    const turn: Turn = { controller, done: Promise.resolve(), background };
+    const turn: Turn = {
+      controller,
+      done: Promise.resolve(),
+      background,
+      replyIndex: chat.messages.length - 1,
+    };
     this.turns.set(id, turn);
     this.publish(chat);
     let detach = () => {};
@@ -518,6 +552,7 @@ export class ChatService {
           pending.settle(false);
         chat.status = 'idle';
         delete chat.step;
+        delete chat.toolServers;
         if (controller.signal.aborted) chat.notice = 'Reply stopped.';
         // A run's session always closes: after an account switch its case
         // lookup reads the next database and finds nothing.
@@ -548,6 +583,10 @@ export class ChatService {
     step?: (server: string, tool: string) => void,
   ): Promise<unknown> {
     const response = chat.messages.at(-1)!;
+    let raw = '';
+    // Saved drafts show on their cards; the reply never repeats them.
+    const show = () =>
+      (response.text = withoutDraftText(raw, draftTexts(chat)));
     try {
       for await (const output of session.reply(
         prompt,
@@ -559,11 +598,14 @@ export class ChatService {
         if (output.type === 'model') chat.model = output.model;
         else if (output.type === 'step') {
           chat.step = { server: output.server, tool: output.tool };
+          const servers = (chat.toolServers ??= []);
+          if (!servers.includes(output.server)) servers.push(output.server);
           step?.(output.server, output.tool);
         } else {
-          if (response.text.length + output.text.length > 128000)
+          if (raw.length + output.text.length > 128000)
             throw Error('chat-limit');
-          response.text += output.text;
+          raw += output.text;
+          show();
           delete chat.step;
         }
         this.schedulePublish(chat);
@@ -574,6 +616,9 @@ export class ChatService {
         chat.error = publicChatError(error);
         return error;
       }
+    } finally {
+      // A draft saved after the text was written.
+      show();
     }
   }
 
@@ -713,21 +758,44 @@ export class ChatService {
       readOnlyChats.has(chatId)
     )
       throw Error('case-turn-ended');
-    chat.resolutionReview = review;
+    chat.resolutionReview = {
+      id: review.id,
+      version: review.version,
+      replyIndex:
+        chat.resolutionReview?.id === review.id
+          ? chat.resolutionReview.replyIndex
+          : turn.replyIndex,
+    };
     this.publish(chat);
   }
 
-  editConnectorDraft(chatId: string, version: number, body: string) {
+  editConnectorDraft(
+    chatId: string,
+    version: number,
+    changes: Record<string, unknown>,
+    teams: string[] = [],
+  ) {
     const draft = this.readConnectorDraft(chatId, version);
-    const field = connectorDraftTextField(draft.parameters);
-    if (!field || !body.trim() || body.length > 12000)
+    const { body, title, team } = connectorDraftEditableFields(draft);
+    const entries = Object.entries(changes);
+    if (
+      !entries.length ||
+      entries.some(
+        ([key, value]) =>
+          typeof value !== 'string' ||
+          value.length > CONNECTOR_DRAFT_TEXT_LIMIT ||
+          (!value.trim() && !(key === body && key === 'description')) ||
+          (key !== body &&
+            key !== title &&
+            !(key === team && teams.includes(value))),
+      )
+    )
+      throw Error('invalid-message');
+    const parameters = { ...draft.parameters, ...changes };
+    if (JSON.stringify(parameters).length > 48000)
       throw Error('invalid-message');
     const chat = this.chats.get(chatId)!;
-    chat.connectorDraft = {
-      ...draft,
-      version: version + 1,
-      parameters: { ...draft.parameters, [field]: body },
-    };
+    chat.connectorDraft = { ...draft, version: version + 1, parameters };
     this.publish(chat);
   }
 
@@ -743,10 +811,12 @@ export class ChatService {
     return chat.connectorDraft;
   }
 
-  readChatEvidence(chatId: string, ticketId: number) {
+  readChatEvidence(chatId: string, ticketId: number, site: string | undefined) {
     return this.chats
       .get(chatId)
-      ?.evidence?.find((record) => record.ticketId === ticketId);
+      ?.evidence?.find(
+        (record) => record.ticketId === ticketId && record.site === site,
+      );
   }
 
   readCustomerReply(chatId: string, version: number) {
@@ -764,6 +834,10 @@ export class ChatService {
     this.publish(chat);
   }
 
+  activeReplyIndex(chatId: string) {
+    return this.turns.get(chatId)?.replyIndex;
+  }
+
   chatWork(
     chatId: string,
     update?: Partial<
@@ -778,7 +852,10 @@ export class ChatService {
         | 'reads'
         | 'decision'
       >
-    >,
+    > & {
+      ticketRead?: NonNullable<Conversation['evidence']>[number];
+      connectorCheck?: NonNullable<Conversation['connectorChecks']>[number];
+    },
   ) {
     const chat = this.chats.get(chatId);
     const turn = this.turns.get(chatId);
@@ -793,7 +870,86 @@ export class ChatService {
     )
       throw Error('chat-closed');
     if (update) {
-      Object.assign(chat, update);
+      const { replyIndex } = turn;
+      const {
+        customerReply,
+        clarification,
+        connectorDraft,
+        ticketRead,
+        connectorCheck,
+        connectorChecks,
+        ...otherWork
+      } = update;
+      Object.assign(chat, otherWork);
+      if (connectorChecks) {
+        const newest = connectorChecks[0];
+        if (newest) {
+          chat.connectorChecks = [
+            { ...newest, replyIndex },
+            ...(chat.connectorChecks ?? []).filter(
+              (entry) =>
+                entry.replyIndex !== replyIndex ||
+                entry.connector !== newest.connector ||
+                entry.tool !== newest.tool,
+            ),
+          ];
+        }
+      }
+      if (clarification) chat.clarification = { ...clarification, replyIndex };
+      if (customerReply) {
+        const prior = chat.customerReply;
+        chat.customerReply = {
+          ...customerReply,
+          replyIndex:
+            prior?.site === customerReply.site &&
+            prior.ticketId === customerReply.ticketId
+              ? prior.replyIndex
+              : replyIndex,
+        };
+      }
+      if (connectorDraft) {
+        const prior = chat.connectorDraft;
+        chat.connectorDraft = {
+          ...connectorDraft,
+          replyIndex:
+            prior &&
+            prior.binding === connectorDraft.binding &&
+            prior?.connection === connectorDraft.connection &&
+            prior.operation === connectorDraft.operation
+              ? prior.replyIndex
+              : replyIndex,
+        };
+      }
+      if (ticketRead) {
+        const entries = chat.evidence ?? [];
+        chat.evidence = [
+          { ...ticketRead, replyIndex },
+          ...entries
+            .filter(
+              (entry) =>
+                entry.replyIndex === replyIndex &&
+                entry.site === ticketRead.site &&
+                entry.ticketId !== ticketRead.ticketId,
+            )
+            .slice(0, 5),
+          ...entries.filter((entry) => entry.replyIndex !== replyIndex),
+        ];
+      }
+      if (connectorCheck) {
+        const entries = chat.connectorChecks ?? [];
+        chat.connectorChecks = [
+          { ...connectorCheck, replyIndex },
+          ...entries
+            .filter(
+              (entry) =>
+                entry.replyIndex === replyIndex &&
+                (entry.connector !== connectorCheck.connector ||
+                  entry.tool !== connectorCheck.tool),
+            )
+            .slice(0, 7),
+          ...entries.filter((entry) => entry.replyIndex !== replyIndex),
+        ];
+      }
       this.publish(chat);
     }
     return {
@@ -815,14 +971,14 @@ export class ChatService {
       chat.resolutionReview.version !== version
     )
       return;
-    delete chat.resolutionReview;
+    chat.resolutionReview.dismissed = true;
     this.publish(chat);
   }
 
   /** Waits for the user to approve a project file change; false if the turn ends first. */
   requestFileApproval(
     chatId: string,
-    request: Omit<FileApproval, 'requestId'>,
+    request: Omit<FileApproval, 'requestId' | 'replyIndex'>,
   ): Promise<boolean> {
     const chat = this.chats.get(chatId),
       turn = this.turns.get(chatId);
@@ -835,7 +991,11 @@ export class ChatService {
       return Promise.resolve(false);
     const signal = turn.controller.signal;
     const entry = {
-      request: { requestId: randomUUID(), ...request },
+      request: {
+        requestId: randomUUID(),
+        ...request,
+        replyIndex: turn.replyIndex,
+      },
       settle(_approved: boolean) {},
     };
     const queue = this.approvals.get(chatId) ?? [];
@@ -878,7 +1038,7 @@ export class ChatService {
       readOnlyChats.has(chatId)
     )
       throw Error('case-turn-ended');
-    chat.playbookAction = action;
+    chat.playbookAction = { ...action, replyIndex: turn.replyIndex };
     if (action.kind === 'saved') chat.playbookFocusId = action.playbookId;
     this.publish(chat);
   }
@@ -980,4 +1140,55 @@ export class ChatService {
     this.revision++;
     this.changed(this.snapshot());
   }
+}
+
+const DRAFT_ECHO_MIN = 40;
+const flat = (text: string) =>
+  text
+    .replace(/^[ \t]*>[ \t]?/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+function draftTexts(chat: Conversation) {
+  return [
+    chat.customerReply?.body,
+    ...Object.values(chat.connectorDraft?.parameters ?? {}),
+  ].filter(
+    (value): value is string =>
+      typeof value === 'string' && flat(value).length >= DRAFT_ECHO_MIN,
+  );
+}
+
+/**
+ * Drops runs of lines that only repeat a saved draft (quoted or not). A run
+ * counts once it carries enough draft text, so a short shared phrase stays.
+ * A line still streaming is a prefix of the draft, so it is hidden too.
+ */
+export function withoutDraftText(text: string, drafts: string[]) {
+  const bodies = drafts.map(flat);
+  if (!bodies.length) return text;
+  const lines = text.split('\n');
+  const inDraft = (line: string) => {
+    const value = flat(line);
+    return !value || bodies.some((body) => body.includes(value));
+  };
+  const keep = lines.map(() => true);
+  for (let start = 0; start < lines.length; ) {
+    if (!inDraft(lines[start])) {
+      start++;
+      continue;
+    }
+    let end = start;
+    while (end < lines.length && inDraft(lines[end])) end++;
+    if (flat(lines.slice(start, end).join(' ')).length >= DRAFT_ECHO_MIN)
+      for (let index = start; index < end; index++)
+        keep[index] = !lines[index].trim();
+    start = end;
+  }
+  if (keep.every(Boolean)) return text;
+  return lines
+    .filter((_, index) => keep[index])
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }

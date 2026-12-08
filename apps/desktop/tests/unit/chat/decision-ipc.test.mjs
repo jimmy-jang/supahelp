@@ -185,7 +185,18 @@ test('confirm after draft edit is refused', async (t) => {
   s.work = s.prepared();
   const chatId = s.chats.send({ text: 'Refund them?' });
   await until(() => s.chat(chatId).status === 'idle');
-  s.chats.editConnectorDraft(chatId, 1, 'Refund for the second charge');
+  const edit = (changes) =>
+    s.call('chat:edit-connector-draft', { chatId, version: 1, changes });
+  assert.equal(
+    (await edit({ description: 'Revised', charge_id: 'other' })).ok,
+    false,
+  );
+  assert.deepEqual(s.chat(chatId).connectorDraft.parameters, DRAFT.parameters);
+  assert.equal(
+    (await edit({ description: 'Refund for the second charge' })).ok,
+    true,
+  );
+  assert.equal((await edit({ description: 'Stale wording' })).ok, false);
   const edited = s.chat(chatId).connectorDraft;
   assert.equal(edited.version, 2);
   const result = await s.confirm(chatId, 'refund');
@@ -208,7 +219,7 @@ test('decision and draft survive restart', async (t) => {
   // A new process starts with no read-only chats.
   readOnlyChats.delete(id);
   assert.deepEqual(after.chat(id).decision, DECISION);
-  assert.deepEqual(after.chat(id).connectorDraft, DRAFT);
+  assert.deepEqual(after.chat(id).connectorDraft, { ...DRAFT, replyIndex: 1 });
   assert.equal((await after.confirm(id, 'refund')).ok, true);
   assert.deepEqual(after.reviews, [{ chatId: id, version: 1 }]);
   assert.equal(after.chat(id).decision.outcome.kind, 'accepted');

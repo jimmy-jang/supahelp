@@ -1,5 +1,16 @@
 import type { Conversation } from '../../../contracts/chat.ts';
 import { connectionCatalog } from '../../fixtures/connections.ts';
+import { toolTitle } from './action-fields.ts';
+
+export function stepConnector(server: string) {
+  if (['supahelp-chat', 'supahelp-case', 'supahelp-playbooks'].includes(server))
+    return undefined;
+  const id = server.replaceAll('_', '-');
+  const name =
+    connectionCatalog.find((item) => item.id === id)?.name ??
+    id.charAt(0).toUpperCase() + id.slice(1);
+  return { id, name };
+}
 
 /** Turns the tool a running reply is calling into a short status and a logo id. */
 export function stepLabel({
@@ -39,9 +50,8 @@ export function stepLabel({
             : 'Looking up Playbooks…',
       logo: '',
     };
-  const logo = server.replaceAll('_', '-');
-  const name =
-    connectionCatalog.find((item) => item.id === logo)?.name ??
-    logo.charAt(0).toUpperCase() + logo.slice(1);
-  return { text: `Using ${name}…`, logo };
+  const connector = stepConnector(server);
+  return connector
+    ? { text: `${connector.name} · ${toolTitle(tool)}…`, logo: connector.id }
+    : { text: 'Working on your request…', logo: '' };
 }

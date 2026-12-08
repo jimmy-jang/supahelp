@@ -258,7 +258,14 @@ export function DecisionPanel({
       ) : (
         selected?.reply && (
           <ActionFields
-            fields={[{ label: 'Reply', text: selected.reply, long: true }]}
+            fields={[
+              {
+                key: 'reply',
+                label: 'Reply',
+                text: selected.reply,
+                long: true,
+              },
+            ]}
           />
         )
       )}

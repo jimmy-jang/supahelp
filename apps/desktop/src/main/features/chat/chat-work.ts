@@ -10,6 +10,7 @@ import type {
 } from '../../../contracts/chat.ts';
 import type { AgentTools } from '../../integrations/connector-agent.ts';
 import { ConnectionActionError } from '../connections/actions.ts';
+import { DraftTargetError } from '../../integrations/connection-api.ts';
 import { guideFor, guideText, SCENARIO_GUIDES } from './investigation.ts';
 
 const ticket = {
@@ -74,15 +75,32 @@ export function chatWorkAgent(input: {
   receipts(): Promise<unknown>;
   destinations?: Map<
     string,
-    { binding: string; destination: string; tools: Tool[] }
+    {
+      binding: string;
+      destination: string;
+      tools: Tool[];
+      draftTarget?: (
+        operation: string,
+        parameters: Record<string, unknown>,
+        signal?: AbortSignal,
+      ) => Promise<string | undefined>;
+    }
   >;
-  zendesk?: { site: string; agent: AgentTools };
+  zendesk?: {
+    site: string;
+    agent: AgentTools;
+    // Its approval re-reads this draft version before sending.
+    approvalAgent?: (version: number) => Promise<AgentTools | undefined>;
+  };
   // An Auto run: plan and prepare only, never ask or reply.
   run?: boolean;
   // A read's evidence label (`readLabel` with the connector's display name).
   labelOf(read: EvidenceRead): string;
 }): AgentTools {
   const zen = input.run ? undefined : input.zendesk;
+  const writable = [...(input.destinations ?? [])].filter(([, destination]) =>
+    destination.tools.some((tool) => tool.annotations?.readOnlyHint !== true),
+  );
   let proposing = false;
   const validator = new AjvJsonSchemaValidator();
   const result = (value: unknown, isError = false) => ({
@@ -201,12 +219,12 @@ export function chatWorkAgent(input: {
         },
       },
     ),
-    ...(input.destinations?.size
+    ...(writable.length
       ? [
           tool(
             'save_connector_draft',
-            'Save the exact parameters for a connected destination write for review in chat. This does not execute it. Use the connector tool schema and pass the current connector draft version or 0. Available destinations: ' +
-              [...input.destinations.keys()].join(', '),
+            'Save the exact parameters for a connected destination write for review in chat. This does not execute it. The user sees it on its draft card: never repeat its text in your reply. Use the connector tool schema and pass the current connector draft version or 0. Available destinations: ' +
+              writable.map(([id]) => id).join(', '),
             {
               connection: text,
               operation: text,
@@ -220,7 +238,7 @@ export function chatWorkAgent(input: {
       ? [
           tool(
             'save_zendesk_reply',
-            'Save or revise the full public customer reply. Pass the current draft version, or 0 when no draft exists. This does not send.',
+            'Save or revise the full public customer reply. Pass the current draft version, or 0 when no draft exists. This does not send. The user sees the saved text on its draft card: never repeat it in your reply.',
             {
               ticket_id: ticket,
               body: { ...text, maxLength: 12000 },
@@ -229,7 +247,7 @@ export function chatWorkAgent(input: {
           ),
           tool(
             'propose_zendesk_reply',
-            'Open send approval for the exact saved reply. Call when the user asks to send.',
+            'Open send approval for the exact saved reply on its card. Call when the user asks to send. It returns once the approval is open; the person approves on the card, so end your turn.',
             { version },
           ),
         ]
@@ -346,28 +364,93 @@ export function chatWorkAgent(input: {
               item.annotations?.readOnlyHint !== true,
           );
           const parameters = args.parameters;
+          if (work.clarification)
+            return result(
+              { error: 'Wait for the user’s answer before saving this draft.' },
+              true,
+            );
+          if (args.version !== (work.connectorDraft?.version ?? 0))
+            return result(
+              {
+                error:
+                  'This draft changed. Read get_chat_work and use the current draft version.',
+              },
+              true,
+            );
+          if (!destination)
+            return result(
+              { error: 'This connection is unavailable in this chat.' },
+              true,
+            );
+          if (!operation)
+            return result(
+              {
+                error:
+                  'This connection does not offer that write action. Check its available tools and access.',
+              },
+              true,
+            );
           if (
-            work.clarification ||
-            args.version !== (work.connectorDraft?.version ?? 0) ||
-            !destination ||
-            !operation ||
             !parameters ||
             typeof parameters !== 'object' ||
             Array.isArray(parameters) ||
-            JSON.stringify(parameters).length > 48000 ||
-            !validator.getValidator(operation.inputSchema)(parameters).valid
+            JSON.stringify(parameters).length > 48000
           )
             return result(
               {
                 error:
-                  'Use the current draft version and valid inputs for an available write tool.',
+                  'Use an object with the exact inputs for the selected write tool.',
+              },
+              true,
+            );
+          const validation = validator.getValidator(operation.inputSchema)(
+            parameters,
+          );
+          if (!validation.valid)
+            return result(
+              {
+                error: 'The draft inputs do not match the selected write tool.',
+                details: validation.errorMessage,
+              },
+              true,
+            );
+          let target: string | undefined;
+          try {
+            target = await destination.draftTarget?.(
+              operation.name,
+              parameters as Record<string, unknown>,
+              signal,
+            );
+          } catch (error) {
+            return result(
+              {
+                error:
+                  error instanceof DraftTargetError
+                    ? error.message
+                    : 'The connection could not verify the draft target. Check access and try the lookup again.',
+              },
+              true,
+            );
+          }
+          signal?.throwIfAborted();
+          const latest = input.current();
+          if (
+            latest.clarification ||
+            args.version !== (latest.connectorDraft?.version ?? 0)
+          )
+            return result(
+              {
+                error:
+                  'Chat work changed during the lookup. Read get_chat_work and try again.',
               },
               true,
             );
           input.save({
             connectorDraft: {
               connection: args.connection as string,
-              destination: destination.destination,
+              destination: target
+                ? `${destination.destination} · ${target}`
+                : destination.destination,
               binding: destination.binding,
               operation: operation.name,
               parameters: structuredClone(parameters) as Record<
@@ -418,11 +501,14 @@ export function chatWorkAgent(input: {
           if (saved && actions.length)
             for (const [key, target] of Object.entries(saved.parameters))
               if (
-                (key === 'id' || key.endsWith('_id')) &&
-                typeof target === 'string' &&
+                (key === 'id' || /(?:_id|[a-z]Id)$/.test(key)) &&
+                (typeof target === 'string' || typeof target === 'number') &&
                 !reads.some(
                   (read) =>
-                    read.record === target || read.ids?.includes(target),
+                    read.connector === saved.connection &&
+                    (!read.binding || read.binding === saved.binding) &&
+                    (read.record === String(target) ||
+                      read.ids?.includes(String(target))),
                 )
               )
                 return result(
@@ -545,7 +631,17 @@ export function chatWorkAgent(input: {
           );
         proposing = true;
         try {
-          return await proposeZendeskReply(zen.agent, draft, signal);
+          // The approval outlives this turn, so the person can edit the
+          // draft meanwhile; a changed draft cancels it at send time.
+          const agent = zen.approvalAgent
+            ? await zen.approvalAgent(draft.version)
+            : zen.agent;
+          if (!agent)
+            return result(
+              { error: 'Zendesk reply access is unavailable.' },
+              true,
+            );
+          return await proposeZendeskReply(agent, draft, signal);
         } finally {
           proposing = false;
         }
@@ -585,5 +681,6 @@ export async function proposeZendeskReply(
       updated_stamp: record.updated_at,
     },
     signal,
+    { version: draft.version },
   );
 }

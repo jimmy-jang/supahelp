@@ -16,8 +16,8 @@ test('labels and splits fields by value type', () => {
   assert.deepEqual(
     actionFields('create_google_doc', { name: 'Refund policy', text }),
     [
-      { label: 'Title', text: 'Refund policy', long: false },
-      { label: 'Content', text, long: true },
+      { key: 'name', label: 'Title', text: 'Refund policy', long: false },
+      { key: 'text', label: 'Content', text, long: true },
     ],
   );
   assert.deepEqual(
@@ -30,12 +30,13 @@ test('labels and splits fields by value type', () => {
       assignee: { user_id: 7 },
     }),
     [
-      { label: 'File ID', text: 'abc', long: false },
-      { label: 'Urgent', text: 'Yes', long: false },
-      { label: 'Labels', items: ['bug', 'p1'] },
+      { key: 'file_id', label: 'File ID', text: 'abc', long: false },
+      { key: 'urgent', label: 'Urgent', text: 'Yes', long: false },
+      { key: 'labels', label: 'Labels', items: ['bug', 'p1'] },
       {
+        key: 'assignee',
         label: 'Assignee',
-        fields: [{ label: 'User ID', text: '7', long: false }],
+        fields: [{ key: 'user_id', label: 'User ID', text: '7', long: false }],
       },
     ],
   );
@@ -76,9 +77,9 @@ test('Front approval prominently shows the frozen recipients and message', () =>
     },
   });
   assert.deepEqual(fields, [
-    { label: 'To', items: ['customer@example.test'] },
-    { label: 'Cc', items: ['colleague@example.test'] },
-    { label: 'Message', text: 'Reviewed reply', long: true },
-    { label: 'Draft ID', text: 'msg_1', long: false },
+    { key: 'to', label: 'To', items: ['customer@example.test'] },
+    { key: 'cc', label: 'Cc', items: ['colleague@example.test'] },
+    { key: 'body', label: 'Message', text: 'Reviewed reply', long: true },
+    { key: 'draftId', label: 'Draft ID', text: 'msg_1', long: false },
   ]);
 });

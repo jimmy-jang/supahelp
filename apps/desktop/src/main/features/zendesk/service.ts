@@ -1,4 +1,7 @@
-import type { ZendeskDecision } from '../../../contracts/connections.ts';
+import type {
+  DraftReview,
+  ZendeskDecision,
+} from '../../../contracts/connections.ts';
 import type { ZendeskSetup, ZendeskSnapshot } from '../../../contracts/zendesk';
 import {
   ZendeskAuthorizationError,
@@ -345,6 +348,7 @@ export class ZendeskConnector {
     source?: { caseId: string; resolutionId: string },
     guard?: () => void,
     pending?: (id: string) => void,
+    replyIndex?: () => number | undefined,
   ) {
     const accountGeneration = this.accountContext?.generation();
     if (this.accountContext && !(await this.accountContext.canUse())) return;
@@ -386,6 +390,7 @@ export class ZendeskConnector {
         name: string,
         args: Record<string, unknown>,
         signal?: AbortSignal,
+        draftReview?: DraftReview,
       ) => {
         active();
         if (name === 'check_reply_receipt') {
@@ -458,6 +463,8 @@ export class ZendeskConnector {
           effect,
           source,
           pending,
+          replyIndex?.(),
+          draftReview,
         );
       },
     };

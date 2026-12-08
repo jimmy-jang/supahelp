@@ -12,11 +12,11 @@ export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
   // Reconnect adds the scope Auto run reads views with; nothing else needs it.
   const autoRun = useAutoRun(0)?.available;
   const [site, setSite] = useState<string>();
-  // Starts at the stored access, so a reconnect keeps write access.
+  // Reconnects keep the access chosen during setup.
   const [picked, setAccess] = useState<string>();
   const access =
     picked ??
-    (snapshot?.setup?.access === 'write' ? 'Read + changes' : 'Read only');
+    (snapshot?.setup?.access === 'read' ? 'Read only' : 'Read + changes');
   const [busy, setBusy] = useState(false);
   const connected = snapshot?.state === 'connected';
   const connecting = snapshot?.state === 'connecting';

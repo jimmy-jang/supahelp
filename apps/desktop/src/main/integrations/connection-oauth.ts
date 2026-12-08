@@ -41,6 +41,7 @@ export type CatalogRecord = {
   tokens?: OAuthTokens;
   client?: Awaited<ReturnType<OAuthClientProvider['clientInformation']>>;
   expiresAt?: number;
+  draftBinding?: string;
   readTools?: Record<string, string>;
 };
 export type AuthEndpoints = {

@@ -46,8 +46,8 @@ app.whenReady().then(async () => {
       });
     });
     const packaged = join(
-      root,
-      `out/Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar`,
+      process.env.SUPAHELP_TEST_PACKAGE_DIR ?? join(root, 'out'),
+      `Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar`,
     );
     const boot = async (token) => {
       console.log(`Opening independent ${token} profile`);
@@ -158,7 +158,7 @@ app.whenReady().then(async () => {
       if (!id) await new Promise((resolve) => setTimeout(resolve, 25));
     }
     assert(id, 'the Cases page creates a shared case');
-    await invoke('editCaseEntry', {
+    const added = await invoke('editCaseEntry', {
       context: stamp,
       caseId: id,
       requestId: randomUUID(),
@@ -178,6 +178,41 @@ app.whenReady().then(async () => {
       value: { section: 'problem', kind: 'text', text: 'Check the invoice' },
     });
     await invoke('syncNow', stamp);
+    const changeLog = `[...document.querySelectorAll('summary')].find(summary => summary.textContent.includes('Change log'))`;
+    await waitFor(`!!${changeLog}`);
+    await evaluate(`${changeLog}.click()`);
+    const reverse = async (label) => {
+      const button = `document.querySelector('button[aria-label="${label} change ${added.changeId}"]')`;
+      await waitFor(`${button}?.disabled === false`);
+      await evaluate(`${button}.click()`);
+      await invoke('syncNow', stamp);
+    };
+    const readSharedCase = async () =>
+      (await invoke('getCases', stamp)).cases.find(
+        (record) => record.id === id,
+      );
+    await reverse('Undo');
+    let record = await readSharedCase();
+    assert.equal(
+      record.entries.some((entry) => entry.id === added.entryId),
+      false,
+    );
+    assert.ok(
+      record.changes.find((change) => change.id === added.changeId).undoneAt,
+    );
+    await reverse('Redo');
+    record = await readSharedCase();
+    assert.equal(
+      record.entries.find((entry) => entry.id === added.entryId).text,
+      'PACKAGED_PRIVATE_MARKER',
+    );
+    assert.equal(
+      record.changes.find((change) => change.id === added.changeId).undoneAt,
+      undefined,
+    );
+    console.log(
+      'PASS: the packaged desktop reverses and reapplies a synced Team addition.',
+    );
     const statusMenu = `document.querySelector('button[title="Look up status"]')`;
     await waitFor(`!!${statusMenu}`);
     await evaluate(`${statusMenu}.click()`);

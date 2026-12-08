@@ -555,7 +555,7 @@ app
       false,
     );
 
-    // The run's plan, what it checked and its decision, in the case chat.
+    // The run's plan and decision in the case chat.
     const { decision } = handoff;
     assert.equal(
       decision.options[0].id,
@@ -585,9 +585,9 @@ app
       'Find out whether the customer was charged twice',
       'Read the ticket',
       'Skipped: Stripe is not connected.',
-      'What Supa checked (2)',
     ])
       assert.ok(planText.includes(text), `plan shows ${text}`);
+    assert.equal(planText.includes('What Supa checked'), false);
     const decisionText = await evaluate(`(${decisionCard}).textContent`);
     for (const text of [
       'The customer reports a double charge for one order',

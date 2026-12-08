@@ -1,5 +1,4 @@
 import { ConnectorDraftCard } from './features/chat/ConnectorDraftCard';
-import { ChatEvidence } from './features/chat/ChatEvidence';
 import { DecisionPanel } from './features/chat/DecisionPanel';
 import { usesDraft } from './features/chat/decision-model';
 import { InvestigationProgress } from './features/chat/InvestigationProgress';
@@ -498,7 +497,7 @@ export function App() {
       },
       onDetach: (t) => preview.detach(threadId, t),
     },
-    onUndo: (i) => preview.undo(threadId, i),
+    onReverse: (i) => preview.reverseChange(threadId, i),
     onView: (id, section) => {
       void setPanel({
         kind: 'case',
@@ -689,7 +688,8 @@ export function App() {
     !!realChat &&
     !realCase &&
     !realChat.playbookId &&
-    realChat.status === 'idle' &&
+    (realChat.status === 'idle' ||
+      realChat.messages.filter((m) => m.role === 'assistant').length > 1) &&
     !kept.has(realChat.id) &&
     realChat.messages.some((m) => m.role === 'user');
 
@@ -837,42 +837,62 @@ export function App() {
   // follow-up. A source case with no run chat shows it above any chat. A run
   // chat's first message is the model's prompt, not something a person typed:
   // the mockup's divider takes its place, keeping message positions.
+  const firstReply =
+    realChat?.messages.findIndex((m) => m.role === 'assistant') ?? -1;
+  const latestReply =
+    realChat?.messages.findLastIndex((m) => m.role === 'assistant') ?? -1;
   const realMessages: Msg[] = realChat
-    ? [
-        ...realChat.messages
-          .filter(
-            (message) =>
-              message.role !== 'case' ||
-              stored.records.some((record) => record.id === message.caseId),
-          )
-          .map(
-            (message, i): Msg =>
-              message.role === 'case'
-                ? {
-                    ...message,
-                    kind: 'case-change',
-                    note: stored.undoNotes[message.changeId] ?? message.note,
-                    pending: stored.undoing.has(message.changeId),
-                  }
-                : i === 0 && realChat.autoRun && realCaseRecord
-                  ? {
-                      kind: 'created',
-                      text: `${localName(account)} ran this · from ${sourceName(realCaseRecord)}`,
-                    }
-                  : {
-                      kind: message.role === 'user' ? 'you' : 'ai',
-                      text: message.text,
-                      ...(message.role === 'user' && message.question
-                        ? { question: message.question }
-                        : {}),
-                      ...(message.role === 'user' && message.auto
-                        ? { auto: true as const }
-                        : {}),
-                    },
-          ),
-        ...(offerCase ? [{ kind: 'suggest' } as const] : []),
-      ]
+    ? realChat.messages.flatMap((message, i): Msg[] => {
+        if (message.role === 'case') {
+          const record = stored.records.find(
+            (record) => record.id === message.caseId,
+          );
+          if (!record) return [];
+          const change = record.changes.find((c) => c.id === message.changeId);
+          const pending = stored.undoing.has(message.changeId);
+          return [
+            {
+              ...message,
+              sourceIndex: i,
+              kind: 'case-change',
+              note: stored.undoNotes[message.changeId],
+              undone: !!change?.undoneAt,
+              canReverse:
+                !!change &&
+                !change.reversal &&
+                message.section !== 'resolution',
+              pending,
+            },
+          ];
+        }
+        if (i === 0 && realChat.autoRun && realCaseRecord) {
+          return [
+            {
+              sourceIndex: i,
+              kind: 'created',
+              text: `${localName(account)} ran this · from ${sourceName(realCaseRecord)}`,
+            },
+          ];
+        }
+        return [
+          {
+            sourceIndex: i,
+            kind: message.role === 'user' ? 'you' : 'ai',
+            text: message.text,
+            ...(message.role === 'user' && message.question
+              ? { question: message.question }
+              : {}),
+            ...(message.role === 'user' && message.auto
+              ? { auto: true as const }
+              : {}),
+          },
+        ];
+      })
     : [];
+  const resolutionReview =
+    realChat?.resolutionReview?.id === resolutionDraft?.id
+      ? realChat?.resolutionReview
+      : undefined;
   const followUp = realMessages.findIndex((m) => m.kind === 'you');
   const realCard =
     realChat &&
@@ -1079,11 +1099,15 @@ export function App() {
                   {documents.error}
                 </p>
               )}
-            {accountError && (
-              <p role="alert" className="mx-6 text-meta text-bad">
-                {accountError}
-              </p>
-            )}
+            {accountError &&
+              !(
+                view.kind === 'settings' &&
+                (view.page === 'billing' || view.page === 'new-organization')
+              ) && (
+                <p role="alert" className="mx-6 text-meta text-bad">
+                  {accountError}
+                </p>
+              )}
             {syncNotice && (
               <p role="status" className="mx-6 text-meta text-ink-2">
                 {syncNotice}
@@ -1229,109 +1253,115 @@ export function App() {
             )}
             {realChat && (
               <Thread
-                documentControls={
-                  <>
-                    {realCase && realCaseRecord && resolutionDraft && (
-                      <ResolutionReview
-                        key={`${realChat.id}/${resolutionDraft.id}/${resolutionDraft.version}`}
-                        kase={realCase}
-                        draft={resolutionDraft}
-                        chatId={realChat.id}
-                        offered={
-                          realChat.resolutionReview?.id ===
-                            resolutionDraft.id &&
-                          realChat.resolutionReview.version ===
-                            resolutionDraft.version
-                        }
-                        canConfirm={
-                          canWrite &&
-                          realChat.status === 'idle' &&
-                          !lockOf(realCaseRecord)
-                        }
-                        documents={documents}
-                      />
-                    )}
-                    {realChat.clarification && (
-                      <ChatClarification
-                        key={realChat.clarification.id}
-                        request={realChat.clarification}
-                        busy={realChat.status !== 'idle' || live.sending}
-                        onChoose={(option, id) =>
-                          void live.send(
-                            option,
-                            realChat.id,
-                            undefined,
-                            undefined,
-                            id,
-                          )
-                        }
-                      />
-                    )}
-                    {realChat.investigation && (
-                      <InvestigationProgress
-                        investigation={realChat.investigation}
-                        reads={realChat.reads}
-                        running={realChat.status !== 'idle'}
-                      />
-                    )}
-                    {realChat.decision && (
-                      <DecisionPanel
-                        key={realChat.decision.id}
-                        chatId={realChat.id}
-                        decision={realChat.decision}
-                        draft={realChat.connectorDraft}
-                        busy={realChat.status !== 'idle' || live.sending}
-                      />
-                    )}
-                    {(!!realChat.evidence?.length ||
-                      !!realChat.connectorChecks?.length) && (
-                      <ChatEvidence
-                        key={realChat.id}
-                        chatId={realChat.id}
-                        records={realChat.evidence ?? []}
-                        checks={realChat.connectorChecks}
-                      />
-                    )}
-                    {realChat.connectorDraft &&
-                      // The decision card is the one place to act on its draft.
-                      !realChat.decision?.options.some((o) =>
-                        usesDraft(o, realChat.connectorDraft),
-                      ) && (
-                        <ConnectorDraftCard
-                          key={realChat.id + '/connector-draft'}
-                          chatId={realChat.id}
-                          draft={realChat.connectorDraft}
+                work={realChat}
+                replyControls={(index, drafts) => {
+                  return (
+                    <>
+                      {realCase &&
+                        realCaseRecord &&
+                        resolutionDraft &&
+                        (resolutionReview?.replyIndex ?? -1) === index && (
+                          <ResolutionReview
+                            key={`${realChat.id}/${resolutionDraft.id}/${resolutionDraft.version}`}
+                            kase={realCase}
+                            draft={resolutionDraft}
+                            chatId={realChat.id}
+                            offered={
+                              resolutionReview?.version ===
+                                resolutionDraft.version &&
+                              !resolutionReview.dismissed
+                            }
+                            canConfirm={
+                              canWrite &&
+                              realChat.status === 'idle' &&
+                              !lockOf(realCaseRecord)
+                            }
+                            documents={documents}
+                          />
+                        )}
+                      {realChat.clarification?.replyIndex === index && (
+                        <ChatClarification
+                          key={realChat.clarification.id}
+                          request={realChat.clarification}
                           busy={realChat.status !== 'idle' || live.sending}
-                          onConnections={() => void openSettings('connections')}
+                          onChoose={(option, id) =>
+                            void live.send(
+                              option,
+                              realChat.id,
+                              undefined,
+                              undefined,
+                              id,
+                            )
+                          }
                         />
                       )}
-                    {realChat.customerReply && (
-                      <CustomerReplyDraft
-                        key={realChat.id}
-                        chatId={realChat.id}
-                        draft={realChat.customerReply}
-                        onConnections={() => void openSettings('connections')}
-                        busy={realChat.status !== 'idle' || live.sending}
-                      />
-                    )}
-                    {realChat.fileApproval && (
-                      <FileApprovalCard
-                        key={realChat.fileApproval.requestId}
-                        approval={realChat.fileApproval}
-                        chatId={realChat.id}
-                      />
-                    )}
-                    {realChat.playbookAction && (
-                      <PlaybookChatCard
-                        key={realChat.playbookAction.requestId}
-                        action={realChat.playbookAction}
-                        chatId={realChat.id}
-                        busy={realChat.status !== 'idle'}
-                        onOpen={(id) => setPanel({ kind: 'playbook', id })}
-                      />
-                    )}
-                  </>
-                }
+                      {index === latestReply && realChat.investigation && (
+                        <InvestigationProgress
+                          investigation={realChat.investigation}
+                          running={realChat.status !== 'idle'}
+                        />
+                      )}
+                      {index === latestReply && realChat.decision && (
+                        <DecisionPanel
+                          key={realChat.decision.id}
+                          chatId={realChat.id}
+                          decision={realChat.decision}
+                          draft={realChat.connectorDraft}
+                          busy={realChat.status !== 'idle' || live.sending}
+                        />
+                      )}
+                      {realChat.connectorDraft &&
+                        (realChat.connectorDraft.replyIndex ?? latestReply) ===
+                          index &&
+                        (drafts.connector ??
+                          (!realChat.decision?.options.some((o) =>
+                            usesDraft(o, realChat.connectorDraft),
+                          ) && (
+                            <ConnectorDraftCard
+                              key={realChat.id + '/connector-draft'}
+                              chatId={realChat.id}
+                              draft={realChat.connectorDraft}
+                              reviewError={drafts.connectorError}
+                              busy={realChat.status !== 'idle' || live.sending}
+                              onConnections={() =>
+                                void openSettings('connections')
+                              }
+                            />
+                          )))}
+                      {realChat.customerReply &&
+                        (realChat.customerReply.replyIndex ?? latestReply) ===
+                          index &&
+                        (drafts.customer ?? (
+                          <CustomerReplyDraft
+                            key="customer-reply"
+                            chatId={realChat.id}
+                            draft={realChat.customerReply}
+                            reviewError={drafts.customerError}
+                            onConnections={() =>
+                              void openSettings('connections')
+                            }
+                            busy={realChat.status !== 'idle' || live.sending}
+                          />
+                        ))}
+                      {realChat.fileApproval?.replyIndex === index && (
+                        <FileApprovalCard
+                          key={realChat.fileApproval.requestId}
+                          approval={realChat.fileApproval}
+                          chatId={realChat.id}
+                        />
+                      )}
+                      {realChat.playbookAction?.replyIndex === index && (
+                        <PlaybookChatCard
+                          key={realChat.playbookAction.requestId}
+                          action={realChat.playbookAction}
+                          chatId={realChat.id}
+                          busy={realChat.status !== 'idle'}
+                          onOpen={(id) => setPanel({ kind: 'playbook', id })}
+                        />
+                      )}
+                    </>
+                  );
+                }}
                 onOpenAttached={openAttached}
                 menu={{
                   attached: {
@@ -1385,14 +1415,13 @@ export function App() {
                 locked={realCaseRecord && lockOf(realCaseRecord)}
                 onCreateCase={createRealCase}
                 creatingCase={stored.creating}
+                suggestCaseAfter={offerCase ? firstReply : undefined}
                 attachedCase={realCase}
                 attachedPlaybooks={playbooks.filter((p) =>
                   realChat.playbookIds?.includes(p.id),
                 )}
                 caseChanges={{
-                  undo: (caseId, changeId) => {
-                    void stored.undo(caseId, changeId);
-                  },
+                  reverse: stored.reverseChange,
                   view: (caseId, section) => {
                     void setPanel({
                       kind: 'case',
@@ -1410,6 +1439,7 @@ export function App() {
                 busy={realChat.status !== 'idle'}
                 stopping={realChat.status === 'stopping'}
                 step={realChat.step}
+                toolServers={realChat.toolServers}
                 onStop={() => {
                   void live.stop(realChat.id);
                 }}

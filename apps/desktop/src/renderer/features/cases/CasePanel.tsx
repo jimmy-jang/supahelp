@@ -1003,21 +1003,27 @@ export function CasePanel({
                   if (!c) return null;
                   const entry = record.entries.find((e) => e.id === c.entryId);
                   const section = (c.after ?? c.before)?.section;
-                  if (section === 'resolution' || entry?.systemOwned)
+                  if (
+                    c.reversal ||
+                    section === 'resolution' ||
+                    entry?.systemOwned
+                  )
                     return null;
-                  const note =
-                    actions.undoNotes[c.id] ??
-                    (c.undoneAt ? 'Undone' : undefined);
+                  const note = actions.undoNotes[c.id];
+                  const action = c.undoneAt ? 'redo' : 'undo';
+                  const label = c.undoneAt ? 'Redo change' : 'Undo change';
                   return (
                     <>
                       <button
                         type="button"
-                        aria-label={`Undo change ${c.id}`}
-                        disabled={!!c.undoneAt || actions.undoing.has(c.id)}
+                        aria-label={`${label} ${c.id}`}
+                        disabled={actions.undoing.has(c.id)}
                         className="rounded-chip px-1 text-ink-2 hover:bg-hover disabled:opacity-40"
-                        onClick={() => void actions.undo(record.id, c.id)}
+                        onClick={() =>
+                          void actions.reverseChange(record.id, c.id, action)
+                        }
                       >
-                        Undo change
+                        {label}
                       </button>
                       {note && <span role="status">{note}</span>}
                     </>

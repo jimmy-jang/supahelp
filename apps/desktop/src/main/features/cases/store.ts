@@ -216,6 +216,14 @@ export class CaseStore {
         this.db.exec(
           "ALTER TABLE cases ADD COLUMN contributor_ids TEXT NOT NULL DEFAULT '[]'",
         );
+      // Additive metadata keeps older Undo history and pilot counts intact.
+      if (
+        !this.db
+          .prepare('PRAGMA table_info(changes)')
+          .all()
+          .some((c) => c.name === 'first_undone_at')
+      )
+        this.db.exec('ALTER TABLE changes ADD COLUMN first_undone_at TEXT');
     } catch (error) {
       this.db.close();
       throw error;
@@ -782,7 +790,7 @@ export class CaseStore {
     };
     const changes = this.db
       .prepare(
-        `SELECT at, undone_at FROM changes WHERE by = 'local' AND on_behalf_of = 'local' AND applied_version IS NOT NULL AND case_id IN (SELECT id FROM cases WHERE ${cohort})`,
+        `SELECT at, COALESCE(first_undone_at, undone_at) AS undone_at FROM changes WHERE by = 'local' AND on_behalf_of = 'local' AND applied_version IS NOT NULL AND case_id IN (SELECT id FROM cases WHERE ${cohort})`,
       )
       .all(floor) as { at: string; undone_at: string | null }[];
     return { cases, changes };
@@ -1099,7 +1107,7 @@ export class CaseStore {
     onBehalfOf?: string;
     at: string;
     change?: { id: string; before?: EntryValue };
-    undo?: string;
+    reversal?: { id: string; action: 'undo' | 'redo' };
     expectedVersion: number;
   }) {
     if (!this.ready) throw Error('case-masking-required');
@@ -1163,10 +1171,16 @@ export class CaseStore {
             w.at,
             w.version,
           );
-      if (w.undo)
+      if (w.reversal?.action === 'undo')
         this.db
           .prepare('UPDATE changes SET undone_at = ? WHERE id = ?')
-          .run(w.at, w.undo);
+          .run(w.at, w.reversal.id);
+      if (w.reversal?.action === 'redo')
+        this.db
+          .prepare(
+            'UPDATE changes SET first_undone_at = COALESCE(first_undone_at, undone_at), undone_at = NULL, applied_version = ? WHERE id = ?',
+          )
+          .run(w.version, w.reversal.id);
       this.db
         .prepare('UPDATE cases SET updated_at = ? WHERE id = ?')
         .run(w.at, w.caseId);

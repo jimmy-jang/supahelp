@@ -1,4 +1,5 @@
 import type { MailProvider } from '../../../contracts/auto-run';
+import type { DraftReview } from '../../../contracts/connections';
 import type {
   MailTarget,
   MailWindow,
@@ -12,7 +13,10 @@ import type {
   CatalogSetup,
   CatalogSnapshot,
 } from '../../../contracts/catalog';
-import { ApiConnection } from '../../integrations/connection-api.ts';
+import {
+  ApiConnection,
+  DraftTargetError,
+} from '../../integrations/connection-api.ts';
 import {
   OutlookConnection,
   outlookWrite,
@@ -49,6 +53,7 @@ type Remote = Omit<
   connect(interactive: boolean): Promise<string | void>;
   verify?: ApiConnection['verify'];
   prepareAction?: OutlookConnection['prepareAction'];
+  draftTarget?: ApiConnection['draftTarget'];
   mailTargets?: ApiConnection['mailTargets'];
   mailFolders?: ApiConnection['mailFolders'];
   mailPage?: ApiConnection['mailPage'];
@@ -71,6 +76,7 @@ type Runtime = {
   epoch: number;
   tools: Tool[];
   offered: Tool[];
+  refreshingTools?: Promise<void>;
   remote?: Remote;
   saving: Promise<void>;
   account?: string;
@@ -127,6 +133,7 @@ function hasCredential(
 export class Connections {
   private items = new Map<string, Runtime>();
   private revision = 0;
+  private toolGeneration = 0;
   private loaded: Promise<void>;
   private signingIn?: string;
   private validator = new AjvJsonSchemaValidator();
@@ -137,7 +144,7 @@ export class Connections {
     record: CatalogRecord,
     save: () => Promise<void>,
     open: (url: string) => Promise<void>,
-    changed: () => void,
+    changed: (toolsChanged?: boolean) => void,
   ) => Remote;
   private accountContext?: {
     principal(): string | null;
@@ -158,7 +165,7 @@ export class Connections {
       record: CatalogRecord,
       save: () => Promise<void>,
       external: (url: string) => Promise<void>,
-      notify: () => void,
+      notify: (toolsChanged?: boolean) => void,
     ): Remote =>
       provider.transport === 'mcp'
         ? new McpConnection(provider, record, save, external, notify, broker)
@@ -454,36 +461,11 @@ export class Connections {
       ];
     });
   }
-  private async establish(
-    item: Runtime,
-    interactive: boolean,
-    guard?: () => void,
-  ) {
-    const epoch = item.epoch;
-    const remote = this.createRemote(
-      item.provider,
-      item.record,
-      async () => {
-        if (epoch !== item.epoch) throw Error('Connection changed.');
-        if (item.state === 'connecting') guard?.();
-        await this.save(item);
-      },
-      this.open,
-      () => {
-        if (epoch === item.epoch) this.publish();
-      },
-    );
-    item.remote = remote;
-    const account = await remote.connect(interactive);
-    guard?.();
+  private async discoverTools(item: Runtime, remote: Remote) {
     const tools = redactConnection(
       await remote.listTools(),
       item.record,
     ) as Tool[];
-    if (epoch !== item.epoch) {
-      await remote.close();
-      throw Error('Connection changed.');
-    }
     if (
       new Set(tools.map((tool) => tool.name)).size !== tools.length ||
       tools.some(
@@ -494,6 +476,75 @@ export class Connections {
     )
       throw Error('Invalid provider tools.');
     for (const tool of tools) this.validator.getValidator(tool.inputSchema);
+    return tools;
+  }
+  toolsGeneration() {
+    return this.toolGeneration;
+  }
+  private refreshTools(item: Runtime, remote: Remote) {
+    this.toolGeneration++;
+    const prior = item.refreshingTools;
+    item.tools = [];
+    item.offered = [];
+    const refresh = (prior ?? Promise.resolve())
+      .then(async () => {
+        if (item.remote !== remote || item.refreshingTools !== refresh) return;
+        try {
+          const tools = await this.discoverTools(item, remote);
+          if (item.remote !== remote || item.refreshingTools !== refresh)
+            return;
+          item.offered = tools;
+          item.tools = this.classify(item, tools);
+          item.message = item.tools.length
+            ? 'Connected. Available actions are subject to your provider permissions.'
+            : 'This connection currently offers no supported tools for your access.';
+        } catch {
+          if (item.remote !== remote || item.refreshingTools !== refresh)
+            return;
+          item.message =
+            'The provider’s available tools could not be refreshed. Reconnect this service in Settings.';
+        }
+      })
+      .finally(() => {
+        if (item.remote === remote && item.refreshingTools === refresh) {
+          item.refreshingTools = undefined;
+          this.publish();
+        }
+      });
+    item.refreshingTools = refresh;
+  }
+
+  private async establish(
+    item: Runtime,
+    interactive: boolean,
+    guard?: () => void,
+  ) {
+    const epoch = item.epoch;
+    const savedTokens = item.record.tokens;
+    const remote = this.createRemote(
+      item.provider,
+      item.record,
+      async () => {
+        if (epoch !== item.epoch) throw Error('Connection changed.');
+        if (item.state === 'connecting') guard?.();
+        await this.save(item);
+      },
+      this.open,
+      (toolsChanged) => {
+        if (epoch !== item.epoch) return;
+        if (toolsChanged && item.state === 'connected')
+          this.refreshTools(item, remote);
+        else this.publish();
+      },
+    );
+    item.remote = remote;
+    const account = await remote.connect(interactive);
+    guard?.();
+    const tools = await this.discoverTools(item, remote);
+    if (epoch !== item.epoch) {
+      await remote.close();
+      throw Error('Connection changed.');
+    }
     item.offered = tools;
     item.tools = this.classify(item, tools);
     if (!item.tools.length && item.provider.id !== 'custom-mcp')
@@ -552,6 +603,19 @@ export class Connections {
       throw Error('Connection changed.');
     }
     guard?.();
+    // Seed from the previous binding on upgrade so existing drafts keep their destination.
+    item.record.draftBinding ??= interactive
+      ? randomUUID()
+      : createHash('sha256')
+          .update(
+            JSON.stringify([
+              item.id,
+              item.account,
+              item.record.values,
+              savedTokens,
+            ]),
+          )
+          .digest('hex');
     item.state = 'connected';
     item.message =
       remote.notice ??
@@ -632,6 +696,7 @@ export class Connections {
     item.actions.cancelAll();
     const remote = item.remote;
     item.remote = undefined;
+    item.refreshingTools = undefined;
     item.state = 'disconnected';
     item.tools = [];
     item.offered = [];
@@ -909,13 +974,18 @@ export class Connections {
   cancelChat(chatId: string) {
     for (const item of this.items.values()) item.actions.cancelChat(chatId);
   }
-  async agents(chatId: string, guard?: () => void) {
+  async agents(
+    chatId: string,
+    guard?: () => void,
+    replyIndex?: () => number | undefined,
+  ) {
     const accountGeneration = this.accountContext?.generation();
     await this.status();
     const available = [];
     for (const item of this.items.values())
       if (!this.accountContext || (await this.accountContext.canUse(item.id)))
         available.push(item);
+    await Promise.all(available.map((item) => item.refreshingTools));
     return available
       .filter((item) => item.state === 'connected' && item.remote)
       .map((item) => {
@@ -939,22 +1009,36 @@ export class Connections {
           destination: item.account
             ? `${this.nameOf(item)} · ${item.account}`
             : this.nameOf(item),
-          binding: createHash('sha256')
-            .update(
-              JSON.stringify([
-                item.id,
-                item.account,
-                item.record.values,
-                item.record.tokens,
-              ]),
+          binding: item.record.draftBinding!,
+          draftTarget: async (
+            name: string,
+            args: Record<string, unknown>,
+            signal?: AbortSignal,
+          ) => {
+            active();
+            if (
+              !tools.some(
+                (tool) => tool.name === name && requiresApproval(tool),
+              )
             )
-            .digest('hex'),
+              throw new DraftTargetError(
+                'This connection does not offer that write action.',
+              );
+            this.validateEffect(item, name, args);
+            const label = await remote.draftTarget?.(name, args, signal);
+            active();
+            return label
+              ?.replace(/[\r\n\t]+/g, ' ')
+              .trim()
+              .slice(0, 200);
+          },
           agent: {
             tools,
             call: async (
               name: string,
               args: Record<string, unknown>,
               signal?: AbortSignal,
+              draftReview?: DraftReview,
             ) => {
               active();
               args = structuredClone(args);
@@ -971,6 +1055,14 @@ export class Connections {
               )
                 throw Error('This connection is read only.');
               this.validateEffect(item, name, args);
+              if (
+                (item.provider.id === 'teams' && name === 'post_message') ||
+                (item.provider.id === 'google-drive' &&
+                  name === 'replace_google_doc_text')
+              ) {
+                await remote.draftTarget?.(name, args, signal, false);
+                active();
+              }
               let supplied =
                 item.provider.id === 'stripe' &&
                 tool.annotations?.readOnlyHint !== true
@@ -1093,6 +1185,10 @@ export class Connections {
                   : item.provider.id === 'front' && name === 'send_message'
                     ? (value) => ({ draftId: value.draftId })
                     : undefined,
+                undefined,
+                undefined,
+                replyIndex?.(),
+                draftReview,
               );
             },
           },
@@ -1120,7 +1216,7 @@ export class Connections {
             (args.charge_id ?? args.id),
       )
     )
-      throw Error(
+      throw new DraftTargetError(
         'A change to this Stripe target is pending or uncertain. Check its receipt before another change.',
       );
     if (
@@ -1128,19 +1224,19 @@ export class Connections {
       name === 'issue_write' &&
       args.method !== 'create'
     )
-      throw Error('Only issue creation is enabled.');
+      throw new DraftTargetError('Only issue creation is enabled.');
     if (
       name === 'addOrEditJiraIssueComment' &&
       (args.commentId || args.comment_id)
     )
-      throw Error('Only new comments are enabled.');
+      throw new DraftTargetError('Only new comments are enabled.');
     if (
       item.provider.id.startsWith('hubspot') &&
       !item.provider.reads?.test(name) &&
       !['create_note'].includes(name) &&
       !['tickets', 'notes', '0-5', '0-46'].includes(String(args.objectType))
     )
-      throw Error('Only ticket and note changes are enabled.');
+      throw new DraftTargetError('Only ticket and note changes are enabled.');
   }
   async close() {
     await this.loaded;

@@ -1,9 +1,7 @@
-import type { EvidenceRead, Investigation } from '../../../contracts/chat';
-import { ConnectionLogo } from '../../components/ConnectionLogo';
+import type { Investigation } from '../../../contracts/chat';
 import { DecisionCard } from '../../components/DecisionCard';
 import { Icon } from '../../components/Icon';
 import { connectionCatalog } from '../../fixtures/connections';
-import { toolTitle } from './action-fields';
 import { REQUEST_TYPE, shownStep } from './decision-model';
 
 type Shown = ReturnType<typeof shownStep>;
@@ -40,14 +38,12 @@ function StepMark({ status }: { status: Shown }) {
 export const connectorName = (id: string) =>
   connectionCatalog.find((item) => item.id === id)?.name;
 
-/** The plan Supa is following and every read it made in this chat. */
+/** The investigation plan Supa is following. */
 export function InvestigationProgress({
   investigation,
-  reads = [],
   running,
 }: {
   investigation: Investigation;
-  reads?: EvidenceRead[];
   /** A turn or run is working; otherwise an active step was left unfinished. */
   running: boolean;
 }) {
@@ -84,43 +80,6 @@ export function InvestigationProgress({
             </li>
           ))}
         </ol>
-      )}
-      {reads.length > 0 && (
-        <details className="text-meta text-ink-2">
-          <summary className="cursor-pointer">
-            What Supa checked ({reads.length})
-          </summary>
-          <ul className="m-0 mt-1.5 flex list-none flex-col gap-2 p-0">
-            {reads.map((read) => (
-              <li key={read.id} className="flex min-w-0 items-start gap-2">
-                <ConnectionLogo
-                  id={read.connector}
-                  className="mt-0.5 size-3.5 flex-none rounded-[3px]"
-                />
-                <div className="min-w-0 flex-1 break-words">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="text-ink">
-                      {connectorName(read.connector) ?? read.connector} ·{' '}
-                      {toolTitle(read.tool)}
-                    </span>
-                    {read.record && (
-                      <span className="font-mono text-[11.5px] tabular-nums select-text">
-                        {read.record}
-                      </span>
-                    )}
-                    <span className="ml-auto text-ink-3">
-                      {new Date(read.checkedAt).toLocaleTimeString([], {
-                        hour: 'numeric',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  </div>
-                  <p className="m-0 select-text">{read.summary}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </details>
       )}
     </DecisionCard>
   );

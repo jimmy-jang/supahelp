@@ -1064,7 +1064,12 @@ test('Drive writes upload Google Docs as multipart and plain-text media', async 
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     calls.push({ url: String(url), init });
-    return json({ id: 'doc-1' });
+    return json({
+      id: 'doc-1',
+      mimeType: 'application/vnd.google-apps.document',
+      isAppAuthorized: true,
+      capabilities: { canEdit: true, canModifyContent: true },
+    });
   });
   const api = new ApiConnection(
     providerFor('google-drive'),
@@ -1074,7 +1079,8 @@ test('Drive writes upload Google Docs as multipart and plain-text media', async 
   );
   await api.callTool('create_google_doc', { name: 'Fix', text: 'Step 1' });
   await api.callTool('replace_google_doc_text', { id: 'doc-1', text: 'v2' });
-  const [create, replace] = calls;
+  const [create, preflight, replace] = calls;
+  assert.equal(preflight.init.method, 'GET');
   assert.match(
     create.url,
     /^https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files\?uploadType=multipart/,

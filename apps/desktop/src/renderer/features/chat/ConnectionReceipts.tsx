@@ -14,6 +14,7 @@ export function ConnectionReceipts({
   actions,
   onDecision,
   onReplyOutcome,
+  draft,
 }: {
   name: string;
   actions: ConnectionAction[];
@@ -25,6 +26,7 @@ export function ConnectionReceipts({
     id: string,
     decision: 'reply-found' | 'reply-not-found',
   ) => Promise<Reply<void>>;
+  draft?: 'connector' | 'customer';
 }) {
   if (!actions.length) return null;
   return (
@@ -32,7 +34,7 @@ export function ConnectionReceipts({
       {actions.map((action) => (
         <ConnectionReceipt
           key={action.id}
-          {...{ action, name, onDecision, onReplyOutcome }}
+          {...{ action, name, onDecision, onReplyOutcome, draft }}
         />
       ))}
     </section>
@@ -44,12 +46,17 @@ function ConnectionReceipt({
   name,
   onDecision,
   onReplyOutcome,
+  draft,
 }: Pick<
   Parameters<typeof ConnectionReceipts>[0],
-  'name' | 'onDecision' | 'onReplyOutcome'
+  'name' | 'onDecision' | 'onReplyOutcome' | 'draft'
 > & { action: ConnectionAction }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
+  const customer = draft === 'customer';
+  const posted =
+    customer &&
+    (action.status === 'verified' || action.zendeskReview === 'reply-found');
   const decide = async (id: string, decision: ZendeskDecision) => {
     if (pending) return;
     setPending(true);
@@ -71,21 +78,28 @@ function ConnectionReceipt({
   };
   return (
     <DecisionCard
-      title={toolTitle(action.tool)}
+      title={customer ? 'Customer reply draft' : toolTitle(action.tool)}
+      label={customer ? 'Customer reply draft' : undefined}
       status={
-        {
-          pending: 'Needs approval',
-          running: 'Running',
-          verified: 'Verified',
-          returned: 'Done',
-          failed: 'Failed',
-          unknown: 'Outcome unknown',
-          cancelled: 'Cancelled',
-          reviewed: 'Checked by you',
-        }[action.status]
+        posted
+          ? 'Posted'
+          : {
+              pending: 'Needs approval',
+              running: 'Running',
+              verified: 'Verified',
+              returned: 'Done',
+              failed: 'Failed',
+              unknown: 'Outcome unknown',
+              cancelled: 'Cancelled',
+              reviewed: 'Checked by you',
+            }[action.status]
       }
       attention={action.status === 'pending' || action.status === 'unknown'}
-      context={[name, action.account].filter(Boolean).join(' · ')}
+      context={
+        customer
+          ? `${action.scope?.replace(/^https:\/\//, '') ?? name} · Ticket #${String(action.arguments.ticket_id)} · Public reply`
+          : [name, action.account].filter(Boolean).join(' · ')
+      }
       actionId={action.id}
       busy={pending}
       error={error}
@@ -101,6 +115,7 @@ function ConnectionReceipt({
             {action.status === 'pending' && (
               <>
                 <Button
+                  autoFocus={!!draft}
                   disabled={pending}
                   onClick={() => decide(action.id, 'approve')}
                 >

@@ -43,8 +43,7 @@ export function configureSlack(record: CatalogRecord) {
     token: 'https://slack.com/api/oauth.v2.access',
     scopes: '',
     extra: {
-      // channels:read, groups:read and users:read only add names to the
-      // Auto run catalog; without them it shows IDs.
+      // Channel and user metadata scopes support name lookups in chat and Auto Run.
       user_scope: scope(
         record,
         'channels:history,groups:history,channels:read,groups:read,users:read',
@@ -55,6 +54,13 @@ export function configureSlack(record: CatalogRecord) {
   const ts = { type: 'string', pattern: '^\\d{10}(\\.\\d{1,6})?$' };
   const history = { channel, oldest: ts, latest: ts };
   const operations: Operation[] = [
+    operation(
+      'find_channel',
+      'Find the exact name of a configured Slack channel, with or without #. Use this before drafting or posting to a named channel. Returns matching channel IDs and any configured IDs whose name could not be checked.',
+      'GET',
+      '/conversations.info',
+      { name: { type: 'string', minLength: 1, maxLength: 81 } },
+    ),
     operation(
       'read_channel',
       'Read recent messages in a selected channel, optionally only those after `oldest` or before `latest` (Slack ts)',

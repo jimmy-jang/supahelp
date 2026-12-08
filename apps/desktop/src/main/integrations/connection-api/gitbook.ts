@@ -37,6 +37,31 @@ export function configureGitbook(record: CatalogRecord) {
       id,
     ),
     operation(
+      'list_change_requests',
+      'List change requests in the configured space, with their IDs, titles and status. The default status is open. Check draft status for unpublished drafts and pass next.page as page to continue.',
+      'GET',
+      `/spaces/${v.spaceId}/change-requests`,
+      {},
+      {
+        inputSchema: {
+          type: 'object',
+          properties: {
+            page: string,
+            status: { enum: ['draft', 'open', 'archived', 'merged'] },
+          },
+          additionalProperties: false,
+        },
+        query: (a) => ({ ...asQuery(a), limit: '50' }),
+      },
+    ),
+    operation(
+      'get_change_request',
+      'Read a change request by ID in the configured space before editing.',
+      'GET',
+      `/spaces/${v.spaceId}/change-requests/{id}`,
+      id,
+    ),
+    operation(
       'start_change_request',
       'Open a change request to draft edits in the selected space',
       'POST',

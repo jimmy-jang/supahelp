@@ -322,6 +322,16 @@ export function registerCasesIpc(
     if ('error' in result) return Promise.reject(Error('case-changed'));
     chats.caseUndone(args.caseId, args.changeId);
   });
+  handle('cases:redo', (value) => {
+    const args = input(value, ['caseId', 'changeId', 'context']);
+    const result = cases.reverseChange(
+      args.caseId,
+      args.changeId,
+      operation(args.context),
+      'redo',
+    );
+    if ('error' in result) throw Error('case-changed');
+  });
   handle('cases:markdown', async (value) => {
     const args = input(value, ['caseId', 'context']);
     const op = operation(args.context);

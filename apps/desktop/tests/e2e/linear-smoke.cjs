@@ -24,7 +24,8 @@ app.whenReady().then(async () => {
     const { linearFixture } = await import(
       pathToFileURL(join(root, 'tests/support/linear-server.mjs')).href
     );
-    fixture = await linearFixture();
+    const linearDraftOnly = process.argv.includes('--linear-draft-only');
+    fixture = await linearFixture({ drafts: linearDraftOnly });
     const { zendeskFixture } = await import(
       pathToFileURL(join(root, 'tests/support/zendesk-server.mjs')).href
     );
@@ -104,6 +105,149 @@ app.whenReady().then(async () => {
     await waitFor(
       `!!window.supahelp && !!document.querySelector('nav[aria-label="Workspace"]') && !!document.querySelector('textarea')`,
     );
+    if (linearDraftOnly) {
+      await waitFor(
+        `window.supahelp.getAccount().then(a => a.ok && window.supahelp.getChats(a.value.context)).then(r => r.ok)`,
+      );
+      const connection = await evaluate(
+        `window.supahelp.connectLinear('write')`,
+      );
+      assert.equal(connection.ok, true, connection.error);
+      await evaluate(
+        `(() => { const el = document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, 'Draft a Linear issue'); el.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+      );
+      await waitFor(
+        `!document.querySelector('button[aria-label="Send"]').disabled`,
+      );
+      await evaluate(
+        `document.querySelector('button[aria-label="Send"]').click()`,
+      );
+      const edit = `[...document.querySelectorAll('button')].some(b => b.textContent === 'Edit draft' && !b.disabled)`;
+      await waitFor(edit);
+      await click('Edit draft');
+      const description = `document.querySelector('textarea[aria-label="Description"]')`;
+      assert.equal(
+        await evaluate(
+          `${description}?.closest('dd')?.previousElementSibling.textContent`,
+        ),
+        'Description',
+      );
+      assert.equal(
+        await evaluate(
+          `${description}.closest('section').querySelectorAll('textarea').length`,
+        ),
+        1,
+      );
+      assert.equal(
+        await evaluate(`${description}.value`),
+        'Expected: order completes.\nObserved: checkout failed.',
+      );
+      await input('Title', 'Discarded title');
+      await click('Cancel');
+      await waitFor(edit);
+      assert.ok(
+        await evaluate(
+          `document.body.textContent.includes('Investigate checkout')`,
+        ),
+      );
+      await click('Edit draft');
+      const team = `document.querySelector('select[aria-label="Team"]')`;
+      await waitFor(`!!${team}?.querySelector('option[value="ENG"]')`).catch(
+        async (error) => {
+          const lookup = await evaluate(`(async () => {
+          const account = (await window.supahelp.getAccount()).value;
+          const { chats } = (await window.supahelp.getChats(account.context)).value;
+          const chat = chats.find((item) => item.connectorDraft);
+          return window.supahelp.getConnectorDraftTeams({ chatId: chat.id, version: chat.connectorDraft.version });
+        })()`);
+          throw Error(
+            `The Linear teams picker did not load: ${JSON.stringify(lookup)}`,
+            { cause: error },
+          );
+        },
+      );
+      assert.equal(await evaluate(`${team}.value`), 'SUP');
+      const expected = {
+        team: 'ENG',
+        title: 'Fix checkout timeouts',
+        description: 'Checkout times out on submission.\nCheck payment logs.',
+        priority: 3,
+      };
+      await input('Title', expected.title);
+      await evaluate(
+        `(() => {
+          const el = ${description};
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(expected.description)});
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          const team = ${team};
+          team.value = 'ENG';
+          team.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`,
+      );
+      await click('Save draft');
+      await waitFor(edit);
+      assert.equal(fixture.mutations.length, 0);
+      const draftCount = `[...document.querySelectorAll('main h2')].filter(h => /issue draft$/i.test(h.textContent)).length`;
+      const receiptCount = `document.querySelectorAll('main [data-connection-action-id]').length`;
+      for (let cycle = 0; cycle < 3; cycle++) {
+        await click('Review action');
+        await waitFor(
+          `document.body.textContent.includes('Approve Linear action')`,
+        );
+        assert.equal(await evaluate(`${draftCount} + ${receiptCount}`), 1);
+        await click('Cancel action');
+        await waitFor(edit);
+        assert.equal(await evaluate(draftCount), 1);
+        assert.equal(await evaluate(receiptCount), 0);
+        assert.equal(fixture.mutations.length, 0);
+      }
+      const cancelled = await evaluate(
+        `window.supahelp.getLinear().then(r => r.value.actions.filter(a => a.status === 'cancelled').map(a => a.draftReview?.version))`,
+      );
+      assert.equal(cancelled.length, 3);
+      assert.ok(
+        cancelled.every((version) => version === cancelled[0] && version > 0),
+      );
+      await click('Review action');
+      await waitFor(
+        `document.body.textContent.includes('Approve Linear action')`,
+      );
+      for (const value of Object.values(expected))
+        assert.ok(
+          await evaluate(
+            `[...document.querySelectorAll('section[aria-label="Linear actions"] dd')].some(dd => dd.textContent === ${JSON.stringify(String(value))})`,
+          ),
+        );
+      assert.equal(fixture.mutations.length, 0);
+      await click('Approve Linear action');
+      await waitFor(`document.body.textContent.includes('Verified')`);
+      assert.equal(await evaluate(`${draftCount} + ${receiptCount}`), 1);
+      assert.deepEqual(fixture.mutations, [expected]);
+      // Simulate reopening history that contains both pre-upgrade attempts
+      // and an independent receipt for the same tool and inputs.
+      const { value: saved } = await evaluate('window.supahelp.getLinear()');
+      const independent = {
+        ...saved.actions[0],
+        id: 'independent-action',
+        draftReview: null,
+        message: 'Independent connector action',
+      };
+      for (const action of saved.actions) delete action.draftReview;
+      running.window.webContents.send('linear:changed', {
+        ...saved,
+        revision: saved.revision + 100,
+        actions: [independent, ...saved.actions],
+      });
+      await waitFor(
+        `document.body.textContent.includes('Independent connector action')`,
+      );
+      assert.equal(await evaluate(draftCount), 0);
+      assert.equal(await evaluate(receiptCount), 2);
+      console.log(
+        'PASS: Linear draft stays in one card through review, cancellation and approval, including legacy history.',
+      );
+      return;
+    }
     const runZendeskDraft = async () => {
       await evaluate(
         `(() => {const el=document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Prepare a draft for Zendesk ticket 123'); el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
@@ -146,9 +290,37 @@ app.whenReady().then(async () => {
       await waitFor(
         `[...${replyDraft}.querySelectorAll('p')].some(p => p.textContent === ${JSON.stringify(revisedReply)})`,
       );
+      const followUp = 'Continue without checking the ticket';
+      const sendPrompt = async (prompt) => {
+        await evaluate(
+          `(() => {const el=document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(prompt)}); el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+        );
+        await waitFor(
+          `!document.querySelector('button[aria-label="Send"]').disabled`,
+        );
+        await evaluate(
+          `document.querySelector('button[aria-label="Send"]').click()`,
+        );
+      };
+      const evidence = `[...document.querySelectorAll('main h2')].filter(h => h.textContent === 'Evidence').map(h => h.closest('section'))`;
+      const position = (node, message) =>
+        `(() => {
+          const target = [...document.querySelectorAll('main p, main div.self-end')].find(el => el.textContent.trim() === ${JSON.stringify(message)});
+          return target && (${node})?.compareDocumentPosition(target);
+        })()`;
+      const before = (node, message) =>
+        `(${position(node, message)} & Node.DOCUMENT_POSITION_FOLLOWING) !== 0`;
+      await sendPrompt(followUp);
       await waitFor(
-        `[...document.querySelectorAll('h2')].some(h => h.textContent === 'Evidence' && h.closest('section').innerText.includes('Zendesk #123'))`,
+        `document.body.textContent.includes('Continued without a ticket read.')`,
       );
+      assert.ok(await evaluate(before(replyDraft, followUp)));
+
+      await sendPrompt('Check Zendesk ticket 123 again');
+      await waitFor(
+        `document.body.textContent.includes('Checked the ticket again.')`,
+      );
+      assert.equal(await evaluate(`${evidence}.length`), 0);
       assert.ok((await evaluate('window.supahelp.disconnectZendesk()')).ok);
       await waitFor(
         `[...document.querySelectorAll('button')].some(b => b.textContent === 'Reconnect Zendesk' && !b.disabled)`,
@@ -158,6 +330,20 @@ app.whenReady().then(async () => {
         `[...document.querySelectorAll('button')].some(b => b.textContent === 'Review and send' && !b.disabled)`,
       );
       assert.equal(zendesk.writes.length, 0);
+      const zendeskCardCount = `document.querySelectorAll('main section[aria-label="Customer reply draft"], main section[aria-label="Zendesk actions"] [data-connection-action-id]').length`;
+      for (let cycle = 0; cycle < 3; cycle++) {
+        await click('Review and send');
+        await waitFor(
+          `document.body.textContent.includes('Approve Zendesk action')`,
+        );
+        assert.equal(await evaluate(zendeskCardCount), 1);
+        await click('Cancel action');
+        await waitFor(
+          `[...${replyDraft}.querySelectorAll('button')].some(b => b.textContent === 'Review and send' && !b.disabled)`,
+        );
+        assert.equal(await evaluate(zendeskCardCount), 1);
+        assert.equal(zendesk.writes.length, 0);
+      }
       await click('Review and send');
       await waitFor(
         `document.body.textContent.includes('Approve Zendesk action')`,
@@ -168,17 +354,17 @@ app.whenReady().then(async () => {
         ),
       );
       assert.equal(zendesk.writes.length, 0);
-      await click('Cancel action');
-      await waitFor(
-        `[...${replyDraft}.querySelectorAll('button')].some(b => b.textContent === 'Review and send' && !b.disabled)`,
-      );
-      assert.equal(zendesk.writes.length, 0);
-      await click('Review and send');
-      await waitFor(
-        `document.body.textContent.includes('Approve Zendesk action')`,
+      assert.ok(
+        await evaluate(
+          before(
+            `document.querySelector('main [aria-label="Zendesk actions"]')`,
+            followUp,
+          ),
+        ),
       );
       await click('Approve Zendesk action');
       await waitFor(`${replyDraft}.innerText.includes('Posted')`);
+      assert.equal(await evaluate(zendeskCardCount), 1);
       assert.deepEqual(zendesk.comments, [
         { id: 1, body: revisedReply, public: true },
       ]);
@@ -277,13 +463,42 @@ app.whenReady().then(async () => {
         false,
       );
       await click('Edit draft');
+      assert.equal(
+        await evaluate(
+          `document.querySelector('textarea[aria-label="Message"]')?.closest('dd')?.previousElementSibling.textContent`,
+        ),
+        'Message',
+      );
+      assert.equal(
+        await evaluate(
+          `document.querySelector('textarea[aria-label="Message"]').closest('section').querySelectorAll('textarea').length`,
+        ),
+        1,
+      );
       await evaluate(
-        `(() => {const el=document.querySelector('textarea[aria-label="Draft text"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Hello,\\nWe are checking checkout.');el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+        `(() => {const el=document.querySelector('textarea[aria-label="Message"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Hello,\\nWe are checking checkout.');el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
       );
+      await input('Subject', 'Updated checkout status');
       await click('Save draft');
-      await waitFor(
-        `[...document.querySelectorAll('button')].some(b => b.textContent === 'Review action' && !b.disabled)`,
-      );
+      const reviewReady = `[...document.querySelectorAll('button')].some(b => b.textContent === 'Review action' && !b.disabled)`;
+      const outlookDrafts = `[...document.querySelectorAll('main h2')].filter(h => /draft$/i.test(h.textContent)).length`;
+      const outlookReceipts = `document.querySelectorAll('[aria-label="Outlook actions"] [data-connection-action-id]').length`;
+      await waitFor(reviewReady);
+      for (let cycle = 0; cycle < 2; cycle++) {
+        await click('Review action');
+        await waitFor(
+          `document.body.textContent.includes('Approve Outlook action')`,
+        );
+        assert.equal(
+          await evaluate(`${outlookDrafts} + ${outlookReceipts}`),
+          1,
+        );
+        await click('Cancel action');
+        await waitFor(reviewReady);
+        assert.equal(await evaluate(outlookDrafts), 1);
+        assert.equal(await evaluate(outlookReceipts), 0);
+        assert.equal(outlookWrites.length, 0);
+      }
       await click('Review action');
       await waitFor(
         `document.body.textContent.includes('Approve Outlook action')`,
@@ -292,7 +507,7 @@ app.whenReady().then(async () => {
         'support@example.test',
         'customer@example.test',
         'colleague@example.test',
-        'Checkout update',
+        'Updated checkout status',
         'Hello,\nWe are checking checkout.',
       ])
         assert.equal(
@@ -307,6 +522,7 @@ app.whenReady().then(async () => {
         `document.body.textContent.includes('Microsoft accepted the email for sending.')`,
       );
       assert.equal(outlookWrites.length, 1);
+      assert.equal(outlookWrites[0].message.subject, 'Updated checkout status');
       assert.equal(
         outlookWrites[0].message.from.emailAddress.address,
         'support@example.test',
@@ -349,6 +565,13 @@ app.whenReady().then(async () => {
           : `Connect ${definition.name}`;
       await waitFor(
         `[...document.querySelectorAll('button')].some(button=>button.textContent.trim()===${JSON.stringify(connectLabel)})`,
+      );
+      assert.equal(
+        await evaluate(
+          `document.querySelector('select[aria-label=${JSON.stringify(`${definition.name} access`)}]')?.value`,
+        ),
+        definition.readOnly ? undefined : 'Read + changes',
+        `${definition.name}: default access`,
       );
       assert.equal(
         await evaluate(
@@ -542,8 +765,11 @@ app.whenReady().then(async () => {
       `[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Connect Linear' && !button.disabled)`,
     );
     assert.equal(await evaluate('typeof window.require'), 'undefined');
-    await evaluate(
-      `(() => { const el=document.querySelector('select[aria-label="Linear access"]'); const setter=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set; setter.call(el,'Read + changes'); el.dispatchEvent(new Event('change',{bubbles:true})); })()`,
+    assert.equal(
+      await evaluate(
+        `document.querySelector('select[aria-label="Linear access"]').value`,
+      ),
+      'Read + changes',
     );
     await click('Connect Linear');
     await waitFor(`document.body.textContent.includes('Disconnect Linear')`);
@@ -634,6 +860,15 @@ app.whenReady().then(async () => {
       'disconnected',
     );
     await input('Zendesk workspace', 'acme.zendesk.com');
+    assert.equal(
+      await evaluate(
+        `document.querySelector('select[aria-label="Zendesk access"]').value`,
+      ),
+      'Read + changes',
+    );
+    await evaluate(
+      `(() => {const el=document.querySelector('select[aria-label="Zendesk access"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,'Read only'); el.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+    );
     for (const appearance of ['light', 'dark']) {
       nativeTheme.themeSource = appearance;
       await new Promise((resolve) => setTimeout(resolve, 150));
@@ -837,7 +1072,13 @@ app.whenReady().then(async () => {
       },
     ];
     await evaluate(
-      `(() => {const el=document.querySelector('textarea[aria-label="Operations JSON"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(JSON.stringify(operations))});el.dispatchEvent(new Event('input',{bubbles:true}));const access=document.querySelector('select[aria-label="Your REST API access"]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(access,'Read + changes');access.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+      `(() => {const el=document.querySelector('textarea[aria-label="Operations JSON"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(JSON.stringify(operations))});el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('select[aria-label="Your REST API access"]').value`,
+      ),
+      'Read + changes',
     );
     await click('Connect Your REST API');
     await waitFor(

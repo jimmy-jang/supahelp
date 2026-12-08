@@ -7,43 +7,49 @@ import type { SectionKey } from './types';
 const textBtn =
   'rounded-[5px] px-1 text-ink-2 hover:bg-hover disabled:opacity-45 disabled:hover:bg-transparent';
 
-// "Case updated · Findings +1 · Ruled out: double-click   Undo  View"
+// Case update details and their current reversal action.
 export function CaseUpdatedLine({
   section,
   what,
   note,
-  onUndo,
+  undone,
+  onReverse,
   onView,
   pending,
 }: {
   section: SectionKey;
   what: string;
   note?: string;
-  onUndo?: () => void;
+  undone?: boolean;
+  onReverse?: () => void;
   onView: () => void;
   pending?: boolean;
 }) {
   return (
-    <div className="slide-in-line flex items-center gap-1.5 self-start text-meta text-ink-3">
-      <Icon name="doc" size={14} />
-      <span>
+    <div className="slide-in-line flex w-full min-w-0 items-center gap-1.5 text-meta text-ink-3">
+      <span className="shrink-0">
+        <Icon name="doc" size={14} />
+      </span>
+      <div className="min-w-0 flex-1 wrap-anywhere">
         Case updated ·{' '}
         <b className="font-medium text-ink-2">{sectionTitle(section)}</b> {what}
-      </span>
-      {onUndo && (
-        <button
-          type="button"
-          className={textBtn}
-          disabled={!!note || pending}
-          onClick={onUndo}
-        >
-          Undo
+        {note && <div role="status">{note}</div>}
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+        {onReverse && (
+          <button
+            type="button"
+            className={`${textBtn} w-11`}
+            disabled={pending}
+            onClick={onReverse}
+          >
+            {undone ? 'Redo' : 'Undo'}
+          </button>
+        )}
+        <button type="button" className={textBtn} onClick={onView}>
+          View
         </button>
-      )}
-      <button type="button" className={textBtn} onClick={onView}>
-        View
-      </button>
-      {note && <span role="status">· {note}</span>}
+      </div>
     </div>
   );
 }

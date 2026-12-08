@@ -144,35 +144,42 @@ export class TeamDocuments {
     op.committed?.(update);
     return update;
   }
-  undo(id: string, changeId: string, op: CaseOperation) {
+  reverseChange(
+    id: string,
+    changeId: string,
+    op: CaseOperation,
+    action: 'undo' | 'redo',
+  ) {
     const c = this.read(id, op),
       change = c.changes.find((h) => h.id === changeId);
     const lease = this.guard(op, true);
     if (!change) throw Error('unknown-change');
-    if (change.undoneAt) throw Error('already-undone');
+    const redo = action === 'redo';
+    if (redo && !change.undoneAt) throw Error('case-changed');
+    if (!redo && change.undoneAt) throw Error('already-undone');
     const entry = c.entries.find((e) => e.id === change.entryId);
-    const original = change.after ?? change.before;
     if (
+      change.reversal ||
       entry?.systemOwned ||
-      original?.section === 'resolution' ||
-      (original?.section === 'actions' && original.pill !== 'Proposed') ||
+      [change.before, change.after].some(
+        (value) =>
+          value?.section === 'resolution' ||
+          (value?.section === 'actions' && value.pill !== 'Proposed'),
+      ) ||
       (lease.role !== 'admin' &&
         ![change.by, change.onBehalfOf, c.ownerId].includes(lease.accountId))
     )
       throw Error('reserved-field');
     const latest = c.changes.find((item) => item.entryId === change.entryId);
+    const base = (change.version ?? -1) + (redo ? 1 : 0);
     if (
       change.version === undefined ||
-      change.version !== (entry?.version ?? latest?.version) ||
-      (!entry && !!change.after) ||
+      base !== (entry?.version ?? latest?.version) ||
+      !!entry !== !!(redo ? change.before : change.after) ||
       this.sync.outbox(id).some((item) => item.entryId === change.entryId)
     )
       return { error: 'Changed since. Edit it instead.' };
-    this.sync.queue('undo', id, {
-      entryId: change.entryId,
-      changeId,
-      base: change.version,
-    });
+    this.sync.queue(action, id, { entryId: change.entryId, changeId, base });
     return { ok: true as const };
   }
   listBooks(op: CaseOperation) {

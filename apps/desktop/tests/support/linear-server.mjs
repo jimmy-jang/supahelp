@@ -7,7 +7,7 @@ import {
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 
-export async function linearFixture() {
+export async function linearFixture({ drafts = false } = {}) {
   let origin;
   let authorization;
   let scope;
@@ -41,6 +41,32 @@ export async function linearFixture() {
       },
     },
   ];
+  if (drafts)
+    tools.push(
+      {
+        name: 'list_teams',
+        annotations: { readOnlyHint: true },
+        inputSchema: {
+          type: 'object',
+          properties: { cursor: { type: 'string' } },
+        },
+      },
+      {
+        name: 'save_issue',
+        annotations: { readOnlyHint: false },
+        inputSchema: {
+          type: 'object',
+          properties: {
+            team: { type: 'string' },
+            title: { type: 'string' },
+            description: { type: 'string' },
+            priority: { type: 'number' },
+          },
+          required: ['team', 'title'],
+          additionalProperties: false,
+        },
+      },
+    );
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, origin);
     const json = (value) => {
@@ -112,9 +138,24 @@ export async function linearFixture() {
         tools: url.pathname.endsWith('readonly') ? tools.slice(0, 1) : tools,
       }));
       mcp.setRequestHandler(CallToolRequestSchema, async (request) => {
-        if (request.params.name === 'create_issue') {
-          mutations.push(request.params.arguments);
-          issue = { id: 'issue-1', title: request.params.arguments.title };
+        const { name, arguments: args } = request.params;
+        if (name === 'list_teams') {
+          const page =
+            args.cursor === 'next'
+              ? {
+                  teams: [{ id: 'team-2', key: 'ENG', name: 'Engineering' }],
+                  hasNextPage: false,
+                }
+              : {
+                  teams: [{ id: 'team-1', key: 'SUP', name: 'Support' }],
+                  hasNextPage: true,
+                  cursor: 'next',
+                };
+          return { content: [{ type: 'text', text: JSON.stringify(page) }] };
+        }
+        if (name === 'create_issue' || name === 'save_issue') {
+          mutations.push(args);
+          issue = { id: 'issue-1', ...args };
         }
         return { content: [{ type: 'text', text: JSON.stringify(issue) }] };
       });

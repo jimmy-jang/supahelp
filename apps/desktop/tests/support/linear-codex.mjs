@@ -52,6 +52,46 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       const prompt = request.params.input
         .findLast((item) => item.type === 'text')
         ?.text.trim();
+      const followUp = prompt?.endsWith('Continue without checking the ticket');
+      const repeatRead = prompt?.endsWith('Check Zendesk ticket 123 again');
+      if (followUp || repeatRead) {
+        if (repeatRead) {
+          await agent.connect(
+            new StreamableHTTPClientTransport(
+              new URL(overrides.get('mcp_servers.zendesk.url')),
+              {
+                requestInit: {
+                  headers: {
+                    Authorization: `Bearer ${process.env.SUPAHELP_ZENDESK_TOKEN}`,
+                  },
+                },
+              },
+            ),
+          );
+          const read = await agent.callTool({
+            name: 'get_ticket',
+            arguments: { ticket_id: 123 },
+          });
+          if (read.isError) throw Error('Fixture ticket read failed');
+        }
+        send({
+          method: 'item/agentMessage/delta',
+          params: {
+            threadId: 'fixture-thread',
+            delta: repeatRead
+              ? 'Checked the ticket again.'
+              : 'Continued without a ticket read.',
+          },
+        });
+        send({
+          method: 'turn/completed',
+          params: {
+            threadId: 'fixture-thread',
+            turn: { id: 'fixture-turn', status: 'completed' },
+          },
+        });
+        return;
+      }
       const clarify = prompt?.endsWith(
         'Prepare a draft for Zendesk ticket 123',
       );
@@ -63,15 +103,17 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         (item) => item.type === 'text' && item.text.includes('with Outlook'),
       );
       const outlookDraft = outlook && prompt?.startsWith('Draft');
-      const name = outlookDraft
-        ? 'supahelp-chat'
-        : outlook
-          ? 'outlook'
-          : custom
-            ? 'custom_api'
-            : zendesk
-              ? 'supahelp-chat'
-              : 'linear';
+      const linearDraft = prompt?.endsWith('Draft a Linear issue');
+      const name =
+        outlookDraft || linearDraft
+          ? 'supahelp-chat'
+          : outlook
+            ? 'outlook'
+            : custom
+              ? 'custom_api'
+              : zendesk
+                ? 'supahelp-chat'
+                : 'linear';
       await agent.connect(
         new StreamableHTTPClientTransport(
           new URL(overrides.get(`mcp_servers.${name}.url`)),
@@ -85,6 +127,35 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         ),
       );
       await agent.listTools();
+      if (linearDraft) {
+        const saved = await agent.callTool({
+          name: 'save_connector_draft',
+          arguments: {
+            connection: 'linear',
+            operation: 'save_issue',
+            parameters: {
+              team: 'SUP',
+              title: 'Investigate checkout',
+              description:
+                'Expected: order completes.\nObserved: checkout failed.',
+              priority: 3,
+            },
+            version: 0,
+          },
+        });
+        send({
+          method: 'item/agentMessage/delta',
+          params: { threadId: 'fixture-thread', delta: saved.content[0].text },
+        });
+        send({
+          method: 'turn/completed',
+          params: {
+            threadId: 'fixture-thread',
+            turn: { id: 'fixture-turn', status: 'completed' },
+          },
+        });
+        return;
+      }
       if (outlook) {
         const parameters = {
           mailbox: 'support@example.test',

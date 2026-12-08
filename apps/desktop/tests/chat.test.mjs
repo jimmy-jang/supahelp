@@ -341,27 +341,64 @@ test('a picked file can be sent without a text caption', async () => {
   await service.close();
 });
 
-test('shows the tool a reply is calling until text arrives, then clears it', async () => {
+test('tracks distinct tool servers for the active reply until it ends', async () => {
   let release;
   const gate = new Promise((resolve) => (release = resolve));
   const { service, events } = setup(async function* () {
     yield { type: 'step', server: 'zendesk', tool: 'get_ticket' };
+    yield { type: 'text', text: 'Found it. ' };
+    yield { type: 'step', server: 'linear', tool: 'get_issue' };
+    yield { type: 'step', server: 'zendesk', tool: 'list_comments' };
     await gate;
-    yield { type: 'text', text: 'Found it.' };
+    yield { type: 'text', text: 'Checked the issue.' };
   });
   const id = service.send({ text: 'Check ticket 42' });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(service.snapshot().chats[0].step, {
-    server: 'zendesk',
-    tool: 'get_ticket',
-  });
+  const chat = service.snapshot().chats[0];
   release();
+  assert.deepEqual(chat.step, {
+    server: 'zendesk',
+    tool: 'list_comments',
+  });
+  assert.deepEqual(chat.toolServers, ['zendesk', 'linear']);
   await settled(service, id);
   assert.equal(service.snapshot().chats[0].step, undefined);
+  assert.equal(service.snapshot().chats[0].toolServers, undefined);
   assert.ok(
     events.every(
       (state) => state.chats[0].status !== 'idle' || !state.chats[0].step,
     ),
   );
+  await service.close();
+});
+
+test('an existing chat opens a fresh session for a changed connector tool list', async () => {
+  let generation = 0;
+  const prompts = [];
+  let sessions = 0;
+  const service = new ChatService(
+    {
+      open: () => {
+        sessions++;
+        const opened = generation;
+        return {
+          toolsChanged: () => generation !== opened,
+          async *reply(text) {
+            prompts.push(text);
+            yield { type: 'text', text: 'Reply' };
+          },
+          close() {},
+        };
+      },
+    },
+    () => {},
+  );
+  const chatId = service.send({ text: 'First message' });
+  await settled(service, chatId);
+  generation++;
+  service.send({ chatId, text: 'Look up this record' });
+  await settled(service, chatId);
+  assert.equal(sessions, 2);
+  assert.match(prompts[1], /First message[\s\S]*Look up this record/);
   await service.close();
 });

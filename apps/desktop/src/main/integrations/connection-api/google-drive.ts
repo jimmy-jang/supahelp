@@ -28,16 +28,28 @@ export function configureGoogleDrive(record: CatalogRecord) {
   const operations: Operation[] = [
     operation(
       'find_files',
-      'Find readable Drive files',
+      'Find readable Drive files by name or content. Pass nextPageToken as pageToken to continue.',
       'GET',
       '/drive/v3/files',
-      query,
+      { ...query, pageToken: string },
       {
-        query: (a) => ({
-          q: `trashed = false and fullText contains '${String(a.query).replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`,
-          fields: 'files(id,name,mimeType,webViewLink),nextPageToken',
-          pageSize: '50',
-        }),
+        inputSchema: {
+          type: 'object',
+          properties: { ...query, pageToken: string },
+          required: ['query'],
+          additionalProperties: false,
+        },
+        query: (a) => {
+          const term = String(a.query)
+            .replaceAll('\\', '\\\\')
+            .replaceAll("'", "\\'");
+          return {
+            q: `trashed = false and (name contains '${term}' or fullText contains '${term}')`,
+            fields: 'files(id,name,mimeType,webViewLink),nextPageToken',
+            pageSize: '50',
+            ...(a.pageToken ? { pageToken: String(a.pageToken) } : {}),
+          };
+        },
       },
     ),
     operation(
@@ -48,7 +60,8 @@ export function configureGoogleDrive(record: CatalogRecord) {
       id,
       {
         query: () => ({
-          fields: 'id,name,mimeType,description,webViewLink',
+          fields:
+            'id,name,mimeType,description,webViewLink,isAppAuthorized,capabilities(canEdit,canModifyContent)',
         }),
       },
     ),

@@ -25,7 +25,9 @@ export function useCases() {
   const [error, setError] = useState<string>();
   const [creating, setCreating] = useState(false);
   const [opening, setOpening] = useState(true);
-  const [undoNotes, setUndoNotes] = useState<Record<string, string>>({});
+  const [undoNotes, setUndoNotes] = useState<
+    Record<string, string | undefined>
+  >({});
   const [undoing, setUndoing] = useState<ReadonlySet<string>>(new Set());
   const pending = useRef(new Set<string>());
 
@@ -97,31 +99,32 @@ export function useCases() {
     }
   };
 
-  const undo = async (caseId: string, changeId: string) => {
+  const reverseChange = async (
+    caseId: string,
+    changeId: string,
+    action: 'undo' | 'redo',
+  ) => {
     if (pending.current.has(changeId)) return;
     pending.current.add(changeId);
     setError(undefined);
     setUndoing(new Set(pending.current));
+    setUndoNotes((notes) => ({ ...notes, [changeId]: undefined }));
     try {
-      const result = await window.supahelp.undoCaseChange({
-        caseId,
-        changeId,
-        context,
-      });
-      if (isCurrent(context)) {
-        if (
-          result.ok ||
-          result.error === 'Changed since. Edit it instead.' ||
-          result.error === 'Already undone.'
-        )
-          setUndoNotes((notes) => ({
-            ...notes,
-            [changeId]: result.ok ? 'Undone' : result.error,
-          }));
-        else setError(result.error);
-      }
+      const input = { caseId, changeId, context };
+      const result = await (action === 'redo'
+        ? window.supahelp.redoCaseChange(input)
+        : window.supahelp.undoCaseChange(input));
+      if (isCurrent(context) && !result.ok)
+        setUndoNotes((notes) => ({ ...notes, [changeId]: result.error }));
     } catch {
-      if (isCurrent(context)) setError('Undo could not finish. Try again.');
+      if (isCurrent(context))
+        setUndoNotes((notes) => ({
+          ...notes,
+          [changeId]:
+            action === 'redo'
+              ? 'Redo could not finish. Try again.'
+              : 'Undo could not finish. Try again.',
+        }));
     } finally {
       pending.current.delete(changeId);
       if (isCurrent(context)) setUndoing(new Set(pending.current));
@@ -264,9 +267,15 @@ export function useCases() {
     create,
     creating,
     opening,
-    undo,
+    reverseChange,
     markdown,
     undoNotes,
-    undoing,
+    undoing: new Set([
+      ...undoing,
+      ...((snapshot as Partial<Scoped<CaseSnapshot>>).context?.generation ===
+      context.generation
+        ? (snapshot.pendingChangeIds ?? [])
+        : []),
+    ]),
   };
 }
