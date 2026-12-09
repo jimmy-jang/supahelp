@@ -338,7 +338,14 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     return;
   }
   const bookEndpoint = overrides.get('mcp_servers.supahelp-playbooks.url');
-  const message = prompt.split('Current user message:\n').at(-1).toLowerCase();
+  const message = prompt
+    .split('Current user message:\n')
+    .at(-1)
+    .replace(
+      /^Where the user is \(from Supahelp, not typed by the user\):\n(?:- [^\n]*\n)*\n/,
+      '',
+    )
+    .toLowerCase();
   const exact = message.match(/^find exact (case|ticket|playbook) (.+)$/);
   if (bookEndpoint && (exact || message === 'find related invoice retry')) {
     const client = new Client({ name: 'controlled-saved-work', version: '1' });
@@ -532,10 +539,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         },
       }),
     );
-    const current = prompt
-      .split('Current user message:\n')
-      .at(-1)
-      .toLowerCase();
+    const current = message;
     if (current === 'find saved ticket #123') {
       const found = await client.callTool({
         name: 'search_references',
