@@ -12,7 +12,7 @@ const IMAGE_SRC = /^playbook-image:[a-zA-Z0-9-]{1,100}$/;
 
 // Module-level so react-markdown sees stable component types. Inline
 // functions remount every image on each render (flicker + refetch).
-function PlaybookLink({
+export function PlaybookLink({
   href,
   children,
 }: {
@@ -61,7 +61,7 @@ function makeComponents(book: string): Components {
   };
 }
 
-const urlTransform: UrlTransform = (url, key) =>
+export const urlTransform: UrlTransform = (url, key) =>
   key === 'src'
     ? IMAGE_SRC.test(url)
       ? url

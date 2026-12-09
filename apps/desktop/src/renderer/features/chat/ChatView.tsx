@@ -25,13 +25,10 @@ import {
 import type { Playbook } from '../playbooks/types';
 import { type AttachProps } from './AttachChips';
 import { Composer } from './Composer';
+import { ReplyMarkdown } from './ReplyMarkdown';
 import { stepConnector, stepLabel } from './step-label';
 import type { Msg } from './types';
 import { useChatActions, type DraftActions } from './useChatActions';
-
-// Plain text with **bold** spans.
-const rich = (t: string) =>
-  t.split('**').map((s, i) => (i % 2 ? <b key={i}>{s}</b> : s));
 
 function ChatError({
   error,
@@ -383,11 +380,8 @@ export function Thread({
                     const active = i === activeReply;
                     if (!m.text && !active) return null;
                     return (
-                      <p
-                        key={i}
-                        className="m-0 whitespace-pre-wrap break-words select-text"
-                      >
-                        {m.text && rich(m.text)}
+                      <div key={i} className="break-words select-text">
+                        {m.text && <ReplyMarkdown text={m.text} />}
                         {active && (!m.text || step || stopping) && (
                           <span
                             role="status"
@@ -415,7 +409,7 @@ export function Thread({
                             </span>
                           </span>
                         )}
-                      </p>
+                      </div>
                     );
                   }
                   case 'steps':

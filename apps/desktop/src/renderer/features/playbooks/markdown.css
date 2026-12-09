@@ -88,3 +88,41 @@
 .playbook-markdown figure {
   margin: 12px 0;
 }
+
+/* Chat replies: same rules, sized for the thread (DESIGN.md: body 13, title 15). */
+.chat-markdown > :last-child {
+  margin-bottom: 0;
+}
+.chat-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 14px 0 4px;
+  font-size: 13px;
+}
+.chat-markdown h1 {
+  font-size: 15px;
+}
+.chat-markdown .markdown-paragraph {
+  margin: 6px 0;
+  /* Keep the model's single line breaks, as the plain-text view did. */
+  white-space: pre-wrap;
+}
+.chat-markdown :is(ul, ol) {
+  margin: 6px 0;
+}
+.chat-markdown li {
+  margin: 2px 0;
+}
+.chat-markdown :is(pre, blockquote, table) {
+  margin: 8px 0;
+}
+.chat-markdown pre {
+  padding: 10px 12px;
+}
+.chat-markdown :is(th, td) {
+  padding: 6px 10px;
+  min-width: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.chat-markdown hr {
+  margin: 12px 0;
+}
