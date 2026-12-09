@@ -7,7 +7,10 @@ import { isTrustedSender } from '../../ipc/trusted-sender.ts';
 import type { ChatResources } from '../../platform/chat-resources';
 import { isClaudeModel } from '../../platform/claude-settings.ts';
 import { isModelSelection, isProvider } from '../../platform/model-settings.ts';
-import { ConnectionActionError } from '../connections/actions.ts';
+import {
+  ConnectionActionError,
+  verifiedWrites,
+} from '../connections/actions.ts';
 import type { ChatModels } from './models';
 import type { ChatService } from './service';
 import { publicChatError } from './service.ts';
@@ -243,6 +246,43 @@ export function registerChatIpc({
         throw error;
     }
   });
+  // Every approved write that its provider verified carries the chat on,
+  // whichever card approved it. A running reply sees the result itself.
+  // ponytail: receipt IDs kept for the app's lifetime; tiny, one per write.
+  const continued = new Set<string>();
+  verifiedWrites.listener = (chatId, receipt) => {
+    if (continued.has(receipt.id)) return;
+    continued.add(receipt.id);
+    const decision = chats.decision(chatId);
+    const outcome = decision?.outcome;
+    const option =
+      outcome && outcome.kind !== 'declined'
+        ? decision.options.find((item) => item.id === outcome.optionId)
+        : undefined;
+    // Name the decision only for the write its chosen option prepared.
+    const chosen =
+      decision && option?.action?.operation === receipt.operation
+        ? ` Decision: ${decision.conclusion} Chosen: ${option.label} (${option.reason}).`
+        : '';
+    const next =
+      receipt.operation === 'reply_to_ticket'
+        ? 'record on the case that the customer reply was sent, then propose Ready to confirm or say what is still open.'
+        : 'record the result on the case, draft the customer reply with the real result, and propose Ready to confirm.';
+    try {
+      chats.send(
+        {
+          chatId,
+          text: `Approved ${receipt.operation} verified (receipt ${receipt.id}).${chosen} Continue: ${next}`,
+        },
+        [],
+        true,
+      );
+    } catch {
+      // A running reply or a full chat: the receipt card shows the result.
+      return;
+    }
+    sent?.(chatId);
+  };
   // Exactly these keys, with a chat ID and a decision ID.
   const decisionInput = (input: unknown, keys: string[]) => {
     if (
@@ -282,15 +322,16 @@ export function registerChatIpc({
     const action = option.action;
     // The next session sees only text history, so both turns name the decision.
     if (!action) {
-      chats.send({
+      chats.carryOut(
         chatId,
-        text: [
-          `Go with: ${option.label}`,
-          `Why: ${option.reason}`,
+        [
+          'Carry out the option the person chose on the decision card.',
+          `Chosen: ${option.label} (${option.reason})`,
           `Decision: ${decision.conclusion}`,
           ...(option.reply ? [`Reply: ${option.reply.slice(0, 2000)}`] : []),
+          'Do every read and draft this option needs now. Save each outgoing write (a message to a team, an internal note, a change in another system) with save_connector_draft, and update the customer reply with save_zendesk_reply. A person approves each on its card: do not send anything. If the connected tools cannot carry out this option, say exactly what is missing and what you can do instead. Never reply with only an acknowledgement.',
         ].join('\n'),
-      });
+      );
       sent?.(chatId);
       await decided?.(chatId, decision);
       return;
@@ -304,11 +345,10 @@ export function registerChatIpc({
       opened = true;
       return (recorded = decided?.(chatId, decision));
     };
-    let receipt;
     try {
       // Nothing awaits between the checks and here: the approval reads the
       // reviewed draft before a person can send or edit.
-      receipt = await models.reviewConnectorDraft(
+      await models.reviewConnectorDraft(
         chatId,
         () => chats.readConnectorDraft(chatId, action.draftVersion),
         guard,
@@ -321,33 +361,37 @@ export function registerChatIpc({
       throw error;
     }
     await record();
-    // Only a verified write continues; the receipt card shows the rest.
-    if (receipt?.status !== 'verified') return;
-    guard();
-    try {
-      chats.send(
-        {
-          chatId,
-          text: `Approved ${action.operation} verified (receipt ${receipt.id}). Decision: ${decision.conclusion} Chosen: ${option.label} (${option.reason}). Continue: record the result on the case, draft the customer reply with the real result, and propose Ready to confirm.`,
-        },
-        [],
-        true,
-      );
-    } catch {
-      // A running reply or a full chat: the write is verified and its
-      // receipt card shows it, so Confirm still succeeds.
-      return;
-    }
-    sent?.(chatId);
+    // A verified write continues through verifiedWrites.listener.
   });
   handle('chat:decision-decline', async (input) => {
     const { chatId, decisionId, reason } = decisionInput(input, ['reason']);
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 500)
       throw Error('invalid-message');
-    await decided?.(
-      chatId,
-      chats.decide(chatId, decisionId, { kind: 'declined', reason }),
-    );
+    const decision = chats.decide(chatId, decisionId, {
+      kind: 'declined',
+      reason,
+    });
+    chats.takeBack(chatId);
+    // Supa re-plans from the reason in a turn the chat does not show.
+    try {
+      chats.send(
+        {
+          chatId,
+          text: [
+            'The person declined the proposed decision.',
+            `Reason: ${reason}`,
+            `Decision: ${decision.conclusion}`,
+            'Take the reason into account and work out what to do instead: read what you need, then call propose_decision with new options, or ask one question if only the person can answer. Do not send anything.',
+          ].join('\n'),
+        },
+        [],
+        'decision',
+      );
+      sent?.(chatId);
+    } catch {
+      // A full chat: the decline is still recorded on the case.
+    }
+    await decided?.(chatId, decision);
   });
   handle('chat:decision-dig', async (input) => {
     const { chatId, decisionId } = decisionInput(input, []);

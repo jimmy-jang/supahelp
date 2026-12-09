@@ -307,7 +307,11 @@ export class ChatService {
   }
 
   // `auto`: Supa sent this turn itself; never set from the renderer.
-  send(input: SendMessage, files: ChatFile[] = [], auto = false): string {
+  send(
+    input: SendMessage,
+    files: ChatFile[] = [],
+    auto: boolean | 'decision' = false,
+  ): string {
     if (
       !input ||
       typeof input !== 'object' ||
@@ -501,7 +505,7 @@ export class ChatService {
     // Set for an Auto run turn.
     step?: (server: string, tool: string) => void,
     question?: string,
-    auto = false,
+    auto: boolean | 'decision' = false,
   ) {
     const id = chat.id;
     const background = !!step;
@@ -509,7 +513,7 @@ export class ChatService {
       {
         role: 'user',
         ...(question ? { question } : {}),
-        ...(auto ? { auto: true as const } : {}),
+        ...(auto ? { auto: auto === 'decision' ? auto : (true as const) } : {}),
         text: text + files.map((file) => `\n[Attached: ${file.name}]`).join(''),
       },
       { role: 'assistant', text: '' },
@@ -633,6 +637,39 @@ export class ChatService {
       // A draft saved after the text was written.
       show();
     }
+  }
+
+  /**
+   * Carries out a chosen decision option in a turn the chat does not show.
+   * A turn that saves no draft says so, so the option never looks done.
+   */
+  carryOut(chatId: string, text: string) {
+    const chat = this.chats.get(chatId);
+    // Anything the turn can leave for a person: a draft, a question, a new
+    // decision or review. Each save replaces the object.
+    const work = () => [
+      chat?.connectorDraft,
+      chat?.customerReply,
+      chat?.decision,
+      chat?.clarification,
+      chat?.resolutionReview,
+      chat?.playbookAction,
+    ];
+    const before = work();
+    this.send({ chatId, text }, [], 'decision');
+    const turn = this.turns.get(chatId)!;
+    void turn.done.then(() => {
+      if (
+        !chat ||
+        turn.error ||
+        turn.controller.signal.aborted ||
+        work().some((item, i) => item !== before[i])
+      )
+        return;
+      chat.notice =
+        'Nothing was prepared for this option. Ask Supa what is blocking it.';
+      this.publish(chat);
+    });
   }
 
   decision(chatId: string) {

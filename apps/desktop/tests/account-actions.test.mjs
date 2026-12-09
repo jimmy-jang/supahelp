@@ -106,3 +106,57 @@ test('money-moving tools wait for chat approval even when marked read only; read
   await run;
   assert.equal(calls, 1);
 });
+
+test('a verified write tells the chat once', async () => {
+  const { verifiedWrites } =
+    await import('../src/main/features/connections/actions.ts');
+  const heard = [];
+  verifiedWrites.listener = (chatId, receipt) => heard.push([chatId, receipt]);
+  const receipts = [];
+  const actions = new ConnectionActions(
+    'Fixture',
+    () => receipts,
+    async () => {},
+    () => {},
+  );
+  const write = {
+    name: 'write',
+    inputSchema: {
+      type: 'object',
+      properties: { n: { type: 'number' } },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  };
+  const run = (verified, source) =>
+    actions.run(
+      'chat-1',
+      write,
+      { n: source ? 2 : 1 },
+      () => {},
+      async () => ({ content: [{ type: 'text', text: 'done' }] }),
+      undefined,
+      async () => (verified ? 'Checked.' : undefined),
+      undefined,
+      source,
+    );
+  const first = run(true);
+  await new Promise((r) => setImmediate(r));
+  await actions.decide(receipts[0].id, 'approve');
+  await first;
+  const second = run(false);
+  await new Promise((r) => setTimeout(r, 10));
+  // Newest first.
+  await actions.decide(receipts[0].id, 'approve');
+  await second;
+  // A resolved case's closing note is not a step to carry on from.
+  const note = run(true, { caseId: 'c', resolutionId: 'r' });
+  await new Promise((r) => setTimeout(r, 10));
+  await actions.decide(receipts[0].id, 'approve');
+  await note;
+  verifiedWrites.listener = undefined;
+  assert.equal(heard.length, 1);
+  assert.equal(heard[0][0], 'chat-1');
+  assert.equal(heard[0][1].status, 'verified');
+  assert.equal(heard[0][1].operation, 'write');
+});

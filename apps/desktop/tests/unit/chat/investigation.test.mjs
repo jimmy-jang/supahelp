@@ -82,3 +82,11 @@ test('connected prompt carries the method', () => {
   );
   assert.ok(!connectedInstructions(['zendesk']).includes(INVESTIGATION_METHOD));
 });
+
+test('the method carries out a picked option', () => {
+  assert.ok(
+    INVESTIGATION_METHOD.includes(
+      'When a person picks an option, carry it out',
+    ),
+  );
+});

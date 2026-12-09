@@ -72,7 +72,14 @@ export type ModelsSettings = {
 };
 
 export type ChatMessage =
-  | { role: 'user'; text: string; question?: string; auto?: true }
+  | {
+      role: 'user';
+      text: string;
+      question?: string;
+      // true: Supa's follow-up after a verified action; 'decision': the hidden
+      // turn that carries out a chosen decision option.
+      auto?: true | 'decision';
+    }
   | { role: 'assistant'; text: string }
   | (CaseUpdate & { role: 'case'; note?: string });
 /** Index of the originating assistant message in the append-only chat log. */

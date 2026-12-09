@@ -5,7 +5,10 @@ import {
   ChatService,
   publicChatError,
 } from '../../../src/main/features/chat/service.ts';
-import { readOnlyChats } from '../../../src/main/features/connections/actions.ts';
+import {
+  readOnlyChats,
+  verifiedWrites,
+} from '../../../src/main/features/connections/actions.ts';
 import { CaseStore } from '../../../src/main/features/cases/store.ts';
 import { CaseService } from '../../../src/main/features/cases/service.ts';
 import {
@@ -99,6 +102,9 @@ function setup(t, { store, cases } = {}) {
       opened?.();
       await s.approval;
       if (s.denied) throw Error('connector-draft-reviewed');
+      // As ConnectionActions does once a write is verified.
+      if (s.receipt?.status === 'verified')
+        verifiedWrites.listener?.(chatId, s.receipt);
       return s.receipt;
     },
   };
@@ -225,6 +231,13 @@ test('decision and draft survive restart', async (t) => {
   assert.equal(after.chat(id).decision.outcome.kind, 'accepted');
 });
 
+const CARRY_OUT_ASK = [
+  'Carry out the option the person chose on the decision card.',
+  'Chosen: Ask the customer first (Confirm first.)',
+  'Decision: The customer was charged twice for the same plan.',
+  'Do every read and draft this option needs now. Save each outgoing write (a message to a team, an internal note, a change in another system) with save_connector_draft, and update the customer reply with save_zendesk_reply. A person approves each on its card: do not send anything. If the connected tools cannot carry out this option, say exactly what is missing and what you can do instead. Never reply with only an acknowledgement.',
+].join('\n');
+
 test('choosing another option sends one turn', async (t) => {
   const s = setup(t);
   const id = await s.run();
@@ -232,17 +245,18 @@ test('choosing another option sends one turn', async (t) => {
   await until(() => s.chat(id).status === 'idle');
   const users = s.chat(id).messages.filter((m) => m.role === 'user');
   assert.equal(users.length, 2);
-  assert.equal(
-    users.at(-1).text,
-    'Go with: Ask the customer first\nWhy: Confirm first.\nDecision: The customer was charged twice for the same plan.',
-  );
+  assert.deepEqual(users.at(-1), {
+    role: 'user',
+    auto: 'decision',
+    text: CARRY_OUT_ASK,
+  });
   assert.equal(s.chat(id).decision.outcome.kind, 'other');
   assert.equal(s.chat(id).decision.outcome.optionId, 'ask');
   assert.deepEqual(s.reviews, []);
   assert.deepEqual(s.sent, [id]);
 });
 
-test('decline needs a reason and starts no turn', async (t) => {
+test('decline needs a reason and starts one hidden re-plan turn', async (t) => {
   const s = setup(t);
   const id = await s.run();
   const decline = (input) =>
@@ -262,10 +276,23 @@ test('decline needs a reason and starts no turn', async (t) => {
   assert.equal(outcome.kind, 'declined');
   assert.equal(outcome.reason, 'Already refunded by phone');
   assert.equal(outcome.optionId, undefined);
-  assert.equal(s.chat(id).messages.length, 2);
-  assert.equal(s.chat(id).status, 'idle');
+  await until(() => s.chat(id).status === 'idle');
+  const last = s
+    .chat(id)
+    .messages.filter((m) => m.role === 'user')
+    .at(-1);
+  assert.deepEqual(last, {
+    role: 'user',
+    auto: 'decision',
+    text: [
+      'The person declined the proposed decision.',
+      'Reason: Already refunded by phone',
+      'Decision: The customer was charged twice for the same plan.',
+      'Take the reason into account and work out what to do instead: read what you need, then call propose_decision with new options, or ask one question if only the person can answer. Do not send anything.',
+    ].join('\n'),
+  });
   assert.deepEqual(s.reviews, []);
-  assert.deepEqual(s.sent, []);
+  assert.deepEqual(s.sent, [id]);
   // A second answer is stale.
   assert.deepEqual(await s.confirm(id, 'refund'), {
     ok: false,
@@ -413,9 +440,12 @@ const receipt = (status) => ({
   id: 'act_9f2c',
   chatId: 'x',
   tool: 'refund_charge',
+  operation: 'refund_charge',
   arguments: DRAFT.parameters,
   status,
 });
+const GENERIC_FOLLOW_UP =
+  'Approved refund_charge verified (receipt act_9f2c). Continue: record the result on the case, draft the customer reply with the real result, and propose Ready to confirm.';
 const FOLLOW_UP =
   'Approved refund_charge verified (receipt act_9f2c). Decision: The customer was charged twice for the same plan. Chosen: Refund the duplicate charge (Two identical charges on one day.). Continue: record the result on the case, draft the customer reply with the real result, and propose Ready to confirm.';
 
@@ -562,7 +592,7 @@ test('confirm while a reply runs is refused as reply-running', async (t) => {
   await until(() => s.chat(chatId).status === 'idle');
 });
 
-test('the draft card review does not continue', async (t) => {
+test('the draft card review continues once', async (t) => {
   const s = setup(t);
   s.work = s.prepared();
   const chatId = s.chats.send({ text: 'Refund them?' });
@@ -573,7 +603,11 @@ test('the draft card review does not continue', async (t) => {
     version: 1,
   });
   assert.deepEqual(result, { ok: true, value: undefined });
-  assert.equal(s.chat(chatId).messages.length, 2);
+  await until(() => s.chat(chatId).status === 'idle');
+  const follow = s.chat(chatId).messages.filter((m) => m.auto === true);
+  assert.deepEqual(follow, [
+    { role: 'user', auto: true, text: GENERIC_FOLLOW_UP },
+  ]);
 });
 
 test('a renderer send cannot mark a turn automatic', async (t) => {
@@ -581,4 +615,146 @@ test('a renderer send cannot mark a turn automatic', async (t) => {
   const chatId = await s.call('chat:send', { text: 'Hi', auto: true });
   await until(() => s.chat(chatId.value).status === 'idle');
   assert.equal(s.chat(chatId.value).messages[0].auto, undefined);
+});
+
+const NOTHING_PREPARED =
+  'Nothing was prepared for this option. Ask Supa what is blocking it.';
+
+test('carryOut sends a hidden decision turn', async (t) => {
+  const s = setup(t);
+  const id = s.chats.send({ text: 'Hi' });
+  await until(() => s.chat(id).status === 'idle');
+  s.work = { connectorDraft: structuredClone(DRAFT) };
+  s.chats.carryOut(id, 'Carry out X');
+  await until(() => s.chat(id).status === 'idle');
+  const last = s
+    .chat(id)
+    .messages.filter((m) => m.role === 'user')
+    .at(-1);
+  assert.deepEqual(last, {
+    role: 'user',
+    auto: 'decision',
+    text: 'Carry out X',
+  });
+  assert.equal(s.chat(id).notice, undefined);
+});
+
+test('carryOut that prepares nothing leaves a notice', async (t) => {
+  const s = setup(t);
+  const id = s.chats.send({ text: 'Hi' });
+  await until(() => s.chat(id).status === 'idle');
+  s.chats.carryOut(id, 'Carry out X');
+  await until(() => s.chat(id).notice);
+  assert.equal(s.chat(id).notice, NOTHING_PREPARED);
+});
+
+test('a stopped carryOut sets no prepared notice', async (t) => {
+  const s = setup(t);
+  const id = s.chats.send({ text: 'Hi' });
+  await until(() => s.chat(id).status === 'idle');
+  let release;
+  s.gate = new Promise((resolve) => (release = resolve));
+  s.chats.carryOut(id, 'Carry out X');
+  s.chats.stop(id);
+  release();
+  await until(() => s.chat(id).status === 'idle');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(s.chat(id).notice, 'Reply stopped.');
+});
+
+test('the draft card continues once after a chosen option', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  // The carry-out turn saves its own draft.
+  s.work = { connectorDraft: { ...structuredClone(DRAFT), version: 0 } };
+  assert.equal((await s.confirm(id, 'ask')).ok, true);
+  await until(() => s.chat(id).status === 'idle');
+  s.receipt = receipt('verified');
+  const review = () =>
+    s.call('chat:review-connector-draft', {
+      chatId: id,
+      version: s.chat(id).connectorDraft.version,
+    });
+  assert.equal((await review()).ok, true);
+  await until(() => s.chat(id).status === 'idle');
+  assert.equal((await review()).ok, true);
+  await until(() => s.chat(id).status === 'idle');
+  const follow = s.chat(id).messages.filter((m) => m.auto === true);
+  assert.equal(follow.length, 1);
+  assert.match(
+    follow[0].text,
+    /^Approved refund_charge verified \(receipt act_9f2c\)/,
+  );
+  assert.doesNotMatch(follow[0].text, /Chosen:/);
+});
+
+test('an unverified draft card keeps the follow-up pending', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  // The carry-out turn saves its own draft.
+  s.work = { connectorDraft: { ...structuredClone(DRAFT), version: 0 } };
+  assert.equal((await s.confirm(id, 'ask')).ok, true);
+  await until(() => s.chat(id).status === 'idle');
+  const review = () =>
+    s.call('chat:review-connector-draft', {
+      chatId: id,
+      version: s.chat(id).connectorDraft.version,
+    });
+  s.receipt = receipt('unknown');
+  await review();
+  assert.equal(s.chat(id).messages.filter((m) => m.auto === true).length, 0);
+  s.receipt = receipt('verified');
+  await review();
+  await until(() => s.chat(id).status === 'idle');
+  assert.equal(s.chat(id).messages.filter((m) => m.auto === true).length, 1);
+});
+
+test('a draft from before the click does not claim the chosen option', async (t) => {
+  const s = setup(t);
+  const id = await s.run();
+  assert.equal((await s.confirm(id, 'ask')).ok, true);
+  await until(() => s.chat(id).status === 'idle');
+  s.receipt = receipt('verified');
+  await s.call('chat:review-connector-draft', { chatId: id, version: 1 });
+  await until(() => s.chat(id).status === 'idle');
+  const follow = s.chat(id).messages.filter((m) => m.auto === true);
+  assert.deepEqual(follow, [
+    { role: 'user', auto: true, text: GENERIC_FOLLOW_UP },
+  ]);
+});
+
+test('carryOut that proposes a new decision leaves no notice', async (t) => {
+  const s = setup(t);
+  const id = s.chats.send({ text: 'Hi' });
+  await until(() => s.chat(id).status === 'idle');
+  s.work = {
+    decision: {
+      ...structuredClone(DECISION),
+      id: '1d0f8c1e-3b2a-4c5d-9e6f-0a1b2c3d4e5f',
+    },
+  };
+  s.chats.carryOut(id, 'Carry out X');
+  await until(() => s.chat(id).status === 'idle');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(s.chat(id).notice, undefined);
+});
+
+test('a sent customer reply continues to the case', async (t) => {
+  const s = setup(t);
+  const id = s.chats.send({ text: 'Hi' });
+  await until(() => s.chat(id).status === 'idle');
+  verifiedWrites.listener(id, {
+    id: 'act_r1',
+    operation: 'reply_to_ticket',
+    status: 'verified',
+  });
+  await until(() => s.chat(id).status === 'idle');
+  const follow = s.chat(id).messages.filter((m) => m.auto === true);
+  assert.deepEqual(follow, [
+    {
+      role: 'user',
+      auto: true,
+      text: 'Approved reply_to_ticket verified (receipt act_r1). Continue: record on the case that the customer reply was sent, then propose Ready to confirm or say what is still open.',
+    },
+  ]);
 });

@@ -2,7 +2,7 @@ import type { CaseUpdate } from '../../../contracts/cases';
 import type { Attached, Change, SectionKey } from '../cases/types';
 
 export type Msg = { sourceIndex?: number } & (
-  | { kind: 'you'; text: string; question?: string; auto?: true }
+  | { kind: 'you'; text: string; question?: string; auto?: true | 'decision' }
   | { kind: 'ai'; text: string }
   | { kind: 'steps'; tools: string[]; text: string }
   | { kind: 'suggest' }

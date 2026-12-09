@@ -21,6 +21,17 @@ export function actionReceipt(action: ConnectionAction) {
   };
 }
 
+/**
+ * Hears every write a person approved that its provider then verified, so the
+ * chat can carry on from the result. Set once by the chat IPC.
+ */
+export const verifiedWrites: {
+  listener?: (
+    chatId: string,
+    receipt: ReturnType<typeof actionReceipt>,
+  ) => void;
+} = {};
+
 const resultReceipts = new WeakMap<
   CallToolResult,
   ReturnType<typeof actionReceipt>
@@ -313,6 +324,9 @@ export class ConnectionActions {
           }
           await this.save();
           this.changed();
+          // A resolved case's closing note is not a step to carry on from.
+          if (action.status === 'verified' && !source)
+            verifiedWrites.listener?.(chatId, actionReceipt(action));
         }
         if (action) resultReceipts.set(result, actionReceipt(action));
         return result;

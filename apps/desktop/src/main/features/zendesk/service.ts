@@ -11,7 +11,11 @@ import {
   zendeskTools,
   type ZendeskRecord,
 } from '../../integrations/zendesk.ts';
-import { actionReceipt, ConnectionActions } from '../connections/actions.ts';
+import {
+  actionReceipt,
+  ConnectionActions,
+  verifiedWrites,
+} from '../connections/actions.ts';
 
 type Remote = Pick<
   ZendeskRemote,
@@ -428,6 +432,8 @@ export class ZendeskConnector {
                 action.message = message;
                 await this.save();
                 this.publish();
+                if (!action.source)
+                  verifiedWrites.listener?.(chatId, actionReceipt(action));
               }
             } catch {
               signal?.throwIfAborted();

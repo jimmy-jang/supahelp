@@ -10,6 +10,7 @@ export const INVESTIGATION_METHOD =
   'Do not stop until every step of the checklist start_investigation returned is done, or skipped with "couldn\'t check: <reason>". ' +
   'If the recommended option needs a write, prepare it with save_connector_draft and never execute it. Customer replies use save_zendesk_reply. ' +
   'Then call propose_decision with two to four options, exactly one of them recommended. ' +
+  'When a person picks an option, carry it out: prepare its writes as drafts and end at the approval cards, or say what is missing. ' +
   'In an Auto run (the request says so), never ask questions: put what you could not answer in notChecked. ' +
   'End with a summary of what was done, what was verified, what is still open, and who acts next.';
 

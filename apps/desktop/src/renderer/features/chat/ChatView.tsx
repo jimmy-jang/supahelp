@@ -342,6 +342,8 @@ export function Thread({
               {(() => {
                 switch (m.kind) {
                   case 'you':
+                    // The chosen option's card already shows the choice.
+                    if (m.auto === 'decision') return null;
                     // Supa's own follow-up after a verified action.
                     if (m.auto)
                       return (
@@ -353,16 +355,27 @@ export function Thread({
                           Supa continued after the approved action was verified
                         </p>
                       );
+                    // An answer to Supa's question: a record, not a message.
+                    if (m.question)
+                      return (
+                        <p
+                          key={i}
+                          className="m-0 flex items-start gap-1.5 text-meta break-words whitespace-pre-wrap text-ink-3 select-text"
+                        >
+                          <span className="mt-[2px]">
+                            <Icon name="check" size={12} />
+                          </span>
+                          <span>
+                            {m.question}{' '}
+                            <span className="text-ink-2">{m.text}</span>
+                          </span>
+                        </p>
+                      );
                     return (
                       <div
                         key={i}
                         className="max-w-[80%] self-end rounded-[14px] bg-sunk px-3 py-2 break-words whitespace-pre-wrap select-text"
                       >
-                        {m.question && (
-                          <p className="m-0 mb-1 text-meta text-ink-2">
-                            {m.question}
-                          </p>
-                        )}
                         {m.text}
                       </div>
                     );

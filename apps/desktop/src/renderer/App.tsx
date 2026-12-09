@@ -883,7 +883,7 @@ export function App() {
               ? { question: message.question }
               : {}),
             ...(message.role === 'user' && message.auto
-              ? { auto: true as const }
+              ? { auto: message.auto }
               : {}),
           },
         ];
