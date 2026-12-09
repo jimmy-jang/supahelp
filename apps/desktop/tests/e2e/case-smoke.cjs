@@ -121,10 +121,20 @@ app.whenReady().then(async () => {
         context: running.accounts.snapshot().context,
         signal: running.cases.operationSignal(),
       };
-      const caseId = await running.cases.create(
-        { id: 'customer-lookup-fixture', title, messages: [] },
+      const { caseId } = await running.cases.intake(
+        {
+          requestKey: `outlook:${'a'.repeat(64)}:customer-lookup-fixture`,
+          title,
+          ticket: 'Outlook',
+          text: title,
+          receivedAt: new Date().toISOString(),
+        },
         op,
       );
+      assert.ok(caseId);
+      assert.deepEqual(await running.cases.requester(caseId, op), {
+        source: 'outlook',
+      });
       await running.cases.setCustomer(caseId, { name: 'Fixture customer' }, op);
       await openCase(title);
       const trigger = `document.querySelector('button[title="Look up customer"]')`;
@@ -156,8 +166,14 @@ app.whenReady().then(async () => {
       );
       assert.equal(running.customerLookup.directoryReads, 2);
       assert.equal(running.customerLookup.summaryReads, 1);
+      assert.doesNotMatch(
+        await evaluate(
+          `document.querySelector('aside[aria-label^=Case]').textContent`,
+        ),
+        /Requester unavailable from Outlook/,
+      );
       console.log(
-        'PASS: case opens without reading the directory, and picker Retry preserves the linked customer.',
+        'PASS: an unavailable requester stays out of the case header, and customer picker Retry preserves the linked customer.',
       );
     } else if (restart) {
       const saved = (await state()).cases;

@@ -13,13 +13,6 @@ import { useCustomers } from './useCustomers';
 
 type Value = { name: string; reference?: string };
 
-const requesterSources = {
-  zendesk: 'Zendesk',
-  slack: 'Slack',
-  gmail: 'Gmail',
-  outlook: 'Outlook',
-};
-
 export function CustomerValue({ customer }: { customer: Value }) {
   return (
     <>
@@ -83,10 +76,8 @@ export function CaseCustomer({
   const [profileError, setProfileError] = useState<string>();
   const [requester, setRequester] = useState<{
     generation: number;
-    value?: CaseRequester;
-    error?: string;
+    value: CaseRequester;
   }>();
-  const [lookup, setLookup] = useState(0);
   const currentRequester =
     requester?.generation === context.generation ? requester : undefined;
   const link = linked.directory.links.find((item) => item.caseId === caseId);
@@ -100,21 +91,15 @@ export function CaseCustomer({
     const generation = context.generation;
     void window.supahelp.getCaseRequester(caseId, context).then(
       (reply) => {
-        if (active && isCurrent(context))
-          setRequester({
-            generation,
-            ...(reply.ok ? { value: reply.value } : { error: reply.error }),
-          });
+        if (active && isCurrent(context) && reply.ok && reply.value)
+          setRequester({ generation, value: reply.value });
       },
-      () => {
-        if (active && isCurrent(context))
-          setRequester({ generation, error: 'Could not look up requester.' });
-      },
+      () => {},
     );
     return () => {
       active = false;
     };
-  }, [caseId, context, isCurrent, lookup]);
+  }, [caseId, context, isCurrent]);
 
   async function save(selection: CaseCustomerSelection) {
     setSaving(true);
@@ -156,9 +141,6 @@ export function CaseCustomer({
     setSaveError(undefined);
   }
 
-  const source = currentRequester?.value
-    ? requesterSources[currentRequester.value.source]
-    : undefined;
   const requesterName = currentRequester?.value?.name;
   const profileAvailable = currentRequester?.value?.profileAvailable;
   const useRequester = !customer && !fallback.name && !fallback.reference;
@@ -304,23 +286,6 @@ export function CaseCustomer({
           <Icon name="ext" size={14} />
         </button>
       )}
-      {!requesterName &&
-        !profileAvailable &&
-        (currentRequester?.value || currentRequester?.error) && (
-          <span className="basis-full text-meta text-ink-3">
-            {currentRequester.error ?? `Requester unavailable from ${source}.`}{' '}
-            <button
-              type="button"
-              className="underline"
-              onClick={() => {
-                setRequester(undefined);
-                setLookup((value) => value + 1);
-              }}
-            >
-              Retry
-            </button>
-          </span>
-        )}
     </>
   );
 }
