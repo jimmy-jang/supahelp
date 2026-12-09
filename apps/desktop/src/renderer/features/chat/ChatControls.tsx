@@ -220,34 +220,6 @@ export function ChatControls({
         disabled={locked}
         label={
           <>
-            <Icon name="shield" size={13} />
-            {options.confirmation === 'skip'
-              ? 'Skip confirmation'
-              : 'Ask first'}
-          </>
-        }
-      >
-        {(['ask', 'skip'] as const).map((value) => (
-          <button
-            type="button"
-            key={value}
-            className={row}
-            onClick={() => onChange({ ...options, confirmation: value })}
-          >
-            {value === 'ask' ? 'Ask first' : 'Skip confirmation'}
-            {(options.confirmation ?? 'ask') === value && (
-              <Icon name="check" size={13} />
-            )}
-          </button>
-        ))}
-        <p className="m-1 max-w-[220px] text-meta text-ink-3">
-          Applies to provider permissions. Action tools are currently disabled.
-        </p>
-      </ChatMenu>
-      <ChatMenu
-        disabled={locked}
-        label={
-          <>
             <Icon name="folder" size={13} />
             <span className="max-w-[110px] truncate">
               {projects.find((item) => item.path === options.project)?.name ??

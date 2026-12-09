@@ -7,6 +7,7 @@ const {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } = require('node:fs');
@@ -117,9 +118,7 @@ app.whenReady().then(async () => {
     assert.equal(preferences.sandbox, true);
     assert.equal(preferences.nodeIntegration, false);
     await waitFor(() =>
-      evaluate(
-        '[...document.querySelectorAll("button")].some(button=>button.textContent.includes("Ask first"))',
-      ),
+      evaluate('!!document.querySelector("textarea[data-composer]")'),
     );
     const rendererUrl = window.webContents.getURL();
     assert.ok(
@@ -322,6 +321,15 @@ app.whenReady().then(async () => {
       );
     };
     const checkAttachmentPickers = async (screen) => {
+      assert.equal(
+        await evaluate(
+          `[...document.querySelectorAll('main button')].some(button =>
+            ['Ask first', 'Skip confirmation'].includes(button.textContent.trim())
+          )`,
+        ),
+        false,
+        `${screen} omits the confirmation selector`,
+      );
       for (const kind of ['case', 'playbook']) {
         await evaluate(
           '[...document.querySelectorAll("button")].find(button=>button.textContent.includes("Attach files")).click()',
@@ -347,24 +355,6 @@ app.whenReady().then(async () => {
       }
     };
     await checkAttachmentPickers('New chat');
-    await evaluate(
-      '[...document.querySelectorAll("button")].find(button=>button.textContent.includes("Ask first")).click()',
-    );
-    assert.equal(
-      await evaluate(
-        'document.querySelector(":popover-open").textContent.includes("Skip confirmation")',
-      ),
-      true,
-    );
-    await evaluate(
-      '[...document.querySelectorAll(":popover-open button")].find(button=>button.textContent.includes("Skip confirmation")).click()',
-    );
-    assert.equal(
-      await evaluate(
-        '[...document.querySelectorAll("button")].some(button=>button.textContent.includes("Skip confirmation"))',
-      ),
-      true,
-    );
     await evaluate(
       '[...document.querySelectorAll("button")].find(button=>button.textContent.trim()==="Project").click()',
     );
@@ -951,6 +941,27 @@ app.whenReady().then(async () => {
       `document.querySelector('[aria-label="Remove context.txt"]').click()`,
     );
     dialog.showOpenDialog = originalDialog;
+    const project = path.join(realpathSync(profile), 'smoke-project');
+    mkdirSync(project);
+    try {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [project],
+      });
+      await evaluate(
+        `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Project').click()`,
+      );
+      await evaluate(
+        `[...document.querySelectorAll(':popover-open button')].find(button => button.textContent.trim() === 'Use an existing folder').click()`,
+      );
+      await waitFor(() =>
+        evaluate(
+          `[...document.querySelectorAll('button[popovertarget]')].some(button => button.textContent.trim() === 'smoke-project')`,
+        ),
+      );
+    } finally {
+      dialog.showOpenDialog = originalDialog;
+    }
     let submitted;
     const firstPrompt =
       '  Hello GPT\n\n1. Check the saved view\n   - Verify Date\n';
@@ -958,8 +969,10 @@ app.whenReady().then(async () => {
       { role: 'user', text: firstPrompt },
       { role: 'assistant', text: '' },
     ];
+    const replyRow = 'div.break-words.select-text:not(.self-end)';
+    const replyStatus = `${replyRow} > [role="status"]`;
     const replyStatuses = () =>
-      evaluate(`[...document.querySelectorAll('p.select-text [role="status"]')]
+      evaluate(`[...document.querySelectorAll('${replyStatus}')]
         .map(el => el.textContent)`);
     ipcMain.removeHandler('chat:send');
     ipcMain.handle('chat:send', (_event, request) => {
@@ -1004,6 +1017,7 @@ app.whenReady().then(async () => {
       );
     };
     await checkPromptFormatting(firstPrompt);
+    assert.equal(submitted.options.project, project);
     assert.deepEqual(submitted.options.selection, {
       provider: 'chatgpt',
       model: 'gpt-test',
@@ -1035,13 +1049,14 @@ app.whenReady().then(async () => {
       '  Follow-up\n\n1. Export again\n   - Verify the result\n',
     );
     assert.equal(submitted.chatId, 'gpt-chat');
+    assert.equal(submitted.options.project, project);
     assert.deepEqual(
       await replyStatuses(),
       ['ChatGPT is replying…'],
       'only the current reply shows a status when retrying after an empty reply',
     );
     assert.equal(
-      await evaluate(`document.querySelectorAll('p.select-text').length`),
+      await evaluate(`document.querySelectorAll('${replyRow}').length`),
       1,
       'the previous empty reply leaves no blank transcript row',
     );
@@ -1084,7 +1099,7 @@ app.whenReady().then(async () => {
           },
         ],
       });
-    const transcript = `document.querySelector('p.select-text').closest('.overflow-y-auto')`;
+    const transcript = `document.querySelector('${replyRow}').closest('.overflow-y-auto')`;
     const scrollPosition = () => evaluate(`${transcript}.scrollTop`);
     const distanceFromLatest = () =>
       evaluate(`(() => {
@@ -1162,7 +1177,7 @@ app.whenReady().then(async () => {
       async () => (await replyStatuses())[0] === 'Linear · Get Issue…',
     );
     assert.deepEqual(
-      await evaluate(`[...document.querySelectorAll('p.select-text [role="status"] [role="img"]')]
+      await evaluate(`[...document.querySelectorAll('${replyStatus} [role="img"]')]
         .map(el => [el.getAttribute('aria-label'), !!el.querySelector('img')])`),
       [
         ['Zendesk', true],

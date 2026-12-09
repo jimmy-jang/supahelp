@@ -3,7 +3,14 @@ import { connectionCatalog } from '../../fixtures/connections.ts';
 import { toolTitle } from './action-fields.ts';
 
 export function stepConnector(server: string) {
-  if (['supahelp-chat', 'supahelp-case', 'supahelp-playbooks'].includes(server))
+  if (
+    [
+      'supahelp-chat',
+      'supahelp-case',
+      'supahelp-playbooks',
+      'supahelp-project',
+    ].includes(server)
+  )
     return undefined;
   const id = server.replaceAll('_', '-');
   const name =
@@ -38,6 +45,16 @@ export function stepLabel({
   if (server === 'supahelp-case')
     return {
       text: tool === 'read_case' ? 'Reading the case…' : 'Updating the case…',
+      logo: '',
+    };
+  if (server === 'supahelp-project')
+    return {
+      text:
+        tool === 'search_project'
+          ? 'Searching the project…'
+          : tool === 'read_project_file'
+            ? 'Reading a project file…'
+            : 'Reviewing a project file change…',
       logo: '',
     };
   if (server === 'supahelp-playbooks')

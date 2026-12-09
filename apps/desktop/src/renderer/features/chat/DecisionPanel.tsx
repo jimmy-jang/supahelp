@@ -179,16 +179,6 @@ export function DecisionPanel({
             >
               Decline
             </Button>
-            <Button
-              kind="ghost"
-              onClick={() =>
-                document
-                  .querySelector<HTMLTextAreaElement>('textarea[data-composer]')
-                  ?.focus()
-              }
-            >
-              Ask about this
-            </Button>
           </>
         )
       }

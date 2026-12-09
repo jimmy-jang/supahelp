@@ -76,6 +76,44 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     });
   };
   const prompt = request.params.input[0].text;
+  if (/PROJECT_SMOKE (?:approve|decline)$/.test(prompt.trimEnd())) {
+    const name = 'supahelp-project';
+    const client = new Client({ name: 'controlled-project', version: '1' });
+    await client.connect(
+      new StreamableHTTPClientTransport(
+        new URL(overrides.get(`mcp_servers.${name}.url`)),
+        {
+          requestInit: {
+            headers: {
+              Authorization: `Bearer ${process.env['SUPAHELP_SUPAHELP-PROJECT_TOKEN']}`,
+            },
+          },
+        },
+      ),
+    );
+    const call = async (name, args) => {
+      const reply = await client.callTool({ name, arguments: args });
+      assert.equal(reply.isError, undefined, reply.content[0].text);
+      return JSON.parse(reply.content[0].text);
+    };
+    try {
+      const { matches } = await call('search_project', {
+        query: 'project smoke marker',
+      });
+      assert.equal(matches[0].path, 'notes.txt');
+      const { lines } = await call('read_project_file', { path: 'notes.txt' });
+      assert.equal(lines[0].text, 'project smoke marker');
+      const change = await call('edit_project_file', {
+        path: 'notes.txt',
+        before: lines[0].text,
+        after: 'approved project edit',
+      });
+      output(`Controlled project result: ${change.status}`);
+    } finally {
+      await client.close();
+    }
+    return;
+  }
   if (drafting) {
     assert.ok(
       ![...overrides.keys()].some((key) => key.startsWith('mcp_servers.')),

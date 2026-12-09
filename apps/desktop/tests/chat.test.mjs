@@ -280,11 +280,12 @@ test('changing per-chat options reopens the provider with transcript context', a
   ];
   service.send({ chatId: id, text: 'Continue', options: next }, files);
   await settled(service, id);
-  assert.deepEqual(opened, [first, next]);
+  const confirmed = { ...next, confirmation: 'ask' };
+  assert.deepEqual(opened, [first, confirmed]);
   assert.match(inputs[1].text, /Original context/);
   assert.match(inputs[1].text, /Kept reply/);
   assert.deepEqual(inputs[1].files, files);
-  assert.deepEqual(service.snapshot().chats[0].options, next);
+  assert.deepEqual(service.snapshot().chats[0].options, confirmed);
   assert.equal(service.snapshot().chats[0].messages.length, 4);
   await service.close();
 });

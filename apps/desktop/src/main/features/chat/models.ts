@@ -40,6 +40,7 @@ import type { PlaybookService } from '../playbooks/service';
 import type { ZendeskConnector } from '../zendesk/service';
 import { DocumentInference } from './document-inference.ts';
 import { observeReads, readLabel } from './evidence.ts';
+import { PROJECT_TOOL_SERVER, projectAgent } from './project-agent.ts';
 import type { ChatService, ChatSession } from './service';
 
 export class ChatModels {
@@ -630,6 +631,23 @@ export class ChatModels {
             if (!currentTurn) throw Error('case-turn-ended');
             return currentTurn.signal;
           };
+          if (selected.provider === 'chatgpt' && options.project) {
+            const chats = this.playbookChats;
+            connections.push(
+              await connectorAgent(
+                PROJECT_TOOL_SERVER,
+                secured(
+                  selectedCapability,
+                  projectAgent(
+                    options.project,
+                    turnSignal,
+                    chats &&
+                      ((request) => chats.requestFileApproval(chatId, request)),
+                  ),
+                ),
+              ),
+            );
+          }
           // Display names for evidence labels; catalog names are added below.
           const names = new Map([
             ['linear', 'Linear'],

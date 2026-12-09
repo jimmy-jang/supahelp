@@ -11,7 +11,9 @@ import { createServer } from 'node:http';
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -19,7 +21,7 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-import { app, BrowserWindow, nativeTheme } from 'electron';
+import { app, BrowserWindow, dialog, nativeTheme } from 'electron';
 
 const require = createRequire(import.meta.url);
 process.env.SUPAHELP_DISABLE_SUBSCRIPTIONS = '1';
@@ -210,6 +212,50 @@ app
     await call(
       "window.supahelp.setProviderApiKey('chatgpt', 'controlled-fixture-api-key-only')",
     );
+    const project = join(profile, 'project-smoke');
+    mkdirSync(project);
+    const projectFile = join(project, 'notes.txt');
+    writeFileSync(projectFile, 'project smoke marker\n');
+    const openDialog = dialog.showOpenDialog;
+    try {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [project],
+      });
+      await press(button('Project'));
+      await press(button('Use an existing folder'));
+      await see(`!!(${button('project-smoke')})`);
+    } finally {
+      dialog.showOpenDialog = openDialog;
+    }
+    const sendProjectPrompt = async (text) => {
+      await evaluate(
+        `document.querySelector('textarea[data-composer]').focus()`,
+      );
+      await window.webContents.insertText(text);
+      await press(labelled('Send'));
+      await see(
+        `!!(${button('Approve change')})`,
+        'project file approval',
+      ).catch(async (error) => {
+        throw Error(
+          `${error.message}: ${await evaluate('document.querySelector("main").innerText')}`,
+        );
+      });
+      assert.equal(readFileSync(projectFile, 'utf8'), 'project smoke marker\n');
+    };
+    await sendProjectPrompt('PROJECT_SMOKE decline');
+    await press(button('Decline'));
+    await see(
+      `document.body.textContent.includes('Controlled project result: declined')`,
+    );
+    assert.equal(readFileSync(projectFile, 'utf8'), 'project smoke marker\n');
+    await sendProjectPrompt('PROJECT_SMOKE approve');
+    await press(button('Approve change'));
+    await see(
+      `document.body.textContent.includes('Controlled project result: edited')`,
+    );
+    assert.equal(readFileSync(projectFile, 'utf8'), 'approved project edit\n');
     // Connect from Auto run, then choose a view in the resumed source setup.
     const sourceTool = (name) =>
       `[...document.querySelectorAll('${settings} button')].find((b) => [...b.querySelectorAll('span')].some((s) => s.textContent === ${JSON.stringify(name)}))`;
@@ -609,10 +655,10 @@ app
       true,
       'the recommended option is preselected and listed first',
     );
-    await press(button('Ask about this', decisionCard));
-    await see(
-      `document.activeElement?.matches('textarea[data-composer]')`,
-      'Ask about this focuses the case chat composer',
+    assert.equal(
+      await evaluate(`!!(${button('Ask about this', decisionCard)})`),
+      false,
+      'decision card omits Ask about this',
     );
     // Decline needs a reason; Cancel keeps the decision open.
     await press(button('Decline', decisionCard));

@@ -374,7 +374,12 @@ export class ChatService {
     )
       throw Error('This question has already been answered.');
     this.takeBack(id);
-    const options = input.options ?? chat.options;
+    const requested = input.options ?? chat.options;
+    // Older chats may have saved Skip confirmation before the control was removed.
+    const options =
+      requested?.confirmation === 'skip'
+        ? { ...requested, confirmation: 'ask' as const }
+        : requested;
     let session = this.sessions.get(id);
     const text = input.text.trim() ? input.text : '';
     let prompt = text || 'Please review the attached files.';
