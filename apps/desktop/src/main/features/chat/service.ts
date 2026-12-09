@@ -1,4 +1,5 @@
 import { DraftTargetError } from '../../integrations/connection-api.ts';
+import { situationNote } from './situation.ts';
 import {
   CONNECTOR_DRAFT_TEXT_LIMIT,
   connectorDraftEditableFields,
@@ -411,6 +412,7 @@ export class ChatService {
       prompt = `Pending question from Supa: ${JSON.stringify(chat.clarification)}\n\n${prompt}`;
       delete chat.clarification;
     }
+    prompt = `${situationNote(chat, this.provider.caseForChat?.(id))}\n\n${prompt}`;
     this.start(
       chat,
       session,

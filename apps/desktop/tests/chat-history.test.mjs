@@ -172,7 +172,7 @@ test('a saved clarification survives restart and a choice can only be submitted 
     open: (_options, id) => ({
       async *reply(text) {
         prompts.push(text);
-        if (text === 'Prepare a draft')
+        if (text.endsWith('\n\nPrepare a draft'))
           chats.chatWork(id, { clarification: question });
         yield { type: 'text', text: 'Ready' };
       },

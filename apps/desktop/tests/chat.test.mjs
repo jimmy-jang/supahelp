@@ -316,7 +316,8 @@ test('preserves prompt formatting in the chat and provider request', async () =>
     '  Reproduce the export\n\n1. Open the saved view\n   - Check Date\n';
   const id = service.send({ text });
   await settled(service, id);
-  assert.equal(prompt, text);
+  assert.match(prompt, /^Where the user is \(from Supahelp/);
+  assert.ok(prompt.endsWith(`\n\n${text}`));
   assert.equal(service.snapshot().chats[0].messages[0].text, text);
   await service.close();
 });
