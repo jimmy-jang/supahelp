@@ -247,7 +247,12 @@ export function DecisionPanel({
             Prepared action · {prepared.destination}
           </p>
           <ActionFields
-            fields={actionFields(prepared.operation, prepared.parameters)}
+            fields={actionFields(
+              prepared.operation,
+              prepared.parameters,
+              undefined,
+              prepared.connection,
+            )}
           />
         </div>
       ) : action && !outcome ? (

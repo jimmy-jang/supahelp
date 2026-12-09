@@ -10,6 +10,7 @@ import { ActionFields } from './ActionFields';
 import { actionFields, toolTitle } from './action-fields';
 
 export function ConnectionReceipts({
+  connection,
   name,
   actions,
   onDecision,
@@ -17,6 +18,7 @@ export function ConnectionReceipts({
   draft,
 }: {
   name: string;
+  connection: string;
   actions: ConnectionAction[];
   onDecision: (
     id: string,
@@ -34,7 +36,7 @@ export function ConnectionReceipts({
       {actions.map((action) => (
         <ConnectionReceipt
           key={action.id}
-          {...{ action, name, onDecision, onReplyOutcome, draft }}
+          {...{ action, connection, name, onDecision, onReplyOutcome, draft }}
         />
       ))}
     </section>
@@ -43,13 +45,14 @@ export function ConnectionReceipts({
 
 function ConnectionReceipt({
   action,
+  connection,
   name,
   onDecision,
   onReplyOutcome,
   draft,
 }: Pick<
   Parameters<typeof ConnectionReceipts>[0],
-  'name' | 'onDecision' | 'onReplyOutcome' | 'draft'
+  'connection' | 'name' | 'onDecision' | 'onReplyOutcome' | 'draft'
 > & { action: ConnectionAction }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
@@ -165,7 +168,14 @@ function ConnectionReceipt({
         ) : undefined
       }
     >
-      <ActionFields fields={actionFields(action.tool, action.arguments)} />
+      <ActionFields
+        fields={actionFields(
+          action.tool,
+          action.arguments,
+          undefined,
+          connection,
+        )}
+      />
       <details className="text-meta text-ink-3">
         <summary className="cursor-pointer">Technical details</summary>
         <pre className="mt-2 mb-0 max-h-64 overflow-auto rounded-item bg-canvas p-3 font-mono whitespace-pre-wrap break-words select-text">

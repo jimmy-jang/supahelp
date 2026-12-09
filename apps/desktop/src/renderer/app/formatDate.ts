@@ -5,7 +5,11 @@ const dateOptions = {
 } satisfies Intl.DateTimeFormatOptions;
 
 export function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, dateOptions);
+  // A bare YYYY-MM-DD parses as UTC midnight; keep it on that calendar day.
+  return new Date(iso).toLocaleDateString(undefined, {
+    ...dateOptions,
+    timeZone: iso.length === 10 ? 'UTC' : undefined,
+  });
 }
 
 export function formatDateTime(iso: string) {

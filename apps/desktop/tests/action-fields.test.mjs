@@ -83,3 +83,62 @@ test('Front approval prominently shows the frozen recipients and message', () =>
     { key: 'draftId', label: 'Draft ID', text: 'msg_1', long: false },
   ]);
 });
+
+const shown = (tool, args, connection = 'stripe') =>
+  Object.fromEntries(
+    actionFields(tool, args, undefined, connection).map((f) => [f.key, f.text]),
+  );
+
+test('shows Stripe minor units as money', () => {
+  const refund = { amount: 5800, currency: 'usd' };
+  assert.deepEqual(shown('refund_charge', refund), {
+    amount: '$58.00',
+    currency: 'USD',
+  });
+  assert.equal(shown('add_credit', refund).amount, '$58.00');
+  assert.equal(
+    shown('change_plan', { new_price_amount: 0, currency: 'usd' })
+      .new_price_amount,
+    '$0.00',
+  );
+  const amount = (value, currency) =>
+    shown('refund_charge', { amount: value, currency }).amount;
+  assert.equal(amount(5800, 'jpy'), '¥5,800');
+  assert.match(amount(5800, 'kwd'), /5\.800$/);
+  // Stripe sends ISK and HUF with two decimals, unlike the locale data.
+  assert.match(amount(5800, 'isk'), /58\.00$/);
+  assert.match(amount(5800, 'huf'), /58\.00$/);
+});
+
+test('leaves other amounts exactly as sent', () => {
+  const args = { amount: 5800, currency: 'usd' };
+  assert.equal(shown('custom_refund', args).amount, '5800');
+  assert.equal(
+    shown('refund_charge', args, 'custom-mcp-1a2b3c4d').amount,
+    '5800',
+  );
+  assert.equal(shown('refund_charge', { amount: 5800 }).amount, '5800');
+  assert.equal(
+    shown('refund_charge', { amount: 5800, currency: 'dollars' }).amount,
+    '5800',
+  );
+});
+
+test('formats ISO dates in date fields only', () => {
+  const day = new Date('2026-12-12T00:00:00Z').toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+  const out = shown('save_issue', {
+    dueDate: '2026-12-12',
+    due_at: '2026-12-12T09:30:00Z',
+    title: '2026-12-12',
+    start: 'next week',
+  });
+  assert.equal(out.dueDate, day);
+  assert.doesNotMatch(out.due_at, /T09|Z$/);
+  assert.equal(out.title, '2026-12-12');
+  assert.equal(out.start, 'next week');
+});

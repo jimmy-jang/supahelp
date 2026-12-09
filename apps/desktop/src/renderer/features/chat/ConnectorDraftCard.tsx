@@ -167,7 +167,12 @@ export function ConnectorDraftCard({
       }
     >
       <ActionFields
-        fields={actionFields(draft.operation, draft.parameters, edit?.values)}
+        fields={actionFields(
+          draft.operation,
+          draft.parameters,
+          edit?.values,
+          draft.connection,
+        )}
         renderEditor={({ key, label }) => {
           if (!edit || !Object.hasOwn(edit.values, key)) return undefined;
           const value = edit.values[key];

@@ -1,5 +1,6 @@
 // Turns a connection action's raw tool name and JSON arguments into
 // plain-language labels and values for the approval/receipt card.
+import { formatDate, formatDateTime } from '../../app/formatDate.ts';
 
 export type ActionField = {
   key: string;
@@ -43,6 +44,44 @@ const fieldLabel = (tool: string, key: string) =>
     )
     .join(' ');
 
+// Only these Stripe actions are known to send minor units. Another connector's
+// "amount" may already be in whole units, even under the same tool name.
+const MONEY: Record<string, string> = {
+  refund_charge: 'amount',
+  add_credit: 'amount',
+  change_plan: 'new_price_amount',
+};
+// Stripe's decimal places, which differ from Intl's for some currencies.
+const ZERO_DECIMAL =
+  'BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF VND VUV XAF XOF XPF'.split(' ');
+const THREE_DECIMAL = 'BHD JOD KWD OMR TND'.split(' ');
+
+const money = (value: unknown, currency: unknown) => {
+  if (!Number.isSafeInteger(value) || typeof currency !== 'string') return;
+  const code = currency.toUpperCase();
+  if (!/^[A-Z]{3}$/.test(code)) return;
+  const digits = ZERO_DECIMAL.includes(code)
+    ? 0
+    : THREE_DECIMAL.includes(code)
+      ? 3
+      : 2;
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: code,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format((value as number) / 10 ** digits);
+};
+
+const DATE_KEY = /date|time|_at$|[a-z]At$|^(start|end|due)$/i;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/;
+
+const date = (key: string, value: unknown) => {
+  if (typeof value !== 'string' || !DATE_KEY.test(key)) return;
+  if (!ISO_DATE.test(value) || Number.isNaN(Date.parse(value))) return;
+  return value.includes('T') ? formatDateTime(value) : formatDate(value);
+};
+
 const MAX_DEPTH = 3;
 const isPlain = (v: unknown): v is string | number | boolean =>
   ['string', 'number', 'boolean'].includes(typeof v);
@@ -59,7 +98,7 @@ function field(
   const label = fieldLabel(tool, key);
   if (value == null || (value === '' && !showEmpty)) return undefined;
   if (isPlain(value)) {
-    const text = plain(value);
+    const text = date(key, value) ?? plain(value);
     const mailBody =
       key === 'body' &&
       ['send_mail', 'reply_to_mail', 'send_message'].includes(tool);
@@ -87,6 +126,7 @@ export const actionFields = (
   tool: string,
   args: Record<string, unknown>,
   editable?: Record<string, string>,
+  connection?: string,
 ) => {
   let entries = Object.entries(args);
   if (tool === 'send_mail' || tool === 'reply_to_mail') {
@@ -127,10 +167,20 @@ export const actionFields = (
       ['draftId', args.draftId],
     ];
   }
-  return entries.flatMap(([key, value]) =>
+  const fields = entries.flatMap(([key, value]) =>
     Array.isArray(value) && value.length === 0
       ? []
       : (field(tool, key, value, 1, editable && Object.hasOwn(editable, key)) ??
         []),
+  );
+  const amountKey = connection === 'stripe' ? MONEY[tool] : undefined;
+  const amount = amountKey && money(args[amountKey], args.currency);
+  if (!amount) return fields;
+  return fields.map((f) =>
+    f.key === amountKey
+      ? { ...f, text: amount }
+      : f.key === 'currency'
+        ? { ...f, text: f.text?.toUpperCase() }
+        : f,
   );
 };

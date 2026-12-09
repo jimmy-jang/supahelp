@@ -90,6 +90,7 @@ export function useChatActions(
       actions.length ? (
         <ConnectionReceipts
           key={g.key}
+          connection={g.key}
           name={g.name}
           actions={actions}
           draft={draft}
