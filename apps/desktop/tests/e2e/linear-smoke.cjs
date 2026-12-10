@@ -162,7 +162,9 @@ app.whenReady().then(async () => {
         })()`);
           throw Error(
             `The Linear teams picker did not load: ${JSON.stringify(lookup)}`,
-            { cause: error },
+            {
+              cause: error,
+            },
           );
         },
       );
@@ -580,6 +582,37 @@ app.whenReady().then(async () => {
         !!definition.requiresSupahelpAccount,
         `${definition.name}: only hosted connections require Supahelp sign-in`,
       );
+      if (definition.id === 'sumo-logic') {
+        assert.equal(
+          await evaluate(
+            `[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Open Sumo Logic’s setup guide')`,
+          ),
+          true,
+        );
+        assert.deepEqual(
+          await evaluate(`(() => {
+            const region = document.querySelector('select[aria-label="Account region"]');
+            return { value: region.value, required: region.required, valid: region.validity.valid, options: [...region.options].map(option => option.value) };
+          })()`),
+          {
+            value: '',
+            required: true,
+            valid: false,
+            options: [
+              '',
+              'US1',
+              'US2',
+              'EU',
+              'DE',
+              'JP',
+              'AU',
+              'KR',
+              'CA',
+              'FED',
+            ],
+          },
+        );
+      }
       if (!definition.id.startsWith('custom-')) {
         assert.equal(
           definition.fields.some((field) =>
@@ -652,8 +685,9 @@ app.whenReady().then(async () => {
       await click('All connections');
     }
     console.log(
-      'PASS: All 31 new provider setup forms render from main-owned definitions with secret inputs protected',
+      'PASS: Provider setup forms render from main-owned definitions with secret inputs protected, including Sumo Logic’s required region',
     );
+    if (process.argv.includes('--connection-catalog-only')) return;
     await input('Search connections', 'zendesk');
     await waitFor(`document.querySelectorAll('[data-tool]').length === 1`);
     assert.equal(

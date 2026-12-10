@@ -42,16 +42,20 @@ export function Select({
   label,
   options,
   defaultValue,
+  placeholder,
   value,
   onChange,
   disabled = false,
+  required = false,
 }: {
   label: string;
   options: string[];
   defaultValue?: string;
+  placeholder?: string;
   value?: string;
   onChange?: (value: string) => void;
   disabled?: boolean;
+  required?: boolean;
 }) {
   return (
     <span className="relative inline-flex flex-none">
@@ -65,8 +69,14 @@ export function Select({
           onChange ? (event) => onChange(event.target.value) : undefined
         }
         disabled={disabled}
+        required={required}
         className="h-7 appearance-none rounded-item bg-surface pr-7 pl-2.5 text-[12.5px] text-ink ring-1 ring-line outline-none focus-visible:ring-2 focus-visible:ring-busy"
       >
+        {placeholder && (
+          <option value="" disabled>
+            {placeholder}
+          </option>
+        )}
         {options.map((o) => (
           <option key={o}>{o}</option>
         ))}

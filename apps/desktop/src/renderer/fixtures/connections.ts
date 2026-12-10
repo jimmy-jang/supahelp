@@ -301,6 +301,17 @@ export const connectionCatalog: CatalogTool[] = [
     [],
   ),
   t(
+    'sumo-logic',
+    'SL',
+    'Sumo Logic',
+    'monitor',
+    'Search service logs around the time a customer reported an issue',
+    'Sumo Logic',
+    'Sign in with Sumo Logic',
+    ['Search logs'],
+    [],
+  ),
+  t(
     'pagerduty',
     'PD',
     'PagerDuty',
@@ -358,12 +369,16 @@ export const connectionCatalog: CatalogTool[] = [
   t(
     'github-issues',
     'GH',
-    'GitHub Issues',
+    'GitHub',
     'issues',
-    'Find, create and comment on issues',
+    'Look up issues, pull requests, code and releases',
     'GitHub',
     'Fine-grained access token',
-    issueReads,
+    [
+      'Find and read issues and pull requests',
+      'Search repositories and read code and commits',
+      'Look up tags and releases',
+    ],
     issueChanges,
   ),
   t(

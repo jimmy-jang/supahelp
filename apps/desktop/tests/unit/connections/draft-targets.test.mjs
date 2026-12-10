@@ -365,6 +365,9 @@ test('documented MCP lookups are classified as reads for draft targets', () => {
     ['hubspot-service', 'search_properties'],
     ['notion', 'notion-get-tool-access'],
     ['github-issues', 'search_repositories'],
+    ['github-issues', 'pull_request_read'],
+    ['github-issues', 'search_code'],
+    ['github-issues', 'list_releases'],
   ])
     assert.equal(
       providerFor(provider).reads.test(name),
@@ -372,4 +375,5 @@ test('documented MCP lookups are classified as reads for draft targets', () => {
       `${provider}/${name}`,
     );
   assert.equal(providerFor('front').reads.test('send_message'), false);
+  assert.equal(providerFor('github-issues').reads.test('issue_write'), false);
 });

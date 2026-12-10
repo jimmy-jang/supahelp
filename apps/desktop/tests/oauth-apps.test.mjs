@@ -970,17 +970,35 @@ test('GitHub rejects unexpected verification URLs and cancellation stops pending
   assert.equal(cancelled.verificationCode, undefined);
 });
 
-test('GitHub device tokens authenticate the issue MCP endpoint and keep the read-only restriction', async (t) => {
+test('GitHub device tokens authenticate the expanded read-only MCP connection', async (t) => {
   env(t, { SUPAHELP_GITHUB_CLIENT_ID: 'supahelp-github' });
   const record = newRecord();
   let remote;
   let notified = 0;
+  let deviceRequests = 0;
+  let access = 'read';
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = String(input);
-    if (url === endpoints.device) return json(device);
+    if (url === endpoints.device) {
+      deviceRequests++;
+      return json(device);
+    }
     if (url === endpoints.token)
       return json({ access_token: 'github-token', expires_in: 3600 });
-    assert.equal(url, 'https://api.githubcopilot.com/mcp/x/issues/readonly');
+    assert.equal(
+      url,
+      access === 'read'
+        ? 'https://api.githubcopilot.com/mcp/readonly'
+        : 'https://api.githubcopilot.com/mcp/',
+    );
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get('X-MCP-Toolsets'), 'issues');
+    const tools = headers.get('X-MCP-Tools').split(',');
+    assert.ok(tools.includes('pull_request_read'));
+    assert.ok(tools.includes('get_file_contents'));
+    assert.ok(tools.includes('get_release_by_tag'));
+    assert.ok(!tools.includes('merge_pull_request'));
+    assert.ok(!tools.includes('push_files'));
     assert.equal(
       new Headers(init.headers).get('Authorization'),
       'Bearer github-token',
@@ -1016,6 +1034,18 @@ test('GitHub device tokens authenticate the issue MCP endpoint and keep the read
   assert.deepEqual(await remote.listTools(), []);
   assert.equal(notified, 2);
   assert.equal(record.values.key, undefined);
+
+  access = 'write';
+  const restored = new McpConnection(
+    providerFor('github-issues'),
+    { ...record, access },
+    async () => {},
+    async () => assert.fail('Saved GitHub tokens should reconnect silently'),
+  );
+  t.after(() => restored.close());
+  await restored.connect(false);
+  assert.deepEqual(await restored.listTools(), []);
+  assert.equal(deviceRequests, 1);
 });
 
 test('device progress exposes only the user code while connecting', async () => {

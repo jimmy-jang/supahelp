@@ -358,7 +358,8 @@ export class Connections {
                 ? undefined
                 : field.choices &&
                     !field.choices.includes(item.record.values[field.key])
-                  ? (field.value ?? field.choices[0])
+                  ? (field.value ??
+                    (field.placeholder ? undefined : field.choices[0]))
                   : (item.record.values[field.key] ?? field.value),
             })),
             revision: this.revision,

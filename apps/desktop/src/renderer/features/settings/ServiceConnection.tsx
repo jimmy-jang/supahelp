@@ -87,7 +87,9 @@ export function ServiceConnection({
         : Object.fromEntries(
             item.fields.map((field) => [
               field.key,
-              values[field.key] ?? field.value ?? field.choices?.[0] ?? '',
+              values[field.key] ??
+                field.value ??
+                (field.placeholder ? '' : (field.choices?.[0] ?? '')),
             ]),
           ),
     };
@@ -116,7 +118,13 @@ export function ServiceConnection({
           <Select
             label={field.label}
             options={field.choices}
-            value={values[field.key] ?? field.value ?? field.choices[0] ?? ''}
+            placeholder={field.placeholder}
+            value={
+              values[field.key] ??
+              field.value ??
+              (field.placeholder ? '' : (field.choices[0] ?? ''))
+            }
+            required={!!field.placeholder && !field.optional}
             disabled={busy}
             onChange={(value) =>
               setValues({
@@ -160,17 +168,19 @@ export function ServiceConnection({
       )}
     </label>
   );
-  const manualSetup = connection.fields.some((field) =>
-    [
-      'key',
-      'endpoint',
-      'operations',
-      'site',
-      'orgId',
-      'channels',
-      'teamId',
-    ].includes(field.key),
-  );
+  const manualSetup =
+    id === 'sumo-logic' ||
+    connection.fields.some((field) =>
+      [
+        'key',
+        'endpoint',
+        'operations',
+        'site',
+        'orgId',
+        'channels',
+        'teamId',
+      ].includes(field.key),
+    );
   return (
     <>
       <Group label="Your connection">

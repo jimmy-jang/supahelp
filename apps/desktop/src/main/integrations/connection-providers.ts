@@ -11,6 +11,7 @@ export type ConnectionProvider = ConnectionDefinition & {
   reads?: RegExp;
   managedOAuth?: boolean;
   oauthClientId?: string;
+  clientMetadataUrl?: string;
   redirectUri?: string;
 };
 const field = (
@@ -22,6 +23,19 @@ const key = field('key', 'API key or token', { secret: true });
 const region = (choices: string[]) =>
   field('region', 'Account region', { choices, value: choices[0] });
 const site = field('site', 'Workspace address');
+// Sumo Logic documents a qualified MCP tool name and an unqualified short name.
+export const sumoLogSearchTool = /^(?:log-search___)?runLogSearch$/;
+const sumoRegions = {
+  US1: 'https://mcp.sumologic.com/mcp',
+  US2: 'https://mcp.us2.sumologic.com/mcp',
+  EU: 'https://mcp.eu.sumologic.com/mcp',
+  DE: 'https://mcp.de.sumologic.com/mcp',
+  JP: 'https://mcp.jp.sumologic.com/mcp',
+  AU: 'https://mcp.au.sumologic.com/mcp',
+  KR: 'https://mcp.kr.sumologic.com/mcp',
+  CA: 'https://mcp.ca.sumologic.com/mcp',
+  FED: 'https://mcp.fed.sumologic.com/mcp',
+};
 const mcp = (
   id: string,
   name: string,
@@ -60,6 +74,25 @@ const jiraReads =
   /^(getJira(Issue|IssueRemoteIssueLinks|IssueTypeMetaWithFields|ProjectIssueTypesMetadata|AllProjects|Transitions|IssueComments|CurrentUser)|listJira(IssueComments|IssueTransitions|Projects|ProjectIssueTypesMetadata|IssueAssignableUsers|ProjectComponents|Statuses)|lookupJiraAccountId|getJiraUser|getJiraProjectVersions|searchJiraIssuesUsingJql|getAccessibleAtlassianResources|atlassianUserInfo)$/;
 const atlassian = 'https://mcp.atlassian.com/v2/mcp?tools=all';
 const salesforceFields = [site];
+
+export const githubExtraReads = [
+  'get_me',
+  'list_pull_requests',
+  'search_pull_requests',
+  'pull_request_read',
+  'search_repositories',
+  'search_code',
+  'get_file_contents',
+  'list_branches',
+  'list_commits',
+  'search_commits',
+  'get_commit',
+  'list_tags',
+  'get_tag',
+  'list_releases',
+  'get_latest_release',
+  'get_release_by_tag',
+];
 
 // Provider facts stay in main. Only public form descriptions cross IPC.
 export const connectionProviders: ConnectionProvider[] = [
@@ -256,6 +289,28 @@ export const connectionProviders: ConnectionProvider[] = [
     },
   ),
   mcp(
+    'sumo-logic',
+    'Sumo Logic',
+    '',
+    'https://www.sumologic.com/help/docs/dojo-ai/mcp-server/',
+    {
+      fields: [
+        field('region', 'Account region', {
+          choices: Object.keys(sumoRegions),
+          placeholder: 'Select a region',
+        }),
+      ],
+      regions: sumoRegions,
+      clientMetadataUrl:
+        'https://www.supahelp.app/oauth/sumo-logic-client.json',
+      scopes: 'runLogSearch',
+      readOnly: true,
+      reads: sumoLogSearchTool,
+      instructions:
+        'Select the region for your Sumo Logic account. Your admin must allow MCP Server access and enable CIMD clients. If your organization requires pre-registration, ask your admin to add https://www.supahelp.app/oauth/sumo-logic-client.json under OAuth Clients.',
+    },
+  ),
+  mcp(
     'pagerduty',
     'PagerDuty',
     'https://mcp.pagerduty.com/mcp',
@@ -307,15 +362,16 @@ export const connectionProviders: ConnectionProvider[] = [
   ),
   mcp(
     'github-issues',
-    'GitHub Issues',
-    'https://api.githubcopilot.com/mcp/x/issues',
+    'GitHub',
+    'https://api.githubcopilot.com/mcp/',
     'https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md',
     {
       fields: [],
-      reads:
-        /^(issue_read|search_issues|list_issues|search_repositories|get_me|list_issue_types)$/,
+      reads: new RegExp(
+        `^(issue_read|search_issues|list_issues|list_issue_types|${githubExtraReads.join('|')})$`,
+      ),
       instructions:
-        'Sign in with GitHub in your browser and enter the code shown here. Your organization may require app approval. The GitHub grant can include repository access; Supahelp only exposes the issue actions allowed by your access choice.',
+        'Sign in with GitHub in your browser and enter the code shown here. Your organization may require app approval. Supahelp can read issues, pull requests, repository files, and releases you can access. Issue changes require your approval in Supahelp.',
     },
   ),
   api(
@@ -364,7 +420,9 @@ export const connectionProviders: ConnectionProvider[] = [
     'Attio',
     'https://mcp.attio.com/mcp',
     'https://docs.attio.com/mcp/overview',
-    { reads: /^(get|list|search|read|find|fetch)[_.-]/i },
+    {
+      reads: /^(get|list|search|read|find|fetch)[_.-]/i,
+    },
   ),
   api(
     'slack',

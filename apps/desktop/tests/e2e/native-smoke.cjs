@@ -458,7 +458,7 @@ app.whenReady().then(async () => {
     assert.equal((await pilot('getPilotMetrics')).value.state, 'off');
     const connections = await evaluate('window.supahelp.getConnections()');
     assert.equal(connections.ok, true, connections.error);
-    assert.equal(connections.value.connections.length, 33);
+    assert.equal(connections.value.connections.length, 34);
     // The source Electron executable can also load a packaged main bundle.
     assert.deepEqual(
       connections.value.pendingReview,

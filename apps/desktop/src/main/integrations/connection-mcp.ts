@@ -16,9 +16,16 @@ import {
   redactConnection,
   type CatalogRecord,
 } from './connection-oauth.ts';
-import type { ConnectionProvider } from './connection-providers.ts';
+import {
+  githubExtraReads,
+  sumoLogSearchTool,
+  type ConnectionProvider,
+} from './connection-providers.ts';
 import { oauthApp } from './oauth-apps.ts';
 import type { OAuthBroker } from './oauth-broker.ts';
+
+// Sumo Logic allows searches to run for two minutes. Leave room for transport overhead.
+const SUMO_LOG_SEARCH_TIMEOUT = 130_000;
 
 export class McpConnection {
   private record: CatalogRecord;
@@ -29,6 +36,7 @@ export class McpConnection {
   private transport?: StreamableHTTPClientTransport;
   private returning?: ConnectionReturn;
   private authQueue = Promise.resolve();
+  private sumoSearchSignal?: AbortSignal;
   private failedSave = false;
   private directAuth?: ApiAuthorization;
   private broker?: OAuthBroker;
@@ -66,6 +74,10 @@ export class McpConnection {
         this.record.values.endpoint,
       this.provider.id === 'custom-mcp',
     );
+    const sumoIssuer =
+      this.provider.id === 'sumo-logic'
+        ? endpoint.origin.replace('://mcp.', '://service.')
+        : undefined;
     if (
       [...endpoint.searchParams.keys()].some((key) =>
         /token|secret|password|api.?key|signature|authorization/i.test(key),
@@ -75,7 +87,7 @@ export class McpConnection {
         'Put credentials in the credential field, not the server address.',
       );
     if (this.provider.id === 'github-issues' && this.record.access === 'read')
-      endpoint.pathname += '/readonly';
+      endpoint.pathname += 'readonly';
     if (this.provider.id === 'github-issues' && !this.record.values.key) {
       this.directAuth = new ApiAuthorization(
         this.record,
@@ -130,6 +142,7 @@ export class McpConnection {
       };
     const auth: OAuthClientProvider = {
       redirectUrl: returning.redirect.href,
+      clientMetadataUrl: this.provider.clientMetadataUrl,
       clientMetadata: {
         client_name: 'Supahelp Desktop',
         redirect_uris: [returning.redirect.href],
@@ -148,6 +161,12 @@ export class McpConnection {
       },
       tokens: () => this.record.tokens,
       saveTokens: async (value) => {
+        if (
+          sumoIssuer &&
+          value.scope !== undefined &&
+          value.scope !== this.provider.scopes
+        )
+          throw Error('Sumo Logic returned unexpected permissions.');
         this.record.tokens = value;
         try {
           await this.save();
@@ -166,6 +185,12 @@ export class McpConnection {
           url.href,
           this.provider.id === 'custom-mcp' && url.origin === endpoint.origin,
         );
+        if (sumoIssuer) {
+          if (url.origin !== sumoIssuer)
+            throw Error('Unexpected Sumo Logic sign-in address.');
+          // SDK discovery scopes include write permissions. Limit the actual authorization request.
+          url.searchParams.set('scope', this.provider.scopes!);
+        }
         await this.open(url.href);
       },
     };
@@ -179,6 +204,12 @@ export class McpConnection {
                   this.provider.id === 'pagerduty'
                     ? `Token token=${this.record.values.key}`
                     : `Bearer ${this.record.values.key || this.record.tokens?.access_token}`,
+                ...(this.provider.id === 'github-issues'
+                  ? {
+                      'X-MCP-Toolsets': 'issues',
+                      'X-MCP-Tools': githubExtraReads.join(','),
+                    }
+                  : {}),
               },
             },
           }
@@ -188,6 +219,12 @@ export class McpConnection {
           String(input instanceof Request ? input.url : input),
           this.provider.id === 'custom-mcp',
         );
+        if (
+          sumoIssuer &&
+          url.origin !== endpoint.origin &&
+          url.origin !== sumoIssuer
+        )
+          throw Error('Unexpected Sumo Logic OAuth address.');
         const authorization = new Headers(init?.headers).get('Authorization');
         const client = this.record.client;
         const clientAuthentication =
@@ -209,12 +246,20 @@ export class McpConnection {
           );
           init = { ...init, headers };
         }
+        const sumoSearchSignal =
+          this.sumoSearchSignal &&
+          url.href === endpoint.href &&
+          init?.method === 'POST' &&
+          typeof init.body === 'string' &&
+          JSON.parse(init.body).method === 'tools/call'
+            ? this.sumoSearchSignal
+            : undefined;
         const response = await fetch(input, {
           ...init,
           redirect: 'error',
           signal: AbortSignal.any([
             ...(init?.signal ? [init.signal] : []),
-            AbortSignal.timeout(20000),
+            sumoSearchSignal ?? AbortSignal.timeout(20000),
           ]),
         });
         if (!response.body) return response;
@@ -299,15 +344,27 @@ export class McpConnection {
             'Credentials could not be saved. Reconnect this account.',
           );
         if (!this.client) throw Error('Reconnect in Settings.');
-        return CallToolResultSchema.parse(
-          redactConnection(
-            await this.client.callTool({ name, arguments: args }, undefined, {
-              signal,
-              timeout: 60000,
-            }),
-            this.record,
-          ),
-        );
+        const isSumoSearch =
+          this.provider.id === 'sumo-logic' && sumoLogSearchTool.test(name);
+        if (isSumoSearch) {
+          const deadline = AbortSignal.timeout(SUMO_LOG_SEARCH_TIMEOUT);
+          this.sumoSearchSignal = signal
+            ? AbortSignal.any([signal, deadline])
+            : deadline;
+        }
+        try {
+          return CallToolResultSchema.parse(
+            redactConnection(
+              await this.client.callTool({ name, arguments: args }, undefined, {
+                signal: this.sumoSearchSignal ?? signal,
+                timeout: isSumoSearch ? SUMO_LOG_SEARCH_TIMEOUT : 60000,
+              }),
+              this.record,
+            ),
+          );
+        } finally {
+          this.sumoSearchSignal = undefined;
+        }
       });
     this.authQueue = next.then(
       () => {},

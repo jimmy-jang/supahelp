@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { connectionCatalog } from '../src/renderer/fixtures/connections.ts';
 import {
@@ -16,7 +17,10 @@ import {
   redactConnection,
   toolFingerprint,
 } from '../src/main/integrations/connection-oauth.ts';
-import { Connections } from '../src/main/features/connections/service.ts';
+import {
+  Connections,
+  connectionSetup,
+} from '../src/main/features/connections/service.ts';
 import { OAuthBroker } from '../src/main/integrations/oauth-broker.ts';
 import { registerConnectionsIpc } from '../src/main/features/connections/ipc.ts';
 import { linearFixture } from './support/linear-server.mjs';
@@ -172,9 +176,9 @@ test('every catalog entry has a main-owned setup, with no duplicate provider IDs
     if (previous === undefined) delete process.env.SUPAHELP_GOOGLE_CLIENT_ID;
     else process.env.SUPAHELP_GOOGLE_CLIENT_ID = previous;
   });
-  assert.equal(connectionCatalog.length, 35);
-  assert.equal(connectionProviders.length, 33);
-  assert.equal(new Set(connectionProviders.map((p) => p.id)).size, 33);
+  assert.equal(connectionCatalog.length, 36);
+  assert.equal(connectionProviders.length, 34);
+  assert.equal(new Set(connectionProviders.map((p) => p.id)).size, 34);
   assert.deepEqual(
     connectionCatalog.map((p) => p.id).sort(),
     [...connectionProviders.map((p) => p.id), 'linear', 'zendesk'].sort(),
@@ -787,7 +791,7 @@ test('connection IPC rejects other frames and malformed requests before invoking
   );
   assert.equal(
     (await handlers.get('connections:status')(event)).value.connections.length,
-    33,
+    34,
   );
 });
 
@@ -817,6 +821,203 @@ test('the shared MCP client performs real local OAuth/PKCE, discovery and transp
     JSON.stringify(await remote.callTool('get_issue', { id: 'SUP-1' })),
     /fixture-access-secret/,
   );
+});
+
+test('Sumo Logic uses regional public OAuth and exposes only log search to chat', async (t) => {
+  const id = 'sumo-logic';
+  const logSearchTool = 'log-search___runLogSearch';
+  const dashboardTool = 'dashboard-management___createDashboard';
+  const endpoint = 'https://mcp.au.sumologic.com/mcp';
+  const issuer = 'https://service.au.sumologic.com';
+  const clientId = 'https://www.supahelp.app/oauth/sumo-logic-client.json';
+  const resource = new URL('/', endpoint).href;
+  const discovery = new URL('/.well-known/oauth-protected-resource', endpoint)
+    .href;
+  const values = { region: 'AU' };
+  assert.throws(
+    () => connectionSetup({ id, access: 'read', values: { region: 'CH' } }),
+    /region/i,
+  );
+  assert.throws(
+    () => connectionSetup({ id, access: 'read', values: {} }),
+    /region/i,
+  );
+  assert.equal(providerFor(id).requiresSupahelpAccount, undefined);
+  let allowSearch = true;
+  let authorized = false;
+  let grantedScope = 'runLogSearch';
+  let tokenExchange;
+  let authorization;
+  const requestedUrls = [];
+  const timeouts = [];
+  const timeout = AbortSignal.timeout;
+  let simulateSlowSearch = false;
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    timeouts.push(ms);
+    return timeout(simulateSlowSearch && ms === 20_000 ? 5 : ms);
+  });
+  let waitingForSearch;
+  let holdSearch = false;
+  let searchSignal;
+  let selectedIssuer = issuer;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = String(input);
+    requestedUrls.push(url);
+    if (url === discovery)
+      return json({
+        resource,
+        authorization_servers: [selectedIssuer],
+        scopes_supported: ['runLogSearch', 'manageLibrary'],
+      });
+    if (url === `${issuer}/.well-known/oauth-authorization-server`)
+      return json({
+        issuer,
+        authorization_endpoint: `${issuer}/authorize`,
+        token_endpoint: `${issuer}/token`,
+        response_types_supported: ['code'],
+        code_challenge_methods_supported: ['S256'],
+        client_id_metadata_document_supported: true,
+        token_endpoint_auth_methods_supported: ['none'],
+      });
+    if (url === `${issuer}/token`) {
+      tokenExchange = new URLSearchParams(init.body);
+      return json({
+        access_token: 'sumo-fixture-token',
+        token_type: 'Bearer',
+        refresh_token: 'sumo-fixture-refresh',
+        scope: grantedScope,
+      });
+    }
+    assert.equal(url, endpoint);
+    if (
+      new Headers(init.headers).get('Authorization') !==
+      'Bearer sumo-fixture-token'
+    )
+      return new Response(null, {
+        status: 401,
+        headers: {
+          'WWW-Authenticate': `Bearer resource_metadata="${discovery}", scope="runLogSearch manageLibrary"`,
+        },
+      });
+    if (init.method === 'GET') return new Response(null, { status: 405 });
+    const request = JSON.parse(init.body);
+    if (request.id === undefined) return new Response(null, { status: 202 });
+    let result;
+    if (request.method === 'initialize')
+      result = {
+        protocolVersion: request.params.protocolVersion,
+        serverInfo: { name: 'sumo-fixture', version: '1' },
+        capabilities: { tools: {} },
+      };
+    if (request.method === 'tools/list')
+      result = {
+        tools: [
+          ...(allowSearch ? [{ ...read, name: logSearchTool }] : []),
+          { ...read, name: dashboardTool },
+          { ...read, name: 'getInsight' },
+        ],
+      };
+    if (request.method === 'tools/call') {
+      assert.equal(request.params.name, logSearchTool);
+      if (holdSearch) {
+        searchSignal = init.signal;
+        await new Promise((resolve, reject) => {
+          init.signal.addEventListener(
+            'abort',
+            () => reject(init.signal.reason),
+            { once: true },
+          );
+          waitingForSearch();
+        });
+      } else if (simulateSlowSearch) {
+        await delay(20, undefined, { signal: init.signal });
+      }
+      result = { content: [{ type: 'text', text: 'checkout fixture error' }] };
+    }
+    return json({ jsonrpc: '2.0', id: request.id, result });
+  });
+  const service = new Connections(
+    () => ({
+      load: async () => undefined,
+      save: async () => {},
+      remove: async () => {},
+    }),
+    async (url) => {
+      authorization = new URL(url);
+      authorized = true;
+      const callback = new URL(authorization.searchParams.get('redirect_uri'));
+      callback.searchParams.set(
+        'state',
+        authorization.searchParams.get('state'),
+      );
+      callback.searchParams.set('code', 'fixture-code');
+      await service.finish(id, callback.href);
+    },
+    () => {},
+  );
+  t.after(() => service.close());
+  const connectSumo = () => service.connect({ id, access: 'write', values });
+  const snapshot = await connectSumo();
+  const connection = snapshot.connections.find((item) => item.id === id);
+  assert.equal(connection.state, 'connected', connection.message);
+  assert.equal(connection.access, 'read');
+  assert.deepEqual(
+    connection.tools.map((tool) => tool.name),
+    [logSearchTool],
+  );
+  assert.equal(authorization.origin, issuer);
+  assert.equal(authorization.searchParams.get('client_id'), clientId);
+  assert.equal(authorization.searchParams.get('scope'), 'runLogSearch');
+  assert.equal(authorization.searchParams.get('resource'), resource);
+  assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
+  assert.equal(
+    tokenExchange.get('redirect_uri'),
+    'http://127.0.0.1:49154/callback',
+  );
+  assert.equal(tokenExchange.get('code'), 'fixture-code');
+  assert.equal(tokenExchange.get('resource'), resource);
+  assert.ok(tokenExchange.get('code_verifier'));
+  assert.equal(tokenExchange.has('client_secret'), false);
+  const [{ agent }] = await service.agents('sumo-chat');
+  simulateSlowSearch = true;
+  const result = await agent.call(logSearchTool, { id: 'checkout' });
+  simulateSlowSearch = false;
+  assert.match(JSON.stringify(result), /checkout fixture error/);
+  assert.ok(timeouts.includes(130_000));
+  await assert.rejects(
+    agent.call(dashboardTool, { id: 'checkout' }),
+    /unavailable/,
+  );
+  holdSearch = true;
+  const started = new Promise((resolve) => {
+    waitingForSearch = resolve;
+  });
+  const pending = assert.rejects(agent.call(logSearchTool, { id: 'checkout' }));
+  await started;
+  service.cancelChat('sumo-chat');
+  await pending;
+  assert.equal(searchSignal.aborted, true);
+  await service.disconnect(id);
+  allowSearch = false;
+  assert.match(
+    (await connectSumo()).connections.find((item) => item.id === id).message,
+    /no supported actions/,
+  );
+  await service.disconnect(id);
+  grantedScope = 'runLogSearch manageLibrary';
+  assert.equal(
+    (await connectSumo()).connections.find((item) => item.id === id).state,
+    'error',
+  );
+  await service.disconnect(id);
+  authorized = false;
+  selectedIssuer = 'https://service.eu.sumologic.com';
+  assert.equal(
+    (await connectSumo()).connections.find((item) => item.id === id).state,
+    'error',
+  );
+  assert.equal(authorized, false);
+  assert.ok(requestedUrls.every((url) => !url.startsWith(selectedIssuer)));
 });
 
 test('connection URLs reject credentials, fragments and non-HTTPS remote endpoints', () => {

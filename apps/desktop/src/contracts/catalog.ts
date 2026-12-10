@@ -8,6 +8,7 @@ export type ConnectionField = {
   optional?: boolean;
   value?: string;
   choices?: string[];
+  placeholder?: string;
 };
 export type ConnectionDefinition = {
   id: string;
