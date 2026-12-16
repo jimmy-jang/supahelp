@@ -73,6 +73,7 @@ test('team IPC permits connector settings, chat and approvals on connections the
   const service = {
     generation: () => 1,
     snapshot: () => ({ context }),
+    assertIndividualAccess() {},
     assertCurrentContext(stamp) {
       if (stamp !== context) throw Error('stale');
     },
@@ -198,6 +199,7 @@ test('invalid connection input cannot revoke a working local ownership grant', a
     'file:///app/index.html',
     {
       assertCurrentContext() {},
+      assertIndividualAccess() {},
       generation: () => 1,
       snapshot: () => ({ context: { context: { kind: 'personal' } } }),
       beginConnection: async () => {
@@ -259,6 +261,7 @@ test('team model setup and management work and an open browser attempt survives 
     () => ({ webContents }),
     'file:///app/index.html',
     {
+      assertIndividualAccess() {},
       assertCurrentContext(stamp) {
         if (stamp !== context) throw Error('case-context');
       },
@@ -401,4 +404,91 @@ test('stale chat envelopes and account billing requests never reach feature code
     input: { organizationId: 'a' },
   });
   assert.equal(billing.ok, false);
+});
+
+test('Individual access is enforced in main while read and export still reach their handlers', async () => {
+  const { AccountService } =
+    await import('../../../src/main/features/accounts/service.ts');
+  const service = new AccountService({
+    individualBillingRequired: true,
+    access: { allows: async () => true },
+    invalidate: async () => {},
+    changed() {},
+  });
+  const frame = {},
+    handlers = new Map();
+  const webContents = {
+    mainFrame: frame,
+    getURL: () => 'file:///app/index.html',
+  };
+  const event = { sender: webContents, senderFrame: frame };
+  const ipc = scopedFeatureIpc(
+    { handle: (name, run) => handlers.set(name, run) },
+    () => ({ webContents }),
+    'file:///app/index.html',
+    service,
+    async () => 'claude',
+    new Set(),
+  );
+  const reply = { ok: true, value: 'local fixture' };
+  for (const name of [
+    'cases:markdown',
+    'playbooks:export',
+    'cases:edit',
+    'chat:send',
+    'connections:test-read',
+  ]) {
+    ipc.handle(name, () => reply);
+    const result = await handlers.get(name)(event, {
+      context: service.snapshot().context,
+      input: {},
+    });
+    assert.equal(
+      result.ok,
+      name === 'cases:markdown' || name === 'playbooks:export',
+      name,
+    );
+  }
+  assert.equal(await service.canUseInBackground('linear'), false);
+});
+
+test('cached Individual access is account-bound and ends at the earlier of expiry and seven days', async () => {
+  const { AccountService } =
+    await import('../../../src/main/features/accounts/service.ts');
+  const account = { id: '123', email: 'fixture@example.test', name: 'Fixture' };
+  const now = Date.now();
+  const day = 86_400_000;
+  const fromCache = (view, at) =>
+    new AccountService({
+      individualBillingRequired: true,
+      auth: { cachedSubject: async () => 'subject' },
+      api: {
+        view: async () => {
+          throw Error('offline');
+        },
+      },
+      cache: { load: async () => ({ subject: 'subject', at, view }) },
+      access: { allows: async () => true },
+      changed() {},
+      invalidate: async () => {},
+    });
+  const view = {
+    account,
+    organizations: [],
+    workspaces: [],
+    individualBilling: { verifiedUntil: new Date(now + 2 * day).toISOString() },
+  };
+  const shorter = fromCache(view, now - 3 * day);
+  await shorter.refresh();
+  assert.equal(shorter.snapshot().context.accountId, account.id);
+  assert.equal(shorter.canUsePersonal(now), true);
+  assert.equal(shorter.canUsePersonal(now + 2 * day), false);
+  const week = fromCache(view, now - 6 * day);
+  await week.refresh();
+  assert.equal(week.canUsePersonal(now + day - 1), true);
+  assert.equal(week.canUsePersonal(now + day), false);
+  const lapsed = fromCache(view, now - 20 * day);
+  await lapsed.refresh();
+  assert.equal(lapsed.snapshot().context.accountId, account.id);
+  assert.equal(lapsed.canUsePersonal(now), false);
 });

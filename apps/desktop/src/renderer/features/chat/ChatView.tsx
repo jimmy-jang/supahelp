@@ -176,17 +176,18 @@ export function Home({
         </p>
       )}
       <div className="flex max-w-[680px] flex-wrap justify-center gap-2">
-        {starters.map(([icon, label, fill]) => (
-          <button
-            key={label}
-            type="button"
-            onClick={() => setText(fill)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-surface py-[5px] pr-3 pl-2.5 text-[12.5px] text-ink-2 shadow-1 hover:text-ink"
-          >
-            <Icon name={icon} size={14} />
-            {label}
-          </button>
-        ))}
+        {!account.personalReadOnly &&
+          starters.map(([icon, label, fill]) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => setText(fill)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-surface py-[5px] pr-3 pl-2.5 text-[12.5px] text-ink-2 shadow-1 hover:text-ink"
+            >
+              <Icon name={icon} size={14} />
+              {label}
+            </button>
+          ))}
       </div>
     </div>
   );

@@ -81,6 +81,22 @@ window.supahelp = {
     emit();
     return ok({ organizationId: org.id });
   },
+  changeIndividualBilling: (action) => {
+    calls.push(`individual:${action}`);
+    if (action === 'trial') {
+      snapshot.view.individualBilling = {
+        ...snapshot.view.individualBilling,
+        trialEndsAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+        canSubscribe: true,
+      };
+      emit({ personalReadOnly: false });
+    }
+    return ok({ opened: action !== 'trial' });
+  },
+  exportPersonalWork: () => {
+    calls.push('individual:export');
+    return ok({ saved: true });
+  },
   changeBilling: (request) => {
     calls.push(request);
     return ok({
@@ -173,6 +189,21 @@ window.billingTest = {
       members: [],
       invitations: [],
     };
+    if (mode.startsWith('individual-')) {
+      snapshot.individualBillingRequired = true;
+      snapshot.personalReadOnly = mode !== 'individual-team';
+      snapshot.view.organizations = [];
+      snapshot.view.individualBilling = {
+        trialEndsAt:
+          mode === 'individual-ended' ? '2020-01-01T00:00:00Z' : null,
+        paidUntil: null,
+        teamUntil: mode === 'individual-team' ? '2099-01-01T00:00:00Z' : null,
+        verifiedUntil: null,
+        canSubscribe: mode === 'individual-ended',
+        hasSubscription: mode === 'individual-team',
+        cancelAtPeriodEnd: false,
+      };
+    }
     if (mode === 'expired')
       snapshot.view.organizations[0].expiresAt = '2020-01-01T00:00:00Z';
     if (mode.startsWith('trial-')) {
@@ -205,7 +236,10 @@ window.billingTest = {
       pendingAction: false,
     };
     root.render(
-      <Fixture key={++key} trialNotice={mode.startsWith('trial-')} />,
+      <Fixture
+        key={++key}
+        trialNotice={mode.startsWith('trial-') || mode === 'individual-ended'}
+      />,
     );
   },
   confirm(status = 'trialing', capacity = 5) {

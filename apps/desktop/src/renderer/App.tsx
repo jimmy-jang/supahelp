@@ -134,11 +134,13 @@ export function App() {
   const [view, setView] = useState<View>(() =>
     account.pendingInvitation
       ? { kind: 'settings', page: account.view ? 'workspace' : 'account' }
-      : account.view &&
-          account.view.onboarding === undefined &&
-          !account.view.organizations.length
-        ? { kind: 'settings', page: 'account' }
-        : { kind: 'home' },
+      : account.view && account.personalReadOnly
+        ? { kind: 'settings', page: 'billing' }
+        : account.view &&
+            account.view.onboarding === undefined &&
+            !account.view.organizations.length
+          ? { kind: 'settings', page: 'account' }
+          : { kind: 'home' },
   );
   const [sidebar, setSidebar] = useState(true);
   const [casesQuery, setCasesQuery] = useState('');
@@ -226,6 +228,7 @@ export function App() {
   }, [account.view?.account.id]);
   // Post-sign-up onboarding takes the whole window until the user finishes it.
   const needsOnboarding =
+    !account.personalReadOnly &&
     (account.view?.onboarding === null ||
       account.view?.onboardingCompleted === false) &&
     !account.pendingInvitation;
@@ -745,9 +748,11 @@ export function App() {
       kase={panelCase}
       createdPlaybook={createdPlaybook}
       record={panelRecord}
+      readOnly={!team && account.personalReadOnly}
       actions={panelCase.example ? undefined : stored}
       autoRun={autoRun?.available}
       resolveControls={
+        (team || !account.personalReadOnly) &&
         panelRecord &&
         panelCase.status === 'done' &&
         !(team && panelRecord.ownerId !== account.context.accountId) && (
@@ -791,6 +796,7 @@ export function App() {
       key={`${displayedPlaybook.id}/${displayedPlaybook.securityGeneration ?? 0}`}
       playbook={displayedPlaybook}
       removed={removedPlaybook}
+      readOnly={!team && account.personalReadOnly}
       documents={documents}
       guard={playbookGuard}
       {...panelProps}
@@ -910,7 +916,8 @@ export function App() {
         }
       : undefined;
 
-  if (onboarding) return <Onboarding onDone={() => setOnboarding(false)} />;
+  if (onboarding && !account.personalReadOnly)
+    return <Onboarding onDone={() => setOnboarding(false)} />;
 
   return (
     <div className="grid h-full grid-cols-[auto_auto_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]">
@@ -919,7 +926,9 @@ export function App() {
         !account.pendingInvitation && (
           <TrialNotice
             view={account.view}
-            onBilling={(id) => void openSettings('billing', { id })}
+            onBilling={(id) =>
+              void openSettings('billing', id ? { id } : undefined)
+            }
           />
         )}
       <header
@@ -931,6 +940,16 @@ export function App() {
           <IconButton name="back" label="Back (Esc)" onClick={closeSettings} />
         )}
         <span className="min-w-0 flex-1" />
+        {account.personalReadOnly &&
+          account.context.context.kind === 'personal' && (
+            <button
+              type="button"
+              className="no-drag rounded-chip bg-attn-soft px-2 py-1 text-meta text-attn"
+              onClick={() => void openSettings('billing')}
+            >
+              Personal · Read-only
+            </button>
+          )}
         {bell}
         <OrganizationSwitcher
           onBilling={(id) =>
@@ -974,7 +993,9 @@ export function App() {
           creatingPlaybook={creatingPlaybook}
           playbookBusy={documents.busy}
           createPlaybookError={createPlaybookError}
-          onNewPlaybook={newPlaybook}
+          onNewPlaybook={
+            !team && account.personalReadOnly ? undefined : newPlaybook
+          }
           syncStatus={
             team && (
               <SyncStatus
@@ -1044,6 +1065,7 @@ export function App() {
                     key={`${account.context.generation}:${realChat.id}`}
                     label="Chat title"
                     value={realChat.title}
+                    disabled={account.personalReadOnly}
                     onSave={(title, expectedTitle) =>
                       live.rename(realChat.id, title, expectedTitle)
                     }
@@ -1418,7 +1440,11 @@ export function App() {
                 locked={realCaseRecord && lockOf(realCaseRecord)}
                 onCreateCase={createRealCase}
                 creatingCase={stored.creating}
-                suggestCaseAfter={offerCase ? firstReply : undefined}
+                suggestCaseAfter={
+                  offerCase && (team || !account.personalReadOnly)
+                    ? firstReply
+                    : undefined
+                }
                 attachedCase={realCase}
                 attachedPlaybooks={playbooks.filter((p) =>
                   realChat.playbookIds?.includes(p.id),

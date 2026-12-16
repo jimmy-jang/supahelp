@@ -183,6 +183,9 @@ const api: SupahelpApi = {
       },
       context,
     ),
+  changeIndividualBilling: (action) =>
+    invoke('accounts:individual-billing', action),
+  exportPersonalWork: () => invoke('accounts:export-personal'),
   changeBilling: (input) => invoke('accounts:billing-change', input),
   selectWorkspace: (context, stamp) =>
     invoke('accounts:select', context, stamp),

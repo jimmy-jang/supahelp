@@ -4,6 +4,7 @@ import type {
   BillingPreview,
   BillingRequest,
   BillingView,
+  IndividualBillingAction,
   InvitationOffer,
   InvitationView,
   MemberView,
@@ -36,6 +37,9 @@ export class AccountApiError extends Error {
       'organization-exists': 'You already belong to an organization.',
       'trial-used':
         'This organization has already received access. Subscribe to continue.',
+      'already-covered':
+        'Your account already has Individual or Team coverage.',
+      'checkout-pending': 'Checkout is complete. Refresh billing in a moment.',
       'billing-pending':
         'A billing change is pending. Retry it or refresh billing.',
       'billing-active':
@@ -92,6 +96,27 @@ const timestamp = (v: unknown) => {
   const value = text(v, 100);
   if (!Number.isFinite(Date.parse(value))) throw bad();
   return value;
+};
+const individualBilling = (
+  value: unknown,
+): AccountView['individualBilling'] => {
+  if (value === undefined) return;
+  const v = record(value);
+  const boolean = (input: unknown) => {
+    if (typeof input !== 'boolean') throw bad();
+    return input;
+  };
+  const optionalDate = (input: unknown) =>
+    input === null ? null : timestamp(input);
+  return {
+    trialEndsAt: optionalDate(v.trialEndsAt),
+    teamUntil: optionalDate(v.teamUntil),
+    paidUntil: optionalDate(v.paidUntil),
+    verifiedUntil: optionalDate(v.verifiedUntil),
+    canSubscribe: boolean(v.canSubscribe),
+    hasSubscription: boolean(v.hasSubscription),
+    cancelAtPeriodEnd: boolean(v.cancelAtPeriodEnd),
+  };
 };
 const person = (v: unknown): PublicAccount => {
   const a = record(v);
@@ -291,8 +316,10 @@ export class AccountApi {
         if (typeof decision === 'boolean') featureFlags[key] = decision;
       }
     }
+    const individual = individualBilling(v.individualBilling);
     return {
       account: person(v.account),
+      ...(individual ? { individualBilling: individual } : {}),
       organizations,
       workspaces,
       ...(Object.keys(featureFlags).length ? { featureFlags } : {}),
@@ -692,6 +719,18 @@ export class AccountApi {
       expiresAt: timestamp(v.expiresAt),
     };
   }
+  async individualBillingChange(
+    action: IndividualBillingAction,
+    signal: AbortSignal,
+  ) {
+    const value = await this.call(
+      '/v1/account/individual-billing',
+      'POST',
+      { action },
+      signal,
+    );
+    return this.billingLink(value);
+  }
   async billingChange(input: BillingRequest, signal: AbortSignal) {
     accountId(input.requestId);
     const v = await this.call(
@@ -700,6 +739,9 @@ export class AccountApi {
       input,
       signal,
     );
+    return this.billingLink(v);
+  }
+  private billingLink(v: Record<string, unknown>) {
     if (v.url !== undefined && v.url !== null) {
       const url = new URL(text(v.url, 4096));
       if (

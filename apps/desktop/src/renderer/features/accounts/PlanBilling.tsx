@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { OrganizationView } from '../../../contracts/accounts';
 import { Button } from '../../components/Button';
 import { Card, Group, Note, PageHeader, Row } from '../settings/parts';
+import { IndividualBilling } from './IndividualBilling';
 import { useAccount } from './AccountProvider';
 import {
   BillingSettings,
@@ -206,12 +207,18 @@ export function PlanBilling({
   const account = snapshot.view?.account;
   const owner =
     !!organization && organization.ownerId === snapshot.context.accountId;
+  const hasIndividual =
+    snapshot.individualBillingRequired || !!snapshot.view?.individualBilling;
   const description = !account
-    ? 'Your personal workspace is free. Sign in to start Team.'
+    ? hasIndividual
+      ? 'Sign in to try Individual or Team.'
+      : 'Your personal workspace is free. Sign in to start Team.'
     : choice === NEW
       ? 'Set up another organization with its own plan, seats and members.'
       : !organization || organization.access === 'setup'
-        ? "You're on the free personal plan. Upgrade to Team to share cases and Playbooks."
+        ? hasIndividual
+          ? 'Manage Individual or set up Team to share cases and Playbooks.'
+          : "You're on the free personal plan. Upgrade to Team to share cases and Playbooks."
         : owner
           ? "Your team's plan, seats and invoices."
           : "Your team's plan. Only the owner can change billing.";
@@ -251,14 +258,17 @@ export function PlanBilling({
           {error}
         </p>
       )}
-      {choice !== NEW && (
-        <Group label="Current plan">
-          <CurrentPlan
-            organization={organization}
-            owner={owner || !organization}
-          />
-        </Group>
-      )}
+      {!startNew && <IndividualBilling />}
+      {choice !== NEW &&
+        (!hasIndividual ||
+          (organization && organization.access !== 'setup')) && (
+          <Group label="Current plan">
+            <CurrentPlan
+              organization={organization}
+              owner={owner || !organization}
+            />
+          </Group>
+        )}
       {!account ? (
         <TeamOffer
           note="No card needed for the trial."
@@ -385,8 +395,14 @@ export function PlanBilling({
           <div className="mt-2">
             <Card>
               <Row
-                title="Personal · Free"
-                description="Local work on this computer with your own model connection."
+                title={
+                  hasIndividual ? 'Individual · US$9/month' : 'Personal · Free'
+                }
+                description={
+                  hasIndividual
+                    ? '30 days free with no card required. Active Team seats include Personal access.'
+                    : 'Local work on this computer with your own model connection.'
+                }
               />
               <Row
                 title="Team · US$149/month"

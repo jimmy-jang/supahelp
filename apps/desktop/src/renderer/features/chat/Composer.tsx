@@ -87,12 +87,17 @@ export function Composer({
   const ready =
     (value.trim().length > 0 || attachments.length > 0) && !busy && !disabled;
 
+  const lockMessage =
+    locked ??
+    (!preview && account.personalReadOnly
+      ? 'Open Plan & billing to start your trial or restore Personal access.'
+      : undefined);
   // After the hooks, so a typed draft and its options survive the lock.
-  if (locked)
+  if (lockMessage)
     return (
       <div className="flex w-full max-w-[680px] flex-col gap-3 rounded-composer bg-surface pt-3.5 pr-3 pb-2.5 pl-4 shadow-2">
         <p role="status" className="m-0 text-ink-3">
-          {locked}
+          {lockMessage}
         </p>
         <button
           type="button"

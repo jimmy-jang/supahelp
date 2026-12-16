@@ -87,6 +87,27 @@ app.whenReady().then(async () => {
       'Trial notices show before and after expiry, with the right billing action.',
     );
 
+    await reset('individual-new');
+    await wait(has('US$9 per month'));
+    await click('Start free trial');
+    await wait(has('Your free trial runs through'));
+    await click('Subscribe');
+    await wait("window.billingTest.calls().includes('individual:checkout')");
+    await reset('individual-ended');
+    await wait(
+      `${notice}?.textContent.includes('Your Individual trial ended')`,
+    );
+    await click('Got it');
+    await click('Export Personal work');
+    await wait("window.billingTest.calls().includes('individual:export')");
+    await reset('individual-team');
+    await wait(has('Your Team seat covers Personal'));
+    await click('Manage Individual');
+    await wait("window.billingTest.calls().includes('individual:portal')");
+    console.log(
+      'Individual settings start a trial, open Checkout or the portal, and export after expiry.',
+    );
+
     await reset('paid');
     await run("window.billingTest.confirm('active')");
     await wait(has('Review change'));

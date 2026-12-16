@@ -55,6 +55,7 @@ export function CasePanel({
   record,
   actions,
   resolveControls,
+  readOnly = false,
   autoRun,
 }: {
   kase: Case;
@@ -74,13 +75,14 @@ export function CasePanel({
   record?: CaseRecord & { workflowStatus?: CaseRecord['status'] };
   actions?: ReturnType<typeof useCases>;
   resolveControls?: ReactNode;
+  readOnly?: boolean;
   // Whether Auto run is on; undefined until main answers.
   autoRun?: boolean;
 }) {
   const d = kase.doc;
   const collaboration = actions?.collaboration;
   const shared = !!record && record.workspaceId !== 'personal';
-  const canEdit = !shared || !!collaboration?.canEdit;
+  const canEdit = !readOnly && (!shared || !!collaboration?.canEdit);
   const people = shared
     ? (collaboration?.value?.members ?? [])
     : (actions?.people ?? (kase.example ? members : []));
@@ -97,7 +99,8 @@ export function CasePanel({
   const canAssign =
     shared && canEdit && collaboration?.value && !collaboration.busy;
   const canAssignTo = (id: string) =>
-    !shared || (canAssign && (id === myId || record.ownerId === myId));
+    canEdit &&
+    (!shared || (canAssign && (id === myId || record.ownerId === myId)));
   const assign = (type: 'bring-in' | 'handoff', id: string) => {
     if (canAssign)
       void collaboration.command({

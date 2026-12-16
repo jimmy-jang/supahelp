@@ -95,6 +95,17 @@ export type FeatureFlagKey =
   | 'release.auto-run-team';
 export type FeatureFlagDecisions = Partial<Record<FeatureFlagKey, boolean>>;
 
+export type IndividualBillingView = {
+  trialEndsAt: string | null;
+  teamUntil: string | null;
+  paidUntil: string | null;
+  verifiedUntil: string | null;
+  canSubscribe: boolean;
+  hasSubscription: boolean;
+  cancelAtPeriodEnd: boolean;
+};
+export type IndividualBillingAction = 'trial' | 'checkout' | 'portal';
+
 export type AccountView = {
   account: PublicAccount;
   organizations: OrganizationView[];
@@ -103,4 +114,5 @@ export type AccountView = {
   onboarding?: OnboardingAnswers | null;
   onboardingCompleted?: boolean;
   featureFlags?: FeatureFlagDecisions;
+  individualBilling?: IndividualBillingView;
 };

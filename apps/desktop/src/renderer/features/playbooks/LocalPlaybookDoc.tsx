@@ -70,6 +70,7 @@ export function LocalPlaybookDoc({
   onClose,
   guard,
   removed,
+  readOnly = false,
 }: {
   playbook: PlaybookRecord;
   documents: Documents;
@@ -78,6 +79,7 @@ export function LocalPlaybookDoc({
   onClose(): void;
   guard: React.RefObject<() => Promise<boolean>>;
   removed: boolean;
+  readOnly?: boolean;
 }) {
   const confirm = useConfirmation();
   const showEscalationHandoff = useFeatureFlag('release.playbook-templates');
@@ -89,7 +91,7 @@ export function LocalPlaybookDoc({
     content,
     setContent,
     setTitleDraft,
-    editing,
+    editing: editorOpen,
     setEditing,
     review,
     setReview,
@@ -103,6 +105,7 @@ export function LocalPlaybookDoc({
     unchanged,
     save,
   } = usePlaybookEditor(p, documents, removed, guard, confirm);
+  const editing = editorOpen && !readOnly;
   const [view, setView] = useState<View>('edit');
   const [compare, setCompare] = useState(false);
   const [notice, setNotice] = useState('');
@@ -175,7 +178,10 @@ export function LocalPlaybookDoc({
   };
   const exportFile = () =>
     void documents
-      .run('exportPlaybook', { id: p.id, version: base.version })
+      .run('exportPlaybook', {
+        id: p.id,
+        version: readOnly ? p.version : base.version,
+      })
       .then((done) => {
         if (done) setNotice('Playbook exported.');
       });
@@ -259,7 +265,7 @@ export function LocalPlaybookDoc({
         <span className="mr-1">
           <Button
             kind="secondary"
-            disabled={busy || conflict || titleDirty}
+            disabled={readOnly || busy || conflict || titleDirty}
             onClick={() => {
               setTitleDraft(undefined);
               setEditing(true);
@@ -289,8 +295,8 @@ export function LocalPlaybookDoc({
         <button
           type="button"
           className={`${menuRow} disabled:text-ink-3`}
-          disabled={busy || dirty || conflict || !!review}
-          title={dirty ? 'Save the draft first' : undefined}
+          disabled={busy || (!readOnly && (dirty || conflict || !!review))}
+          title={dirty && !readOnly ? 'Save the draft first' : undefined}
           onClick={exportFile}
         >
           <Icon name="download" size={15} />
@@ -560,7 +566,7 @@ export function LocalPlaybookDoc({
           <InlineTitle
             label="Playbook title"
             value={content.title}
-            disabled={busy || !!review || conflict}
+            disabled={readOnly || busy || !!review || conflict}
             onDraftChange={setTitleDraft}
             onSave={async (title) => {
               const savedTitle = await save({ ...content, title });

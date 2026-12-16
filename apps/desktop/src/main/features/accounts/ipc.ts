@@ -33,6 +33,7 @@ export function registerAccountsIpc(
   getWindow: () => BrowserWindow | undefined,
   location: string,
   service: AccountService,
+  exportPersonal?: () => Promise<{ saved: boolean }>,
 ) {
   const handle = (name: string, run: (input: unknown) => unknown) =>
     ipc.handle(`accounts:${name}`, async (event, request) => {
@@ -75,6 +76,12 @@ export function registerAccountsIpc(
     service.saveOnboarding(parseOnboarding(object(input).answers)),
   );
   handle('complete-onboarding', () => service.completeOnboarding());
+  handle('export-personal', () => exportPersonal?.() ?? { saved: false });
+  handle('individual-billing', (action) => {
+    if (action !== 'trial' && action !== 'checkout' && action !== 'portal')
+      throw Error('Choose an Individual billing action.');
+    return service.individualBillingChange(action);
+  });
   handle('billing-view', (input) =>
     service.billingView(string(object(input).organizationId, 36)),
   );
@@ -216,6 +223,21 @@ export function scopedFeatureIpc(
     'models:settings',
     'claude:status',
   ]);
+  const readOnlyPersonal = new Set([
+    ...reads,
+    'cases:markdown',
+    'cases:people',
+    'cases:customers:list',
+    'cases:customers:linked',
+    'cases:requester:cached',
+    'cases:cancelEdit',
+    'playbooks:openLink',
+    'playbooks:export',
+    'playbooks:screenshot',
+    'playbooks:cancel',
+    'chat:stop',
+    'chat:discard-attachments',
+  ]);
   const setup = new Set([
     'models:choose',
     'models:install',
@@ -300,9 +322,19 @@ export function scopedFeatureIpc(
             input = envelope.input;
           }
           service.assertCurrentContext(stamp);
-          const guard = () => service.assertCurrentContext(stamp);
           const personal =
             service.snapshot().context.context.kind === 'personal';
+          const writesPersonal =
+            !readOnlyPersonal.has(channel) &&
+            (personal ||
+              /^(chat|claude|models|connections|linear|zendesk):/.test(
+                channel,
+              ));
+          const guard = () => {
+            service.assertCurrentContext(stamp);
+            if (writesPersonal) service.assertIndividualAccess();
+          };
+          guard();
           if (channel === 'chat:rename' || channel === 'chat:remove')
             service.assertCurrentContext(object(input).context);
           if (!reads.has(channel)) {
@@ -395,6 +427,7 @@ export function scopedFeatureIpc(
             authentication === undefined
               ? guard
               : () => {
+                  if (writesPersonal) service.assertIndividualAccess();
                   if (authentication !== service.authenticationGeneration())
                     throw Error('The account changed. Try again.');
                 },

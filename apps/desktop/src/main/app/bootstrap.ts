@@ -160,6 +160,9 @@ export async function startApplication() {
   let accountChanged = (_snapshot: AccountSnapshot) => {};
   const accounts = new AccountService({
     deviceName: await deviceUserName(),
+    individualBillingRequired:
+      __SUPAHELP_INDIVIDUAL_BILLING__ ||
+      (!app.isPackaged && process.env.SUPAHELP_INDIVIDUAL_BILLING === '1'),
     auth,
     cache: new AccountCache(
       path.join(app.getPath('userData'), 'account-view.enc'),
@@ -692,7 +695,50 @@ export async function startApplication() {
   models.configureResolution(resolve, chats);
   for (const chat of chats.snapshot().chats)
     models.attachPlaybooks(chat.id, chat.playbookIds ?? []);
-  registerAccountsIpc(ipcMain, () => window, rendererLocation(), accounts);
+  registerAccountsIpc(
+    ipcMain,
+    () => window,
+    rendererLocation(),
+    accounts,
+    async () => {
+      const stamp = accounts.snapshot().context;
+      if (!window || stamp.context.kind !== 'personal') return { saved: false };
+      const guard = () => accounts.assertCurrentContext(stamp);
+      await accounts.settled();
+      guard();
+      const documents = books.snapshot({
+        context: stamp,
+        signal: new AbortController().signal,
+        guard,
+      });
+      const data = JSON.stringify(
+        {
+          chats: chats.snapshot().chats,
+          cases: cases.snapshot().cases,
+          playbooks: documents.playbooks,
+          resolutionDrafts: documents.resolutions,
+        },
+        null,
+        2,
+      );
+      const result = await dialog.showSaveDialog(window, {
+        title: 'Export Personal work',
+        defaultPath: 'supahelp-personal.json',
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      guard();
+      if (result.canceled || !result.filePath) return { saved: false };
+      const temporary = `${result.filePath}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(temporary, data, { mode: 0o600, flag: 'wx' });
+        guard();
+        await rename(temporary, result.filePath);
+        return { saved: true };
+      } finally {
+        await rm(temporary, { force: true });
+      }
+    },
+  );
   registerQuickTourIpc(
     ipcMain,
     () => window,
@@ -896,6 +942,8 @@ export async function startApplication() {
       );
       const available = () => {
         if (!state.available()) return false;
+        if (context.context.kind === 'personal' && !accounts.canUsePersonal())
+          return false;
         try {
           sync?.guard(true);
           return true;
@@ -1006,7 +1054,9 @@ export async function startApplication() {
       return {
         accounts,
         settings: scope.settings,
-        available: () => scope.state.available(),
+        available: () =>
+          scope.state.available() &&
+          (context.context.kind === 'team' || accounts.canUsePersonal()),
         models: () =>
           models.settings(false, (provider) => {
             accounts.assertCurrentContext(context);

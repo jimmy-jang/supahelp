@@ -11,6 +11,8 @@ export type {
   BillingPreview,
   BillingRequest,
   BillingView,
+  IndividualBillingAction,
+  IndividualBillingView,
   FeatureFlagKey,
   InvitationOffer,
   InvitationView,
@@ -41,6 +43,8 @@ export type AccountSnapshot = {
   members: MemberView[];
   invitations: InvitationView[];
   billingReturnId?: string;
+  individualBillingRequired?: true;
+  personalReadOnly?: boolean;
   pendingCaseLink?: { id: string; target: string; local?: boolean };
   pendingInvitation?: {
     id: string;

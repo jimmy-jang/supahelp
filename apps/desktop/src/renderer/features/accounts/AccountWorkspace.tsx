@@ -203,7 +203,7 @@ export function AccountSettings() {
             title={person(account?.name || 'Personal on this computer')}
             description={
               account?.email ||
-              'Free local work. Signing in does not upload your chats or cases.'
+              'Signing in keeps your personal chats and cases on this computer.'
             }
           >
             {snapshot.status === 'signing-in' ? (
@@ -310,7 +310,7 @@ export function OrganizationSettings() {
               ) : (
                 <Row
                   title="Create your organization"
-                  description="Start a 14-day free trial or subscribe to activate Team. Your personal workspace remains free."
+                  description="Start a 14-day free trial or subscribe to activate Team."
                 />
               )}
               {organization && owner && (

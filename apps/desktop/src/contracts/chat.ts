@@ -220,6 +220,10 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
       capacity: number,
       context?: ContextStamp,
     ): Promise<Reply<import('./accounts.ts').BillingPreview>>;
+    changeIndividualBilling(
+      action: import('./accounts.ts').IndividualBillingAction,
+    ): Promise<Reply<{ opened: boolean }>>;
+    exportPersonalWork(): Promise<Reply<{ saved: boolean }>>;
     changeBilling(
       input: import('./accounts.ts').BillingRequest & {
         context?: ContextStamp;

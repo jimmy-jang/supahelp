@@ -5,6 +5,7 @@ import type {
   ActiveContext,
   BillingRequest,
   ContextStamp,
+  IndividualBillingAction,
 } from '../../../contracts/accounts.ts';
 import type { ProviderId } from '../../../contracts/chat.ts';
 import { AccountApi, AccountApiError } from '../../integrations/account-api.ts';
@@ -47,6 +48,8 @@ export class AccountService {
     string,
     { id: string; generation: number; accountId: string | null; done: boolean }
   >();
+  private individualBillingRequired: boolean;
+  private individualVerifiedAt?: number;
   private cache?: import('../../platform/account-cache').AccountCache;
   private state: AccountSnapshot = {
     revision: 0,
@@ -65,8 +68,10 @@ export class AccountService {
     invalidate: AccountService['invalidate'];
     saveExport?: (data: string) => Promise<boolean>;
     deviceName?: string;
+    individualBillingRequired?: boolean;
   }) {
     this.state.deviceName = options.deviceName;
+    this.individualBillingRequired = options.individualBillingRequired ?? false;
     this.auth = options.auth;
     this.cache = options.cache;
     this.api = options.api;
@@ -86,6 +91,10 @@ export class AccountService {
   }
   snapshot(): AccountSnapshot {
     const snapshot = structuredClone(this.state);
+    if (this.individualBillingRequired) {
+      snapshot.individualBillingRequired = true;
+      snapshot.personalReadOnly = !this.canUsePersonal();
+    }
     if (snapshot.view?.account.id !== snapshot.context.accountId)
       snapshot.view = null;
     if (
@@ -96,6 +105,27 @@ export class AccountService {
     )
       delete snapshot.view.featureFlags;
     return snapshot;
+  }
+  canUsePersonal(now = Date.now()) {
+    if (!this.individualBillingRequired) return true;
+    const view = this.state.view;
+    const verifiedAt = this.individualVerifiedAt;
+    const verifiedUntil = view?.individualBilling?.verifiedUntil;
+    return Boolean(
+      this.principal() &&
+      view?.account.id === this.principal() &&
+      verifiedAt !== undefined &&
+      now >= verifiedAt &&
+      now - verifiedAt < 7 * 86_400_000 &&
+      verifiedUntil &&
+      now < Date.parse(verifiedUntil),
+    );
+  }
+  assertIndividualAccess() {
+    if (!this.canUsePersonal())
+      throw Error(
+        'Open Plan & billing to start your free trial or restore Personal access.',
+      );
   }
   private updateFeatureFlagExpiry(hasDecisions = false) {
     clearTimeout(this.featureFlagExpiry?.timer);
@@ -153,6 +183,7 @@ export class AccountService {
   async canUseInBackground(capability: string) {
     const stamp = this.backgroundContext({ kind: 'personal' });
     this.assertBackgroundContext(stamp);
+    if (!this.canUsePersonal()) return false;
     const allowed = await this.access.allows(capability, stamp.accountId);
     this.assertBackgroundContext(stamp);
     return allowed;
@@ -346,13 +377,15 @@ export class AccountService {
         await transitioning;
         if (!current()) return;
       }
-      if (subject) await this.cache?.save({ subject, view, at: Date.now() });
+      const verifiedAt = Date.now();
+      if (subject) await this.cache?.save({ subject, view, at: verifiedAt });
       if (!current()) return;
       await this.reconciled?.(view, false, () => {
         if (!current()) throw changedContext();
       });
       if (!current()) return;
       this.state.view = view;
+      this.individualVerifiedAt = verifiedAt;
       this.updateFeatureFlagExpiry(!!view.featureFlags);
       this.state.status = 'ready';
       this.state.error = undefined;
@@ -396,7 +429,8 @@ export class AccountService {
             cached.subject === subject &&
             subject === (await this.auth.cachedSubject?.()) &&
             Date.now() >= cached.at &&
-            Date.now() - cached.at < 14 * 86400000 &&
+            (this.individualBillingRequired ||
+              Date.now() - cached.at < 14 * 86400000) &&
             current()
           ) {
             const transitioning = this.transition(
@@ -406,7 +440,11 @@ export class AccountService {
             generation = this.generation();
             await transitioning;
             if (!current()) return;
-            this.state.view = cached.view;
+            this.state.view =
+              Date.now() - cached.at < 14 * 86_400_000
+                ? cached.view
+                : { ...cached.view, organizations: [], workspaces: [] };
+            this.individualVerifiedAt = cached.at;
           }
         }
         if (!current()) return;
@@ -804,6 +842,18 @@ export class AccountService {
     );
     if (generation !== this.generation()) throw changedContext();
     return value;
+  }
+  async individualBillingChange(action: IndividualBillingAction) {
+    const generation = this.generation();
+    const value = await this.change((api, signal) =>
+      api.individualBillingChange(action, signal),
+    );
+    if (value.url) {
+      const { shell } = await import('electron');
+      if (generation !== this.generation()) throw changedContext();
+      await shell.openExternal(value.url);
+    }
+    return { opened: Boolean(value.url) };
   }
   async billingChange(input: BillingRequest) {
     this.assertOwner(input.organizationId);
