@@ -16,7 +16,8 @@ dist/
 *.enc
 
 # Local tooling and editor/OS files
-/docs/
+/docs/*
+!/docs/images/
 .DS_Store
 .gstack/
 .private/

@@ -7,6 +7,9 @@
 
 Supahelp is an open-source desktop app. Its AI agents investigate a ticket across your helpdesk, billing, logs and code, then hand you the answer. It runs on the Claude or ChatGPT plan you already pay for.
 
+![Supahelp app with example case #412: a chat finds a duplicate $149 charge and drafts a refund that waits for approval](docs/images/app-case-412-full.png)
+<p align="center"><em>Example case: a customer charged twice traced to a Stripe webhook retry, with the refund waiting for approval.</em></p>
+
 ## What it does
 
 - **Auto run.** Click Run on a case and come back to what it found: the cause, what's left to do, and a draft reply. It only reads.
@@ -15,12 +18,15 @@ Supahelp is an open-source desktop app. Its AI agents investigate a ticket acros
 - **Approve every change.** A refund or any other write waits for your yes, then Supahelp checks the result.
 - **Playbooks.** Save how you solved a problem so the next person can follow it.
 
+<p align="center"><img src="docs/images/app-case-412-findings-actions.png" width="480" alt="Case #412 findings and actions: one finding confirmed, one ruled out, and a refund waiting for approval"></p>
+<p align="center"><em>Example case: the shared case file keeps findings, ruled-out causes and pending actions in one place.</em></p>
+
 ## How it works
 
 - **Your AI subscription.** Use Claude or ChatGPT sign-in, or an Anthropic or OpenAI API key.
 - **Your tools.** Zendesk, Intercom, Stripe, Datadog, Sentry, GitHub, Linear and more, plus your own MCP servers.
 - **Your computer.** Personal chats and cases stay local. Chat transcripts and credentials are encrypted.
-- **Free locally.** An account is optional. Team workspaces use the hosted Supahelp service.
+- **Pricing.** Free when you build and run it from source. The official installer includes a 30-day free trial, then Individual is US$9 a month. Team workspaces use the hosted Supahelp service: US$149 a month for 5 seats, then US$29 a seat.
 
 ## Install
 
