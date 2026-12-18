@@ -11,6 +11,7 @@ import {
   connectedInstructions,
   type AgentConnection,
 } from './connector-agent.ts';
+import { REVIEW_INSTRUCTIONS } from './investigation-review.ts';
 import { DOCUMENT_DRAFT_INSTRUCTIONS } from './document-draft.ts';
 
 type Notification = { method: string; params?: Record<string, unknown> };
@@ -466,7 +467,7 @@ export class Codex {
     model: string,
     options: ChatOptions = {},
     connections: AgentConnection[] = [],
-    purpose?: 'document-draft',
+    purpose?: 'document-draft' | 'investigation-review',
   ): ChatSession {
     if (purpose && connections.length) throw Error('document-draft-failed');
     let rpc: CodexRpc | undefined;
@@ -524,7 +525,9 @@ export class Codex {
                 : 'untrusted',
             sandbox: 'read-only',
             baseInstructions: purpose
-              ? DOCUMENT_DRAFT_INSTRUCTIONS
+              ? purpose === 'investigation-review'
+                ? REVIEW_INSTRUCTIONS
+                : DOCUMENT_DRAFT_INSTRUCTIONS
               : connections.length
                 ? connectedInstructions(
                     connections.map((connection) => connection.name),

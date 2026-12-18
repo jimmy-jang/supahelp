@@ -87,5 +87,8 @@ test('refund replay end to end', async (t) => {
     'the follow-up',
   );
   assert.equal(chat().messages.filter((m) => m.auto).length, 1);
+  assert.equal(chat().investigation.assessment.outcome, 'resolved');
+  assert.equal(chat().reads[0].tool, 'get_charge');
+  assert.equal(chat().investigation.assessment.evidence[0], chat().reads[0].id);
   assert.equal(posts().length, 1);
 });

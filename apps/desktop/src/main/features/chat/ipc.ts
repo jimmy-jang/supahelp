@@ -253,6 +253,13 @@ export function registerChatIpc({
   verifiedWrites.listener = (chatId, receipt) => {
     if (continued.has(receipt.id)) return;
     continued.add(receipt.id);
+    if (
+      receipt.operation !== 'reply_to_ticket' &&
+      chats.activeReplyIndex(chatId) !== undefined
+    ) {
+      chats.requireVerification(chatId);
+      return;
+    }
     const decision = chats.decision(chatId);
     const outcome = decision?.outcome;
     const option =
@@ -275,7 +282,7 @@ export function registerChatIpc({
           text: `Approved ${receipt.operation} verified (receipt ${receipt.id}).${chosen} Continue: ${next}`,
         },
         [],
-        true,
+        receipt.operation === 'reply_to_ticket' ? true : 'verify',
       );
     } catch {
       // A running reply or a full chat: the receipt card shows the result.

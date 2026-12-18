@@ -1,4 +1,5 @@
 import { DraftTargetError } from '../../integrations/connection-api.ts';
+import { diagnosticRequest, needsFollowup } from './assessment.ts';
 import { situationNote } from './situation.ts';
 import {
   CONNECTOR_DRAFT_TEXT_LIMIT,
@@ -58,6 +59,8 @@ type ChatProvider = {
   linkCase?(chatId: string, caseId: string, background?: BackgroundCase): void;
 };
 type Turn = {
+  deadline?: ReturnType<typeof setTimeout>;
+  timedOut?: boolean;
   replyIndex: number;
   controller: AbortController;
   done: Promise<void>;
@@ -71,6 +74,8 @@ export type ChatOutput =
   | { type: 'step'; server: string; tool: string };
 
 export type ChatSession = {
+  investigates?: boolean;
+  handedOff?(): boolean;
   toolsChanged?(): boolean;
   readonly provider?: ProviderId;
   reply(
@@ -78,6 +83,7 @@ export type ChatSession = {
     signal: AbortSignal,
     files?: ChatFile[],
     userText?: string,
+    continuation?: boolean,
   ): AsyncIterable<ChatOutput>;
   close(): void;
 };
@@ -311,7 +317,7 @@ export class ChatService {
   send(
     input: SendMessage,
     files: ChatFile[] = [],
-    auto: boolean | 'decision' = false,
+    auto: boolean | 'decision' | 'verify' = false,
   ): string {
     if (
       !input ||
@@ -413,6 +419,10 @@ export class ChatService {
       delete chat.clarification;
     }
     prompt = `${situationNote(chat, this.provider.caseForChat?.(id))}\n\n${prompt}`;
+    if (auto === 'verify' && session.investigates) {
+      prompt +=
+        '\nBefore reporting success start_investigation and independently read back the original customer outcome. A receipt proves only the operation. If it still fails follow the remaining leads. If verification is unavailable finish as blocked. Never repeat the write.';
+    }
     this.start(
       chat,
       session,
@@ -512,7 +522,7 @@ export class ChatService {
     // Set for an Auto run turn.
     step?: (server: string, tool: string) => void,
     question?: string,
-    auto: boolean | 'decision' = false,
+    auto: boolean | 'decision' | 'verify' = false,
   ) {
     const id = chat.id;
     const background = !!step;
@@ -537,6 +547,9 @@ export class ChatService {
       replyIndex: chat.messages.length - 1,
     };
     this.turns.set(id, turn);
+    const required =
+      !!step || auto === 'verify' || (!auto && diagnosticRequest(text));
+    if (session.investigates && required) this.limitInvestigation(id, turn);
     this.publish(chat);
     let detach = () => {};
     const reply = this.run(
@@ -546,6 +559,7 @@ export class ChatService {
       prompt,
       files,
       text,
+      required,
       step,
     );
     // A background provider can stall while opening or reading a tool.
@@ -570,6 +584,7 @@ export class ChatService {
       })
       .finally(() => {
         detach();
+        clearTimeout(turn.deadline);
         if (this.turns.get(id) === turn) this.turns.delete(id);
         // Copy: settle() removes entries from this queue.
         for (const pending of this.approvals.get(id)?.slice() ?? [])
@@ -577,7 +592,10 @@ export class ChatService {
         chat.status = 'idle';
         delete chat.step;
         delete chat.toolServers;
-        if (controller.signal.aborted) chat.notice = 'Reply stopped.';
+        if (controller.signal.aborted)
+          chat.notice = turn.timedOut
+            ? 'Investigation stopped at the 20 minute time limit. The outcome is unverified.'
+            : 'Reply stopped.';
         // A run's session always closes: after an account switch its case
         // lookup reads the next database and finds nothing.
         try {
@@ -604,6 +622,7 @@ export class ChatService {
     prompt: string,
     files: ChatFile[],
     userText: string,
+    required: boolean,
     step?: (server: string, tool: string) => void,
   ): Promise<unknown> {
     const response = chat.messages.at(-1)!;
@@ -612,27 +631,56 @@ export class ChatService {
     const show = () =>
       (response.text = withoutDraftText(raw, draftTexts(chat)));
     try {
-      for await (const output of session.reply(
-        prompt,
-        controller.signal,
-        files,
-        userText,
-      )) {
-        if (controller.signal.aborted) break;
-        if (output.type === 'model') chat.model = output.model;
-        else if (output.type === 'step') {
-          chat.step = { server: output.server, tool: output.tool };
-          const servers = (chat.toolServers ??= []);
-          if (!servers.includes(output.server)) servers.push(output.server);
-          step?.(output.server, output.tool);
-        } else {
-          if (raw.length + output.text.length > 128000)
-            throw Error('chat-limit');
-          raw += output.text;
-          show();
-          delete chat.step;
+      const index = chat.messages.length - 1;
+      for (let pass = 0; pass < 3; pass++) {
+        for await (const output of session.reply(
+          prompt,
+          controller.signal,
+          pass ? [] : files,
+          userText,
+          pass > 0,
+        )) {
+          if (controller.signal.aborted) break;
+          if (output.type === 'model') chat.model = output.model;
+          else if (output.type === 'step') {
+            chat.step = { server: output.server, tool: output.tool };
+            const servers = (chat.toolServers ??= []);
+            if (!servers.includes(output.server)) servers.push(output.server);
+            step?.(output.server, output.tool);
+          } else {
+            if (raw.length + output.text.length > 128000)
+              throw Error('chat-limit');
+            raw += output.text;
+            // Keep tentative conclusions out of the transcript until checks finish.
+            if (
+              !session.investigates ||
+              (!required && chat.investigation?.replyIndex !== index)
+            )
+              show();
+            delete chat.step;
+          }
+          this.schedulePublish(chat);
         }
-        this.schedulePublish(chat);
+        if (
+          controller.signal.aborted ||
+          !session.investigates ||
+          (step && session.handedOff?.()) ||
+          (!needsFollowup(chat, index, required) &&
+            !(step && session.handedOff))
+        )
+          break;
+        raw = '';
+        if (pass === 2) {
+          raw =
+            'Investigation inconclusive. I could not verify a conclusion within the investigation limit.';
+          break;
+        }
+        show();
+        prompt =
+          'Continue the same investigation. Inspect get_chat_work, start_investigation if missing, pursue the most useful unresolved lead with a different read, update_plan and call finish_investigation. If exhausted, report inconclusive with the checks and limits. Never repeat a write or request another approval. Give a concise final answer.' +
+          (step
+            ? ' This is an Auto run. Prepare the decision and hand_off once.'
+            : '');
       }
     } catch (error) {
       if (!step) session.close();
@@ -749,6 +797,16 @@ export class ChatService {
     decision.outcome.hadToDig = true;
     this.publish(chat);
     return structuredClone(decision);
+  }
+
+  private limitInvestigation(id: string, turn: Turn) {
+    // Auto Run owns its own clock, including source checks before chat starts.
+    if (turn.background || turn.deadline) return;
+    turn.deadline = setTimeout(() => {
+      if (this.turns.get(id) !== turn || turn.controller.signal.aborted) return;
+      turn.timedOut = true;
+      this.stop(id);
+    }, 20 * 60_000);
   }
 
   stop(id: string) {
@@ -891,6 +949,35 @@ export class ChatService {
     this.publish(chat);
   }
 
+  // An approval can arrive while the model is waiting on its own tool call.
+  // Continue in place and prevent prior reads from verifying the new outcome.
+  requireVerification(chatId: string) {
+    const turn = this.turns.get(chatId);
+    if (
+      !turn ||
+      turn.background ||
+      turn.controller.signal.aborted ||
+      !this.sessions.get(chatId)?.investigates
+    )
+      return;
+    const plan = this.chats.get(chatId)?.investigation;
+    this.chatWork(chatId, {
+      investigation: {
+        requestType: 'other',
+        goal:
+          plan?.goal ??
+          'Check the approved change against the original request',
+        verification: (plan?.verification ?? 0) + 1,
+        steps: [
+          {
+            text: 'Verify the customer outcome after the approved change',
+            status: 'active',
+          },
+        ],
+      },
+    });
+  }
+
   activeReplyIndex(chatId: string) {
     return this.turns.get(chatId)?.replyIndex;
   }
@@ -946,6 +1033,7 @@ export class ChatService {
         chat.decision = decision;
       }
       if (investigation) {
+        this.limitInvestigation(chatId, turn);
         chat.investigation = {
           ...investigation,
           replyIndex: investigation.replyIndex ?? replyIndex,

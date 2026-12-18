@@ -1,6 +1,7 @@
 import { connectorDraftEditableFields } from '../../../contracts/connector-draft.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
+import { InvestigationBudget, reviewFinding } from './review.ts';
 import { chatWorkAgent } from './chat-work.ts';
 import type { BackgroundCase } from './service';
 import type { Handoff } from '../../../contracts/auto-run';
@@ -550,8 +551,17 @@ export class ChatModels {
       playbooks = background?.playbooks ?? this.playbooks,
       updated = this.caseUpdated,
       originContext = cases?.context();
+    let budget = new InvestigationBudget();
+    let handedOff = false;
+    const activeIndex = () =>
+      chatId ? this.work?.chats.activeReplyIndex(chatId) : undefined;
     let currentTurn:
-      | { controller: AbortController; signal: AbortSignal; userText: string }
+      | {
+          controller: AbortController;
+          signal: AbortSignal;
+          userText: string;
+          continuation: boolean;
+        }
       | undefined;
     let selectedCapability: string | undefined;
     const check = () => {
@@ -572,7 +582,11 @@ export class ChatModels {
         throw Error('account-access');
       check();
     };
-    const secured = (capability: string, agent: AgentTools): AgentTools => ({
+    const secured = (
+      capability: string,
+      agent: AgentTools,
+      local: 'chat' | 'case' | 'other' = 'other',
+    ): AgentTools => ({
       tools: agent.tools,
       call: async (name, args, signal, draftReview) => {
         await guard(capability);
@@ -585,7 +599,57 @@ export class ChatModels {
           ]),
         );
         current.throwIfAborted();
+        const read = agent.tools.some(
+          (t) => t.name === name && t.annotations?.readOnlyHint === true,
+        );
+        const refuse = (text: string) => ({
+          isError: true,
+          content: [{ type: 'text' as const, text }],
+        });
+        if (
+          currentTurn?.continuation &&
+          !read &&
+          !(
+            local === 'chat' &&
+            [
+              'get_chat_work',
+              'start_investigation',
+              'update_plan',
+              'finish_investigation',
+              'ask_chat_choice',
+              'ask_chat_question',
+              'save_connector_draft',
+              'save_zendesk_reply',
+              'propose_decision',
+            ].includes(name)
+          ) &&
+          !(local === 'case' && run && name === 'hand_off')
+        )
+          return refuse(
+            'Follow-up checks cannot execute changes or request approval.',
+          );
+        const handoff = local === 'case' && run && name === 'hand_off';
+        if (handoff && chatId && this.work) {
+          const work = this.work.chats.chatWork(chatId);
+          if (!work.investigation?.assessment || !work.decision)
+            return refuse(
+              'Call finish_investigation and propose_decision before hand_off.',
+            );
+        }
+        if (read && chatId && this.work && currentTurn) {
+          const plan = this.work.chats.chatWork(chatId).investigation;
+          if (plan && plan.replyIndex === activeIndex()) {
+            const issue = budget.read(
+              capability,
+              name,
+              args,
+              plan.verification,
+            );
+            if (issue) return refuse(issue);
+          }
+        }
         const result = await agent.call(name, args, current, draftReview);
+        if (handoff && !result.isError) handedOff = true;
         if (background) check();
         return result;
       },
@@ -700,7 +764,7 @@ export class ChatModels {
               connections.push(
                 await connectorAgent(
                   'supahelp-case',
-                  secured(selectedCapability, agent),
+                  secured(selectedCapability, agent, 'case'),
                 ),
               );
           }
@@ -784,6 +848,7 @@ export class ChatModels {
                 };
               },
               binding,
+              activeIndex,
             );
           let draftZendesk: Parameters<typeof chatWorkAgent>[0]['zendesk'];
           const replyIndex = () => work?.chats.activeReplyIndex(chatId);
@@ -1026,6 +1091,39 @@ export class ChatModels {
                 secured(
                   selectedCapability,
                   chatWorkAgent({
+                    activeIndex,
+                    review: async (plan, assessment, reads, signal) => {
+                      if (
+                        assessment.outcome !== 'resolved' &&
+                        !(
+                          assessment.outcome === 'diagnosed' &&
+                          (plan.attempts?.length ?? 0) >= 3
+                        )
+                      )
+                        return;
+                      if (budget.reviewCount >= 2)
+                        return 'Review limit reached. Report the uncertainty as inconclusive.';
+                      budget.reviewCount++;
+                      const current = signal ?? turnSignal();
+                      try {
+                        await guard(`model:${selected.provider}`);
+                        const issue = await reviewFinding(
+                          selected.provider === 'chatgpt'
+                            ? this.codex
+                            : this.claude,
+                          selected.model,
+                          plan,
+                          assessment,
+                          reads,
+                          current,
+                        );
+                        await guard(`model:${selected.provider}`);
+                        return issue;
+                      } catch {
+                        current.throwIfAborted();
+                        return 'Independent review unavailable. Report as inconclusive and explain the verification limit.';
+                      }
+                    },
                     current: () => {
                       turnSignal().throwIfAborted();
                       return chatWork.chats.chatWork(chatId);
@@ -1040,6 +1138,7 @@ export class ChatModels {
                     run: !!run,
                     labelOf,
                   }),
+                  'chat',
                 ),
               ),
             );
@@ -1062,7 +1161,9 @@ export class ChatModels {
               undefined,
               chatId && this.playbookChats && !run
                 ? (request) =>
-                    this.playbookChats!.requestFileApproval(chatId, request)
+                    currentTurn?.continuation
+                      ? Promise.resolve(false)
+                      : this.playbookChats!.requestFileApproval(chatId, request)
                 : undefined,
             );
       if (closed) {
@@ -1074,16 +1175,20 @@ export class ChatModels {
     const catalogConnections = this.connections;
     const toolGeneration = catalogConnections?.toolsGeneration?.();
     return {
+      investigates: !!(chatId && this.work),
+      handedOff: () => handedOff,
       toolsChanged: () =>
         catalogConnections?.toolsGeneration?.() !== toolGeneration,
       get provider() {
         return session?.provider;
       },
-      async *reply(text, signal, files, userText = text) {
+      async *reply(text, signal, files, userText = text, continuation = false) {
+        if (!continuation) budget = new InvestigationBudget();
         if (signal.aborted) return;
         if (closed) throw Error('chat-closed');
         const controller = new AbortController();
         currentTurn = {
+          continuation,
           controller,
           userText,
           signal: AbortSignal.any([

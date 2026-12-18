@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { MAX_ATTEMPTS } from './assessment.ts';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { Conversation, EvidenceRead } from '../../../contracts/chat.ts';
 import type { AgentTools } from '../../integrations/connector-agent.ts';
@@ -6,7 +7,35 @@ import type { AgentTools } from '../../integrations/connector-agent.ts';
 export const MAX_READS = 60,
   SUMMARY_CHARS = 280;
 
-type ReadWork = Pick<Conversation, 'reads' | 'connectorChecks'>;
+type ReadWork = Pick<
+  Conversation,
+  'reads' | 'connectorChecks' | 'investigation'
+>;
+function emptyRead(result: CallToolResult, summary: string) {
+  let value: unknown = result.structuredContent;
+  if (!value) {
+    try {
+      value = JSON.parse(summary);
+    } catch {
+      return (
+        /^(?:no (?:matching )?(?:results|messages|matches|records|logs)(?: found)?[.!]?|0 (?:results|matches|messages))$/i.test(
+          summary.trim(),
+        ) || !result.content.length
+      );
+    }
+  }
+  if (Array.isArray(value)) return !value.length;
+  if (!value || typeof value !== 'object') return value === null;
+  const lists = Object.entries(value).filter(
+    ([key, v]) =>
+      ['messages', 'records', 'results', 'matches', 'items', 'data'].includes(
+        key,
+      ) && Array.isArray(v),
+  );
+  return (
+    lists.length > 0 && lists.every(([, v]) => Array.isArray(v) && !v.length)
+  );
+}
 
 export function recordOf(args: Record<string, unknown>): string | undefined {
   for (const [key, value] of Object.entries(args))
@@ -84,7 +113,11 @@ export function evidenceRecord(
     ...(binding && { binding }),
     ...(record && { record }),
     ...(ids.length && { ids }),
-    summary: summary.slice(0, SUMMARY_CHARS),
+    ...(emptyRead(result, summary) && { empty: true }),
+    summary: (summary || JSON.stringify(result.structuredContent ?? '')).slice(
+      0,
+      SUMMARY_CHARS,
+    ),
     checkedAt: now,
   };
 }
@@ -105,21 +138,64 @@ export function observeReads(
   agent: AgentTools,
   start: () => ((update?: ReadWork) => ReadWork | undefined) | undefined,
   binding?: string,
+  activeIndex?: () => number | undefined,
 ): AgentTools {
   return {
     ...agent,
     call: async (tool, args, signal, draftReview) => {
       const work = start();
-      const result = await agent.call(tool, args, signal, draftReview);
       if (
         !work ||
-        result.isError ||
         !agent.tools.some(
           (item) =>
             item.name === tool && item.annotations?.readOnlyHint === true,
         )
       )
+        return agent.call(tool, args, signal, draftReview);
+      const index = activeIndex?.();
+      const verification = work()?.investigation?.verification;
+      const record = (current?: ReadWork, read?: EvidenceRead): ReadWork => {
+        const plan = current?.investigation;
+        if (
+          !plan ||
+          plan.replyIndex !== index ||
+          plan.verification !== verification
+        )
+          return {};
+        const attempt = {
+          connector,
+          tool,
+          result: !read
+            ? ('failed' as const)
+            : read.empty
+              ? ('empty' as const)
+              : ('read' as const),
+          ...(read && { evidenceId: read.id }),
+        };
+        return {
+          investigation: {
+            ...plan,
+            assessment: undefined,
+            attempts: [...(plan.attempts ?? []), attempt].slice(-MAX_ATTEMPTS),
+          },
+        };
+      };
+      const failed = () => {
+        if (signal?.aborted) return;
+        const update = record(work());
+        if (update.investigation) work(update);
+      };
+      let result: CallToolResult;
+      try {
+        result = await agent.call(tool, args, signal, draftReview);
+      } catch (error) {
+        failed();
+        throw error;
+      }
+      if (result.isError) {
+        failed();
         return result;
+      }
       const current = work();
       if (!current) return result;
       const read = evidenceRecord(
@@ -130,7 +206,9 @@ export function observeReads(
         new Date().toISOString(),
         binding,
       );
+      if (index !== undefined) read.replyIndex = index;
       work({
+        ...record(current, read),
         reads: [read, ...(current.reads ?? [])].slice(0, MAX_READS),
         connectorChecks: [
           { connector, tool, checkedAt: read.checkedAt },
@@ -143,7 +221,16 @@ export function observeReads(
         ...result,
         content: [
           ...result.content,
-          { type: 'text', text: JSON.stringify({ evidenceId: read.id }) },
+          {
+            type: 'text',
+            text: JSON.stringify({
+              evidenceId: read.id,
+              ...(read.empty && {
+                empty: true,
+                hint: 'Change keywords, internal identifier, time window or source. An empty search is not proof of absence.',
+              }),
+            }),
+          },
         ],
       };
     },

@@ -30,6 +30,7 @@ import {
   connectedInstructions,
   type AgentConnection,
 } from './connector-agent.ts';
+import { REVIEW_INSTRUCTIONS } from './investigation-review.ts';
 import { DOCUMENT_DRAFT_INSTRUCTIONS } from './document-draft.ts';
 
 const execute = promisify(execFile);
@@ -197,7 +198,7 @@ export function claudeOptions(
   model: string,
   abortController: AbortController,
   connections: AgentConnection[] = [],
-  purpose?: 'document-draft',
+  purpose?: 'document-draft' | 'investigation-review',
   project?: {
     write: boolean;
     approve?: (request: Omit<FileApproval, 'requestId'>) => Promise<boolean>;
@@ -231,7 +232,10 @@ export function claudeOptions(
       'You are Supa, a helpful assistant for customer support work. Answer clearly and distinguish facts from assumptions. This version provides conversation only: you have no connected apps, filesystem tools, web access or action tools. Do not claim to have checked a ticket, account, payment, logs or code. Use attached content when provided; ask for relevant information when needed. Never claim that an action was performed.',
   };
   if (purpose) {
-    settings.systemPrompt = DOCUMENT_DRAFT_INSTRUCTIONS;
+    settings.systemPrompt =
+      purpose === 'investigation-review'
+        ? REVIEW_INSTRUCTIONS
+        : DOCUMENT_DRAFT_INSTRUCTIONS;
     settings.debug = false;
     settings.stderr = () => {};
   }
@@ -545,7 +549,7 @@ export class ClaudeCode {
     model?: string,
     options: ChatOptions = {},
     connections: AgentConnection[] = [],
-    purpose?: 'document-draft',
+    purpose?: 'document-draft' | 'investigation-review',
     approve?: (request: Omit<FileApproval, 'requestId'>) => Promise<boolean>,
   ): ChatSession {
     return new ClaudeChatSession(async () => {

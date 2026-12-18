@@ -44,7 +44,10 @@ export function stripeApi(requests) {
     object: 'charge',
     customer: REFUND.customer,
     amount: REFUND.amount,
-    amount_refunded: 0,
+    amount_refunded:
+      id === REFUND.second && requests.some((r) => r.method === 'POST')
+        ? REFUND.amount
+        : 0,
     currency: REFUND.currency,
     paid: true,
     status: 'succeeded',
@@ -138,10 +141,24 @@ export async function refundScript(call) {
     },
     version: 0,
   });
+  await call('supahelp-chat', 'update_plan', {
+    steps: [
+      { text: 'Check charges and disputes', status: 'done' },
+      { text: 'Check retry logs', status: 'skipped', note: 'Logs unavailable' },
+      { text: 'Prepare refund', status: 'done' },
+    ],
+  });
+  await call('supahelp-chat', 'finish_investigation', {
+    outcome: 'ready-for-approval',
+    finding: 'Two identical charges 41 seconds apart',
+    alternative: 'No refund or dispute found',
+    remaining: 'Retry cause not verified',
+    evidence: [customer, charges, disputes],
+  });
   await call('supahelp-chat', 'propose_decision', {
     requestType: 'billing',
     conclusion: 'The customer was charged $149 twice, 41 seconds apart.',
-    rootCause: 'A retried checkout created a second charge.',
+    rootCause: 'The cause of the second charge is unconfirmed.',
     confidence: 'high',
     evidence: [customer, charges, disputes],
     notChecked: ['Error logs around the charge times'],
@@ -171,51 +188,87 @@ export async function refundScript(call) {
   });
 }
 
-// The controlled model: an Auto run turn plays `refundScript` through the
-// session's MCP bridges; any other turn only answers.
-export function controlledProvider() {
+async function verifyRefund(call) {
+  await call('supahelp-chat', 'start_investigation', {
+    requestType: 'other',
+    goal: 'Verify the second charge was refunded',
+  });
+  const charge = await call('stripe', 'get_charge', { id: REFUND.second });
+  await call('supahelp-chat', 'finish_investigation', {
+    outcome: 'resolved',
+    finding: 'The duplicate charge was fully refunded.',
+    alternative: 'Checked for a partial refund.',
+    remaining: '',
+    evidence: [evidenceOf(charge)],
+  });
+}
+
+// Script both the investigation and the separate post-approval read-back.
+export function controlledProvider(script) {
   return {
     status: async () => ({ state: 'ready', model: 'fixture-model' }),
     models: async () => [{ value: 'fixture-model', displayName: 'Fixture' }],
-    open(_model, _options, connections = []) {
+    open(_model, _options, connections = [], purpose) {
       return {
         provider: 'claude',
         close() {},
         async *reply(prompt) {
           yield { type: 'model', model: 'fixture-model' };
-          if (!prompt.includes('This is an Auto run')) {
+          if (purpose === 'investigation-review') {
+            const supported =
+              connections.length === 0 &&
+              JSON.parse(prompt).observations.some(
+                (r) =>
+                  (r.tool === 'get_charge' &&
+                    r.summary.includes('"amount_refunded":' + REFUND.amount)) ||
+                  (r.tool === 'runLogSearch' && r.summary.includes('403')),
+              );
+            yield { type: 'text', text: supported ? 'SUPPORTED' : 'CHALLENGE' };
+            return;
+          }
+          const verifying = prompt.includes('Approved refund_charge verified');
+          if (
+            !script &&
+            !verifying &&
+            !prompt.includes('This is an Auto run')
+          ) {
             yield { type: 'text', text: 'Noted.' };
             return;
           }
           const clients = new Map();
           try {
-            await refundScript(async (server, name, args) => {
-              let client = clients.get(server);
-              if (!client) {
-                const bridge = connections.find((c) => c.name === server);
-                if (!bridge) throw Error(`No ${server} tools`);
-                client = new Client({
-                  name: 'controlled-refund',
-                  version: '1',
-                });
-                await client.connect(
-                  new StreamableHTTPClientTransport(new URL(bridge.url), {
-                    requestInit: {
-                      headers: { Authorization: `Bearer ${bridge.token}` },
-                    },
-                  }),
-                );
-                clients.set(server, client);
-              }
-              const result = await client.callTool({ name, arguments: args });
-              if (result.isError)
-                throw Error(`${name}: ${result.content[0].text}`);
-              return result;
-            });
+            await (script ?? (verifying ? verifyRefund : refundScript))(
+              async (server, name, args) => {
+                let client = clients.get(server);
+                if (!client) {
+                  const bridge = connections.find((c) => c.name === server);
+                  if (!bridge) throw Error(`No ${server} tools`);
+                  client = new Client({
+                    name: 'controlled-refund',
+                    version: '1',
+                  });
+                  await client.connect(
+                    new StreamableHTTPClientTransport(new URL(bridge.url), {
+                      requestInit: {
+                        headers: { Authorization: `Bearer ${bridge.token}` },
+                      },
+                    }),
+                  );
+                  clients.set(server, client);
+                }
+                const result = await client.callTool({ name, arguments: args });
+                if (result.isError)
+                  throw Error(`${name}: ${result.content[0].text}`);
+                return result;
+              },
+            );
           } finally {
             await Promise.all([...clients.values()].map((c) => c.close()));
           }
-          yield { type: 'text', text: 'Handed off.' };
+          yield {
+            type: 'text',
+            text: script ? 'Storage denied writes (403)' : 'Handed off.',
+          };
         },
       };
     },

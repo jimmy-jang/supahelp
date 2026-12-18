@@ -595,6 +595,12 @@ app.whenReady().then(async () => {
     );
     assert.equal(
       await evaluate(
+        'document.body.innerText.includes("Connect for this Supahelp account.")',
+      ),
+      false,
+    );
+    assert.equal(
+      await evaluate(
         `document.querySelectorAll('input[type="password"]').length`,
       ),
       1,
@@ -619,22 +625,93 @@ app.whenReady().then(async () => {
           tls: 'Local without TLS',
         },
       };
-      const linked = await evaluate(
-        `window.supahelp.connectConnection(${JSON.stringify(fixture)})`,
+      const fillPostgres = async (label, value) =>
+        evaluate(
+          `(() => {
+          const input = document.querySelector(` +
+            JSON.stringify(`input[aria-label="${label}"]`) +
+            `);
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+          input.dispatchEvent(new Event('input', {bubbles:true}));
+        })()`,
+        );
+      for (const [label, value] of [
+        ['Connection name', fixture.values.name],
+        ['Host', fixture.values.host],
+        ['Port', fixture.values.port],
+        ['Database', fixture.values.database],
+        ['Username', fixture.values.username],
+        ['Password', 'wrong-password'],
+      ]) {
+        await fillPostgres(label, value);
+      }
+      await evaluate(`(() => {
+        const tls = document.querySelector('select[aria-label="TLS"]');
+        tls.value = 'Local without TLS';
+        tls.dispatchEvent(new Event('change', {bubbles:true}));
+      })()`);
+      const testConnection = `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Test connection')`;
+      const postgresLogo = await evaluate(
+        'document.querySelector("h1").parentElement.parentElement.querySelector("img")?.src',
       );
-      assert.equal(linked.ok, true, linked.error);
+      assert.ok(postgresLogo);
+      await evaluate(`${testConnection}.click()`);
+      const loginError = await waitFor(() =>
+        evaluate(
+          `[...document.querySelectorAll('p')].find(el=>el.textContent.includes('PostgreSQL rejected'))?.outerHTML`,
+        ),
+      );
+      assert.match(loginError, /role="alert"/);
+      assert.match(loginError, /text-bad/);
+      assert.match(loginError, /username, password, and port/);
+      assert.equal(
+        await evaluate('document.querySelector("h1").textContent.trim()'),
+        'PostgreSQL',
+      );
+      assert.equal(
+        await evaluate(
+          'document.querySelector("h1").parentElement.parentElement.querySelector("img")?.src',
+        ),
+        postgresLogo,
+      );
+      assert.equal(
+        await evaluate(
+          `[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Remove')`,
+        ),
+        false,
+      );
+      assert.equal(
+        await evaluate(
+          `document.querySelector('input[aria-label="Host"]').value`,
+        ),
+        fixture.values.host,
+      );
+      const failed = await evaluate('window.supahelp.getConnections()');
+      assert.ok(
+        !failed.value.connections.some(
+          (item) => item.instanceOf === 'postgres',
+        ),
+      );
+      await fillPostgres('Password', fixture.values.key);
+      await evaluate(`${testConnection}.click()`);
+      await waitFor(() =>
+        evaluate(
+          'document.body.innerText.includes("PostgreSQL columns available to chat")',
+        ),
+      );
+      const linked = await evaluate('window.supahelp.getConnections()');
       const database = linked.value.connections.find(
-        (item) => item.id === fixture.id,
+        (item) => item.instanceOf === 'postgres',
       );
       assert.equal(database.state, 'connected', database.message);
       assert.doesNotMatch(JSON.stringify(database), /fixture-password/);
       assert.deepEqual(database.tools, []);
-      await evaluate(
-        '[...document.querySelectorAll("button")].find(button=>button.textContent.trim()==="All connections").click()',
+      assert.equal(
+        await evaluate(
+          'document.querySelector("h1").parentElement.parentElement.querySelector("img")?.src',
+        ),
+        postgresLogo,
       );
-      const instance = `document.querySelector('[data-tool="${fixture.id}"]')`;
-      await waitFor(() => evaluate(`!!${instance}`));
-      await evaluate(`${instance}.click()`);
       await waitFor(() =>
         evaluate('document.body.innerText.includes("support.customers")'),
       );
@@ -644,6 +721,29 @@ app.whenReady().then(async () => {
       await evaluate(
         `[...document.querySelectorAll('label')].find(el=>el.textContent.includes('customer_id')).querySelector('input').click()`,
       );
+      const databaseCheckbox =
+        'document.querySelector(\'input[aria-label="Select all available fields"]\')';
+      const tableCheckbox =
+        'document.querySelector(\'input[aria-label="Select all fields in support.customers"]\')';
+      const draftSelection = () =>
+        evaluate(
+          `[...document.querySelectorAll('details input[type="checkbox"]:not([aria-label])')].map(input=>input.checked)`,
+        );
+      assert.equal(await evaluate(`${databaseCheckbox}?.indeterminate`), true);
+      await evaluate(`${databaseCheckbox}.click()`);
+      const all = await draftSelection();
+      assert.ok(all.length > 0 && all.every(Boolean));
+      const tableFields = await evaluate(
+        `${tableCheckbox}.closest('details').querySelectorAll('input[type="checkbox"]:not([aria-label])').length`,
+      );
+      await evaluate(`${tableCheckbox}.click()`);
+      const cleared = await draftSelection();
+      assert.equal(cleared.filter((checked) => !checked).length, tableFields);
+      await evaluate(`${tableCheckbox}.click()`);
+      assert.ok((await draftSelection()).every(Boolean));
+      await evaluate(`${databaseCheckbox}.click()`);
+      assert.ok((await draftSelection()).every((checked) => !checked));
+      await evaluate(`${databaseCheckbox}.click()`);
       await evaluate(
         `[...document.querySelectorAll('button')].find(el=>el.textContent.trim()==='Save chat access').click()`,
       );
@@ -651,19 +751,67 @@ app.whenReady().then(async () => {
         evaluate('document.body.innerText.includes("Chat access saved.")'),
       );
       const scoped = await evaluate('window.supahelp.getConnections()');
+      const savedDatabase = scoped.value.connections.find(
+        (item) => item.id === database.id,
+      );
       assert.equal(
-        scoped.value.connections.find((item) => item.id === fixture.id).tools
-          .length,
-        2,
+        savedDatabase.postgres.selected.length,
+        savedDatabase.postgres.columns.length,
       );
-      const removed = await evaluate(
-        `window.supahelp.removeConnection(${JSON.stringify(fixture.id)})`,
+      assert.equal(savedDatabase.tools.length, 2);
+      await evaluate(
+        `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Remove').click()`,
       );
-      assert.equal(removed.ok, true, removed.error);
+      await waitFor(() =>
+        evaluate(
+          `!document.querySelector('[data-tool="${database.id}"]') && ![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Remove')`,
+        ),
+      );
+      const remaining = await evaluate('window.supahelp.getConnections()');
+      assert.ok(
+        !remaining.value.connections.some((item) => item.id === database.id),
+      );
       console.log('Packaged PostgreSQL setup, scope, and removal passed.');
     }
     await evaluate(
       '[...document.querySelectorAll("button")].find(button=>button.textContent.trim()==="All connections")?.click()',
+    );
+    const restApi = {
+      id: 'custom-api-abcd1234',
+      access: 'read',
+      values: {
+        name: 'Packaged REST fixture',
+        endpoint: 'https://example.invalid',
+        operations: JSON.stringify([
+          {
+            name: 'lookup_record',
+            description: 'Read a fixture record',
+            method: 'GET',
+            path: '/record',
+            inputSchema: {
+              type: 'object',
+              properties: {},
+              additionalProperties: false,
+            },
+            readOnly: true,
+          },
+        ]),
+      },
+    };
+    const api = await evaluate(
+      `window.supahelp.connectConnection(${JSON.stringify(restApi)})`,
+    );
+    assert.equal(api.ok, true, api.error);
+    const apiTile = `document.querySelector('[data-tool="${restApi.id}"]')`;
+    await waitFor(() => evaluate(`!!${apiTile}`));
+    await evaluate(`${apiTile}.click()`);
+    const remove = `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Remove')`;
+    await waitFor(() => evaluate(`!!${remove}`));
+    await evaluate(`${remove}.click()`);
+    await waitFor(() => evaluate(`!${remove} && !${apiTile}`));
+    const remaining = await evaluate('window.supahelp.getConnections()');
+    assert.ok(
+      !remaining.value.connections.some((item) => item.id === restApi.id),
     );
     const gmailTile = 'document.querySelector(\'[data-tool="gmail"]\')';
     await waitFor(() => evaluate(`!!${gmailTile}`));

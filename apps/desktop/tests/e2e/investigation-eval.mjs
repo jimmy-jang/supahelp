@@ -1,10 +1,11 @@
 // Opt-in real-model check of the refund fixture; not part of `npm test`.
 // API keys only, never a subscription: the guard is set before any app code
-// loads, so every import below is dynamic. Bounded usage: one Auto run per
+// loads, so every import below is dynamic. Bounded usage: one scenario per
 // adapter whose key is set. Never approves, so nothing is written to Stripe.
 //   SUPAHELP_EVAL_ANTHROPIC_KEY=… SUPAHELP_EVAL_OPENAI_KEY=… \
 //     node tests/e2e/investigation-eval.mjs
 // Optional: SUPAHELP_EVAL_ANTHROPIC_MODEL, SUPAHELP_EVAL_OPENAI_MODEL.
+// Set SUPAHELP_EVAL_SCENARIO=sumo to exercise ordinary chat with synthetic logs.
 process.env.SUPAHELP_DISABLE_SUBSCRIPTIONS = '1';
 
 const adapters = [
@@ -83,6 +84,16 @@ for (const { provider, key, model } of adapters) {
   try {
     if (!selection.model) throw Error(`No ${provider} model is available.`);
     h = await refundHarness({ claude, codex, selection, credentials });
+    if (process.env.SUPAHELP_EVAL_SCENARIO === 'sumo') {
+      const { evaluateLogs } =
+        await import('../support/investigation-logs.mjs');
+      const evaluation = await evaluateLogs(h, selection);
+      console.log(
+        JSON.stringify({ adapter: provider, scenario: 'sumo', ...evaluation }),
+      );
+      if (!evaluation.passed) failed = true;
+      continue;
+    }
     await h.run(RUN_LIMIT);
     const chat = h.chats.snapshot().chats.find((c) => c.id === h.chatId());
     const decision = h.read().handoff?.decision;

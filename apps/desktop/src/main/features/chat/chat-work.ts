@@ -11,6 +11,7 @@ import type {
 import type { AgentTools } from '../../integrations/connector-agent.ts';
 import { ConnectionActionError } from '../connections/actions.ts';
 import { DraftTargetError } from '../../integrations/connection-api.ts';
+import { assessmentFor, outcomes } from './assessment.ts';
 import { guideFor, guideText, SCENARIO_GUIDES } from './investigation.ts';
 
 const ticket = {
@@ -37,6 +38,7 @@ const RUN_TOOLS = new Set([
   'get_chat_work',
   'start_investigation',
   'update_plan',
+  'finish_investigation',
   'save_connector_draft',
   'propose_decision',
 ]);
@@ -71,6 +73,13 @@ function tool(
 
 export function chatWorkAgent(input: {
   current(): ChatWork;
+  activeIndex?(): number | undefined;
+  review?(
+    plan: Investigation,
+    assessment: NonNullable<Investigation['assessment']>,
+    reads: EvidenceRead[],
+    signal?: AbortSignal,
+  ): Promise<string | undefined>;
   save(work: Partial<ChatWork>): void;
   receipts(): Promise<unknown>;
   destinations?: Map<
@@ -139,6 +148,17 @@ export function chatWorkAgent(input: {
           minItems: 1,
           maxItems: 12,
         },
+      },
+    ),
+    tool(
+      'finish_investigation',
+      'Check the findings before answering or proposing a decision. Include an alternative tested, unique evidence IDs from this turn, and remaining blockers or exhausted leads (empty string if none). Use resolved only after reading back the original outcome. This does not close a case.',
+      {
+        outcome: { type: 'string', enum: [...outcomes] },
+        finding: { ...text, maxLength: 500 },
+        alternative: { ...text, maxLength: 300 },
+        evidence: { type: 'array', items: text, maxItems: 10 },
+        remaining: { type: 'string', maxLength: 300 },
       },
     ),
     tool(
@@ -301,6 +321,15 @@ export function chatWorkAgent(input: {
                 status: 'pending',
               }))
             : [];
+          if (
+            work.investigation &&
+            input.activeIndex &&
+            work.investigation.replyIndex === input.activeIndex()
+          )
+            return result({
+              investigation: work.investigation,
+              message: 'Continue the current investigation with update_plan.',
+            });
           input.save({ investigation: { requestType, goal, steps } });
           return result({
             guide: id && entry ? guideText(id) : null,
@@ -309,8 +338,54 @@ export function chatWorkAgent(input: {
               "Call search_saved_work with the problem summary. A matching published Playbook's steps take priority over this checklist.",
           });
         }
+        if (name === 'finish_investigation') {
+          const plan = work.investigation;
+          if (
+            !plan ||
+            (input.activeIndex && plan.replyIndex !== input.activeIndex())
+          )
+            return result(
+              { error: 'Call start_investigation for this request first.' },
+              true,
+            );
+          const reads = work.reads ?? [];
+          const assessment = assessmentFor(
+            args,
+            plan,
+            reads,
+            !!(
+              (work.connectorDraft &&
+                work.connectorDraft.replyIndex === plan.replyIndex) ||
+              (work.customerReply &&
+                work.customerReply.replyIndex === plan.replyIndex)
+            ),
+          );
+          if (typeof assessment === 'string')
+            return result({ error: assessment }, true);
+          if (input.review) {
+            const issue = await input.review(
+              plan,
+              assessment,
+              reads.filter((r) => assessment.evidence.includes(r.id)),
+              signal,
+            );
+            signal?.throwIfAborted();
+            if (issue) return result({ error: issue }, true);
+            if (input.current().investigation !== plan)
+              return result(
+                { error: 'Evidence changed. Recheck the plan.' },
+                true,
+              );
+          }
+          input.save({ investigation: { ...plan, assessment } });
+          return result({ saved: true, outcome: assessment.outcome });
+        }
         if (name === 'update_plan') {
-          if (!work.investigation)
+          if (
+            !work.investigation ||
+            (input.activeIndex &&
+              work.investigation.replyIndex !== input.activeIndex())
+          )
             return result({ error: 'Call start_investigation first.' }, true);
           const items = Array.isArray(args.steps) ? args.steps : [];
           const steps = items.map((value): InvestigationStep | undefined => {
@@ -348,6 +423,9 @@ export function chatWorkAgent(input: {
           input.save({
             investigation: {
               ...work.investigation,
+              ...(work.investigation.assessment
+                ? { assessment: undefined }
+                : {}),
               steps: steps as InvestigationStep[],
             },
           });
@@ -463,6 +541,19 @@ export function chatWorkAgent(input: {
           return result({ saved: true });
         }
         if (name === 'propose_decision') {
+          if (
+            input.activeIndex &&
+            work.investigation &&
+            work.investigation.replyIndex === input.activeIndex() &&
+            !work.investigation.assessment
+          )
+            return result(
+              {
+                error:
+                  'Call finish_investigation before proposing the decision.',
+              },
+              true,
+            );
           const reads = work.reads ?? [];
           const evidence: unknown[] = [];
           for (const id of Array.isArray(args.evidence) ? args.evidence : []) {

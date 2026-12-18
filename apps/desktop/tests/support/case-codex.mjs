@@ -266,6 +266,23 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     }
     if (chat)
       try {
+        await chatCall('update_plan', {
+          steps: [
+            { text: 'Read the ticket', status: 'done' },
+            {
+              text: 'Check charges in Stripe',
+              status: 'skipped',
+              note: 'Stripe is not connected.',
+            },
+          ],
+        });
+        await chatCall('finish_investigation', {
+          outcome: 'blocked',
+          finding: 'Double charge reported',
+          alternative: 'Duplicate charge not verified',
+          remaining: 'Stripe is not connected',
+          evidence: evidenceId ? [evidenceId] : [],
+        });
         await chatCall('propose_decision', {
           requestType: 'billing',
           conclusion: 'The customer reports a double charge for one order',

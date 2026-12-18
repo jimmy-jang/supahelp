@@ -2,14 +2,14 @@ import type { RequestType } from '../../../contracts/auto-run.ts';
 
 export const INVESTIGATION_METHOD =
   'Investigation method. ' +
-  'Use this method only when a case or ticket is in context and the user asks why something happened, how to fix it, for a refund, or for a change to an external record. Answer anything else directly, including case edits, lookups and drafts, with the tools described above. When the method applies, call start_investigation first with the request type and what done means. ' +
+  'Investigate reports of failures, requests to diagnose, fix, refund or change an external record even in ordinary chat without a ticket or case. Keep simple lookups, drafts, explanations and case edits direct. When the method applies, call start_investigation first with the request type and what done means. ' +
   'Call update_plan as each step starts and as it finishes. ' +
   'Read with the available tools before you conclude anything. ' +
-  'Name the hypotheses, and mark each one Confirmed or Ruled out, citing the evidence ID that a read returned. ' +
-  'Find the root cause, not only the symptom. ' +
-  'Do not stop until every step of the checklist start_investigation returned is done, or skipped with "couldn\'t check: <reason>". ' +
+  'Track plausible causes and open leads in the plan. Record concise observations as Supported, Confirmed, Ruled out or Unverified with returned evidence IDs. Never reveal private reasoning. Follow new leads until an observation distinguishes competing causes. An error message alone may only be a symptom. ' +
+  'Find the root cause. For Sumo Logic runLogSearch and other logs use the discovered schema, customer scope and bounded incident window. Translate customer language into alternative technical keywords, endpoints, job and service names. On zero matches try a materially different query using verified internal IDs or adjust the time window and timezone. Narrow noisy results. Follow trace, request and job IDs across services. Compare a known success, relevant deploys, incidents and saved work. Test alternatives against the evidence. Never infer absence from an inaccessible source. Stop repeating unproductive searches. ' +
+  'Adapt the checklist as evidence changes. Do not stop until each relevant step is done, or skipped with "couldn\'t check: <reason>". ' +
   'If the recommended option needs a write, prepare it with save_connector_draft and never execute it. Customer replies use save_zendesk_reply. ' +
-  'Then call propose_decision with two to four options, exactly one of them recommended. ' +
+  'Before concluding call finish_investigation with a concise finding, the alternative tested, supporting evidence IDs and remaining limitations. Respect any rejection and follow the missing lead. Use blocked for missing access and inconclusive when useful leads are exhausted. An approved receipt proves only the operation. Read the resulting state against the original goal before claiming resolved. Never repeat a write. Then for Auto runs or a genuine choice call propose_decision with two to four options, exactly one of them recommended. ' +
   'When a person picks an option, carry it out: prepare its writes as drafts and end at the approval cards, or say what is missing. ' +
   'In an Auto run (the request says so), never ask questions: put what you could not answer in notChecked. ' +
   'End with a summary of what was done, what was verified, what is still open, and who acts next.';
@@ -43,7 +43,8 @@ export const SCENARIO_GUIDES: Partial<Record<GuideId, Guide>> = {
       },
       {
         fact: 'Why it happened: errors, retries or deploys around the charge times',
-        sources: 'Sentry, New Relic or Datadog; ticket and Slack history',
+        sources:
+          'Sumo Logic, Sentry, New Relic or Datadog; ticket and Slack history',
       },
       {
         fact: 'Already handled: refunds and disputes on those charges',
@@ -68,7 +69,7 @@ export const SCENARIO_GUIDES: Partial<Record<GuideId, Guide>> = {
       },
       {
         fact: 'Errors around the reported time',
-        sources: 'Sentry, New Relic or Datadog',
+        sources: 'Sumo Logic, Sentry, New Relic or Datadog',
       },
       {
         fact: 'Recent deploys or incidents',

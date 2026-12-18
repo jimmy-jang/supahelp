@@ -118,12 +118,34 @@ export type InvestigationStep = {
   status: 'pending' | 'active' | 'done' | 'skipped';
   note?: string;
 };
+export type Assessment = {
+  outcome:
+    | 'diagnosed'
+    | 'resolved'
+    | 'ready-for-approval'
+    | 'blocked'
+    | 'inconclusive';
+  finding: string;
+  alternative: string;
+  evidence: string[];
+  remaining: string;
+};
 export type Investigation = ReplyAnchor & {
   requestType: RequestType;
   goal: string;
   steps: InvestigationStep[];
+  assessment?: Assessment;
+  verification?: number;
+  attempts?: {
+    connector: string;
+    tool: string;
+    result: 'empty' | 'read' | 'failed';
+    evidenceId?: string;
+  }[];
 };
 export type EvidenceRead = {
+  replyIndex?: number;
+  empty?: boolean;
   id: string;
   connector: string;
   tool: string;
