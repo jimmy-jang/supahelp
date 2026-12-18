@@ -162,10 +162,19 @@ export type Conversation = {
     dismissed?: boolean;
   };
   playbookIds?: string[];
+  publication?: import('@supahelp/contracts/playbooks').PublicationRef & {
+    organizationId: string;
+  };
   playbookFocusId?: string;
   playbookAction?: ReplyAnchor & import('./playbooks.ts').PlaybookChatAction;
   /** Team workspaces: the shared case this local chat works on. */
   teamCaseId?: string;
+  /** Local investigation linkage. The request is reauthorized before a turn. */
+  requestInvestigation?: {
+    id: string;
+    organizationId: string;
+    workspaceId: string;
+  };
   /** Set on the one chat that belongs to this Playbook. */
   playbookId?: string;
   /** Started by Auto run; Home → Chats hides it. Stays set after a person writes. */
@@ -187,6 +196,7 @@ export type Conversation = {
 export type ChatSnapshot = { revision: number; chats: Conversation[] };
 export type SendMessage = {
   clarificationId?: string;
+  supportIntake?: { organizationId: string; workspaceId: string };
   chatId?: string;
   text: string;
   options?: ChatOptions;
@@ -196,6 +206,7 @@ export type Reply<T> = { ok: true; value: T } | { ok: false; error: string };
 
 export type SupahelpApi = import('./sync.ts').SyncApi &
   import('./sync.ts').CollaborationApi &
+  import('./sync.ts').MyWorkApi &
   import('./playbooks.ts').DocumentApi &
   import('./pilot-metrics.ts').PilotMetricsApi &
   import('./auto-run.ts').AutoRunApi &
@@ -337,6 +348,12 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
       icon: string | null;
       context?: ContextStamp;
     }): Promise<Reply<void>>;
+    setSupportWorkspace(input: {
+      organizationId: string;
+      workspaceId: string | null;
+      requestId: string;
+      context?: ContextStamp;
+    }): Promise<Reply<{ workspaceId: string | null }>>;
     renameOrganization(input: {
       organizationId: string;
       name: string;

@@ -163,6 +163,14 @@ export function registerAccountsIpc(
   handle('rename-organization', (input) =>
     service.renameOrganization(object(input) as any),
   );
+  handle('set-support-workspace', (input) => {
+    const v = object(input);
+    return service.setSupportWorkspace({
+      organizationId: string(v.organizationId, 36),
+      workspaceId: v.workspaceId === null ? null : string(v.workspaceId, 36),
+      requestId: string(v.requestId, 36),
+    });
+  });
   handle('delete-organization', (input) => {
     const v = object(input);
     return service.deleteOrganization({

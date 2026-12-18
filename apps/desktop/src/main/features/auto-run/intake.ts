@@ -13,6 +13,11 @@ import {
 import type { CaseOperation, CaseService } from '../cases/service';
 import type { Connections } from '../connections/service';
 import type { ZendeskConnector } from '../zendesk/service';
+import { observeZendeskReplies } from './customer-replies.ts';
+import type {
+  ZendeskReplyObservation,
+  ZendeskReplyWatch,
+} from '@supahelp/contracts/sync';
 import { sourceKey, type AutoRunSettingsStore } from './settings.ts';
 
 const CATCH_UP = 24 * 60 * 60 * 1000;
@@ -103,7 +108,18 @@ type Deps = {
     | 'assertContext'
   >;
   settings: Pick<AutoRunSettingsStore, 'get'>;
-  zendesk: Pick<ZendeskConnector, 'status' | 'snapshot' | 'viewTickets'>;
+  zendesk: Pick<ZendeskConnector, 'status' | 'snapshot' | 'viewTickets'> &
+    Partial<Pick<ZendeskConnector, 'requesterReplies'>>;
+  replyWatch?: {
+    load(
+      site: string,
+      op: CaseOperation,
+    ): Promise<ZendeskReplyWatch | undefined>;
+    record(
+      observation: ZendeskReplyObservation,
+      op: CaseOperation,
+    ): Promise<void>;
+  };
   connections: Pick<
     Connections,
     'status' | 'slackSource' | 'readForIntake' | 'mailTargets' | 'mailPage'
@@ -252,6 +268,7 @@ export class Intake {
       sources.findIndex((source) => sourceKey(source) === loop.from),
       0,
     );
+    const watchedSites = new Set<string>();
     for (const source of [...sources.slice(from), ...sources.slice(0, from)]) {
       const key = sourceKey(source);
       const epoch = this.epochs.get(key);
@@ -266,7 +283,29 @@ export class Intake {
           throw Error('auto-run-source-removed');
       };
       try {
-        await this.read(source, { ...op, guard: watching }, watching);
+        const scoped = { ...op, guard: watching };
+        await this.read(source, scoped, watching);
+        const { replyWatch, zendesk } = this.deps;
+        if (
+          source.kind === 'zendesk-view' &&
+          op.context.context.kind === 'team' &&
+          replyWatch &&
+          zendesk.requesterReplies &&
+          !watchedSites.has(source.site)
+        ) {
+          watchedSites.add(source.site);
+          watching();
+          const watch = await replyWatch.load(source.site, scoped);
+          if (watch)
+            await observeZendeskReplies(
+              source.site,
+              watch,
+              (site, id, after, through) =>
+                zendesk.requesterReplies!(site, id, after, through, op.signal),
+              (observation) => replyWatch.record(observation, scoped),
+              watching,
+            );
+        }
       } catch (error) {
         if (op.signal.aborted) return;
         const { code, status } = (error ?? {}) as {

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   ConnectionAction,
   DraftReview,
+  TeamEffectScope,
   ZendeskDecision,
 } from '../../../contracts/connections';
 import { RejectedConnectionAction } from '../../integrations/connection-oauth.ts';
@@ -30,6 +31,17 @@ export const verifiedWrites: {
     chatId: string,
     receipt: ReturnType<typeof actionReceipt>,
   ) => void;
+} = {};
+
+// Composed in Electron main. Only an explicit approved action can reserve an effect.
+export const teamCaseEffects: {
+  capture?: (chatId: string, caseId?: string) => TeamEffectScope | undefined;
+  begin?: (
+    scope: TeamEffectScope,
+    id: string,
+    signal: AbortSignal,
+  ) => Promise<boolean>;
+  finish?: (scope: TeamEffectScope, id: string) => Promise<void>;
 } = {};
 
 const resultReceipts = new WeakMap<
@@ -148,7 +160,11 @@ export class ConnectionActions {
   async cancelCase(caseId: string) {
     let changed = false;
     for (const action of this.receipts())
-      if (action.source?.caseId === caseId && action.status === 'pending') {
+      if (
+        (action.source?.caseId === caseId ||
+          action.teamEffect?.caseId === caseId) &&
+        action.status === 'pending'
+      ) {
         action.status = 'cancelled';
         action.message =
           'Case authority changed. Review the case before proposing another action.';
@@ -176,6 +192,8 @@ export class ConnectionActions {
         action.scope !== this.context().scope
       )
         throw Error('This reply is no longer awaiting verification.');
+      if (action.teamEffect)
+        await teamCaseEffects.finish?.(action.teamEffect, action.id);
       action.status = 'reviewed';
       action.zendeskReview = decision;
       action.message =
@@ -187,6 +205,8 @@ export class ConnectionActions {
       return;
     }
     if (decision === 'checked' && action?.status === 'unknown') {
+      if (action.teamEffect)
+        await teamCaseEffects.finish?.(action.teamEffect, action.id);
       action.status = 'reviewed';
       action.message = `You confirmed you checked the outcome in ${this.name}.`;
       await this.save();
@@ -278,6 +298,13 @@ export class ConnectionActions {
       }
       throw error;
     };
+    let reserved = false;
+    let preparing = false;
+    let startedProvider = false;
+    const settle = async () => {
+      if (action?.teamEffect)
+        await teamCaseEffects.finish?.(action.teamEffect, action.id);
+    };
     const finish = async () => {
       try {
         if (approval) {
@@ -288,9 +315,19 @@ export class ConnectionActions {
           action!.status = 'running';
           await this.save();
           this.changed();
+          if (action?.teamEffect && teamCaseEffects.begin) {
+            preparing = true;
+            reserved = await teamCaseEffects.begin(
+              action.teamEffect,
+              action.id,
+              controller.signal,
+            );
+            preparing = false;
+          }
         }
         active();
         controller.signal.throwIfAborted();
+        startedProvider = true;
         const result = await execute(args, controller.signal);
         if (action) {
           action.status = result.isError ? 'unknown' : 'returned';
@@ -322,6 +359,15 @@ export class ConnectionActions {
               action.message = `${this.name} returned a result, but the follow-up check did not finish. Check ${this.name} before repeating the action.`;
             }
           }
+          if (reserved && action.status !== 'unknown') {
+            try {
+              await settle();
+            } catch {
+              action.status = 'unknown';
+              action.message =
+                'The provider returned a result, but Supahelp could not close its receipt. Check the outcome before continuing.';
+            }
+          }
           await this.save();
           this.changed();
           // A resolved case's closing note is not a step to carry on from.
@@ -331,6 +377,21 @@ export class ConnectionActions {
         if (action) resultReceipts.set(result, actionReceipt(action));
         return result;
       } catch (error) {
+        if (
+          action &&
+          (!startedProvider ||
+            (reserved && error instanceof RejectedConnectionAction))
+        ) {
+          try {
+            if (preparing || reserved) await settle();
+            if (!startedProvider && action.status === 'running')
+              action.status = 'cancelled';
+          } catch {
+            action.status = 'unknown';
+            action.message =
+              'The shared action receipt is still open. Check the outcome before continuing.';
+          }
+        }
         return await fail(error);
       } finally {
         cleanup();
@@ -385,8 +446,10 @@ export class ConnectionActions {
           throw Error(
             'This action already exists or has an uncertain outcome. Check its receipt before retrying.',
           );
+        const teamEffect = teamCaseEffects.capture?.(chatId, source?.caseId);
         action = {
           id: randomUUID(),
+          ...(teamEffect ? { teamEffect } : {}),
           chatId,
           ...(replyIndex === undefined ? {} : { replyIndex }),
           draftReview: draftReview ?? null,

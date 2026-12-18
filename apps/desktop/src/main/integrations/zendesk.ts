@@ -33,7 +33,8 @@ type Ticket = {
 type Audit = {
   id: number;
   ticket_id?: number;
-  events: { type: string; body?: string; public?: boolean }[];
+  author_id?: number;
+  events: { id?: number; type: string; body?: string; public?: boolean }[];
 };
 
 export class ZendeskAuthorizationError extends Error {
@@ -534,6 +535,108 @@ export class ZendeskRemote {
       throw error;
     }
   }
+  async requesterReplies(
+    id: number,
+    after: string,
+    through: string,
+    signal?: AbortSignal,
+  ) {
+    const lower = Date.parse(after);
+    const upper = Date.parse(through);
+    if (!Number.isFinite(lower) || !Number.isFinite(upper) || lower >= upper)
+      throw Error('Invalid Zendesk reply window.');
+    const path = `/api/v2/tickets/${positiveId(id)}`;
+    const { ticket } = await this.request<{ ticket?: Ticket }>(
+      `${path}.json`,
+      {},
+      signal,
+    );
+    const requester = ticket?.requester_id;
+    if (
+      ticket?.id !== id ||
+      typeof requester !== 'number' ||
+      !Number.isSafeInteger(requester) ||
+      requester < 1
+    )
+      return [];
+    const { user } = await this.request<{ user?: User }>(
+      `/api/v2/users/${requester}.json`,
+      {},
+      signal,
+    );
+    if (user?.id !== requester || user.role !== 'end-user') return [];
+
+    const replies = new Map<string, { eventId: string; at: string }>();
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const query = new URLSearchParams({
+        'page[size]': '100',
+        sort: '-created_at',
+      });
+      if (cursor) query.set('page[after]', cursor);
+      const page = await this.request<{
+        comments?: {
+          id: number;
+          audit_id: number;
+          author_id: number;
+          public: boolean;
+          type: string;
+          created_at: string;
+          metadata?: { flags?: number[] };
+        }[];
+        meta?: { has_more?: boolean; after_cursor?: string };
+      }>(`${path}/comments.json?${query}`, {}, signal);
+      for (const comment of page.comments ?? []) {
+        const occurred = Date.parse(comment.created_at);
+        if (occurred <= lower) return [...replies.values()];
+        if (
+          !Number.isFinite(occurred) ||
+          occurred > upper ||
+          comment.type !== 'Comment' ||
+          comment.public !== true ||
+          comment.author_id !== requester ||
+          !Number.isSafeInteger(comment.id) ||
+          comment.id < 1 ||
+          !Number.isSafeInteger(comment.audit_id) ||
+          comment.audit_id < 1 ||
+          (Array.isArray(comment.metadata?.flags) &&
+            comment.metadata.flags.some((flag) =>
+              [0, 4, 11, 14].includes(flag),
+            ))
+        )
+          continue;
+
+        // A staff member can set the displayed comment author. Check who submitted the audit.
+        const { audit } = await this.request<{ audit?: Audit }>(
+          `${path}/audits/${comment.audit_id}.json`,
+          {},
+          signal,
+        );
+        if (
+          audit?.id !== comment.audit_id ||
+          audit.ticket_id !== id ||
+          audit.author_id !== requester ||
+          !audit.events?.some(
+            (event) =>
+              event.id === comment.id &&
+              event.type === 'Comment' &&
+              event.public === true,
+          )
+        )
+          continue;
+        const eventId = String(comment.id);
+        replies.set(eventId, { eventId, at: new Date(occurred).toISOString() });
+      }
+      if (!page.meta?.has_more) break;
+      cursor = page.meta.after_cursor;
+      if (!cursor || cursor.length > 2048 || cursors.has(cursor))
+        throw Error('Zendesk comment pagination did not advance.');
+      cursors.add(cursor);
+    } while (cursor);
+    return [...replies.values()];
+  }
+
   // True when the requester commented after `since` (ISO). Newest 25 only.
   async customerCommentedSince(
     id: number,

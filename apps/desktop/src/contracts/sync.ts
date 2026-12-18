@@ -1,4 +1,11 @@
 import type {
+  RequestCommand,
+  RequestQueuePage,
+  RequestView,
+  WorkPage,
+  WorkQuery,
+} from '@supahelp/contracts/sync';
+import type {
   CollaborateCase,
   CollaborationSnapshot,
   NotificationPreferences,
@@ -67,6 +74,7 @@ export type CollaborationApi = {
   openCaseLink(input: {
     context: import('./accounts.ts').ContextStamp;
     id: string;
+    target?: import('./accounts.ts').TeamCaseTarget;
   }): Promise<import('./chat.ts').Reply<void>>;
   getCollaboration(input: {
     context: import('./accounts.ts').ContextStamp;
@@ -107,6 +115,7 @@ export type CollaborationApi = {
   resolveCaseLink(input: {
     context: import('./accounts.ts').ContextStamp;
     id: string;
+    pendingId?: string;
   }): Promise<
     import('./chat.ts').Reply<{ workspaceId: string; caseId: string }>
   >;
@@ -124,4 +133,130 @@ export const notificationDefaults: NotificationPreferences = {
   'handed-off': true,
   'playbook-published': true,
   'playbook-updated': true,
+};
+
+export type {
+  RequestCommand,
+  RequestDestination,
+  RequestQueuePage,
+  RequestDraft,
+  RequestView,
+  WorkBucket,
+  WorkPage,
+  WorkQuery,
+  WorkReason,
+  WorkRow,
+} from '@supahelp/contracts/sync';
+export type WorkResult =
+  | { state: 'ready'; page: WorkPage }
+  | { state: 'offline' | 'denied' | 'unavailable' | 'error' };
+export type WorkMutation = {
+  workspaceId: string;
+  caseId: string;
+  securityGeneration: number;
+};
+export type WorkReview = WorkMutation & {
+  reviews: Pick<
+    import('@supahelp/contracts/sync').WorkReason,
+    'kind' | 'subjectId' | 'revision'
+  >[];
+};
+export type WorkFollowUp = WorkMutation & { dueAt: string | null };
+export type RoutingEvidence = {
+  text: string;
+  matchedTerms: string[];
+} & (
+  | { kind: 'directory' | 'precedent' }
+  | {
+      kind: 'publication';
+      ref: import('@supahelp/contracts/playbooks').PublicationRef;
+    }
+);
+export type RouteSuggestion = {
+  destinationId: string;
+  evidence: RoutingEvidence[];
+};
+export type RequestRoutingInput = { caseId: string; evidence: string[] };
+export type RequestRoutingResult = {
+  destinations: import('@supahelp/contracts/sync').RequestDestination[];
+  suggestions: RouteSuggestion[];
+};
+
+export type TransferList = {
+  enabled: boolean;
+  offers: import('@supahelp/contracts/sync').TransferOffer[];
+};
+
+export type MyWorkApi = {
+  listTransfers(
+    context: import('./accounts.ts').ContextStamp,
+    caseId?: string,
+  ): Promise<import('./chat.ts').Reply<TransferList>>;
+  offerTransfer(
+    context: import('./accounts.ts').ContextStamp,
+    draft: import('@supahelp/contracts/sync').TransferDraft,
+  ): Promise<
+    import('./chat.ts').Reply<import('@supahelp/contracts/sync').TransferOffer>
+  >;
+  updateTransfer(
+    context: import('./accounts.ts').ContextStamp,
+    command: import('@supahelp/contracts/sync').TransferCommand,
+  ): Promise<import('./chat.ts').Reply<null>>;
+
+  suggestRequestRoutes(
+    context: import('./accounts.ts').ContextStamp,
+    input: RequestRoutingInput,
+  ): Promise<import('./chat.ts').Reply<RequestRoutingResult>>;
+  requestQueueMetrics(
+    context: import('./accounts.ts').ContextStamp,
+  ): Promise<
+    import('./chat.ts').Reply<
+      import('@supahelp/contracts/sync').RequestQueueMetrics
+    >
+  >;
+
+  openRequestInvestigation(
+    context: import('./accounts.ts').ContextStamp,
+    id: string,
+  ): Promise<import('./chat.ts').Reply<string>>;
+  requestQueue(
+    context: import('./accounts.ts').ContextStamp,
+    after?: string,
+    organizationWide?: boolean,
+  ): Promise<import('./chat.ts').Reply<RequestQueuePage>>;
+  getTeamRequest(
+    context: import('./accounts.ts').ContextStamp,
+    id: string,
+  ): Promise<import('./chat.ts').Reply<RequestView>>;
+  transitionTeamRequest(
+    context: import('./accounts.ts').ContextStamp,
+    id: string,
+    command: RequestCommand,
+  ): Promise<import('./chat.ts').Reply<RequestView | null>>;
+  listRequestDestinations(
+    context: import('./accounts.ts').ContextStamp,
+    requestId?: string,
+  ): Promise<
+    import('./chat.ts').Reply<
+      import('@supahelp/contracts/sync').RequestDestination[]
+    >
+  >;
+  createRequest(
+    context: import('./accounts.ts').ContextStamp,
+    draft: import('@supahelp/contracts/sync').RequestDraft,
+  ): Promise<
+    import('./chat.ts').Reply<import('@supahelp/contracts/sync').RequestView>
+  >;
+  listMyWork(
+    context: import('./accounts.ts').ContextStamp,
+    query: WorkQuery,
+  ): Promise<import('./chat.ts').Reply<WorkResult>>;
+  reviewMyWork(
+    context: import('./accounts.ts').ContextStamp,
+    review: WorkReview,
+  ): Promise<import('./chat.ts').Reply<void>>;
+  followUpMyWork(
+    context: import('./accounts.ts').ContextStamp,
+    followUp: WorkFollowUp,
+  ): Promise<import('./chat.ts').Reply<void>>;
 };

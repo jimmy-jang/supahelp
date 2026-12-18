@@ -610,6 +610,13 @@ export class AccountService {
     this.publish();
     await this.inspectPending();
   }
+  receiveTeamCaseLink(
+    target: string,
+    team: import('../../../contracts/accounts.ts').TeamCaseTarget,
+  ) {
+    this.state.pendingCaseLink = { id: randomUUID(), target, team };
+    this.publish();
+  }
   receiveLocalCaseLink(target: string) {
     this.state.pendingCaseLink = { id: randomUUID(), target, local: true };
     this.publish();
@@ -748,6 +755,30 @@ export class AccountService {
   }
   renameOrganization(input: Parameters<AccountApi['renameOrganization']>[0]) {
     return this.change((api, s) => api.renameOrganization(input, s));
+  }
+  setSupportWorkspace(input: Parameters<AccountApi['setSupportWorkspace']>[0]) {
+    return this.change((api, s) => api.setSupportWorkspace(input, s));
+  }
+  async assertSupportIntake(input: unknown) {
+    const stamp = this.state.context;
+    const target = stamp.context;
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      target.kind !== 'team' ||
+      !('organizationId' in input) ||
+      !('workspaceId' in input) ||
+      input.organizationId !== target.organizationId ||
+      input.workspaceId !== target.workspaceId
+    )
+      throw Error('support-intake-unavailable');
+    this.assertCurrentContext(stamp);
+    try {
+      await this.readyApi().checkSupportIntake(target, this.requests.signal);
+    } catch {
+      throw Error('support-intake-unavailable');
+    }
+    this.assertCurrentContext(stamp);
   }
   deleteOrganization(input: Parameters<AccountApi['deleteOrganization']>[0]) {
     return this.change((api, s) => api.deleteOrganization(input, s));

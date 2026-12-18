@@ -671,3 +671,55 @@ test('an account can use its own connections and approvals in Team', async () =>
   assert.equal(await service.canUse('catalog:github-issues'), false);
   assert.deepEqual((await scoped('github-issues')).actions, []);
 });
+
+test('support chat intake checks current writer access and rejects an organization switch during the check', async (t) => {
+  const f = fixture();
+  t.after(() => f.service.close());
+  const view = await f.api.view();
+  const otherTeam = {
+    kind: 'team',
+    organizationId: randomUUID(),
+    workspaceId: randomUUID(),
+  };
+  view.organizations.push({
+    ...view.organizations[0],
+    id: otherTeam.organizationId,
+    name: 'Other organization',
+  });
+  view.workspaces.push({
+    ...view.workspaces[0],
+    id: otherTeam.workspaceId,
+    organizationId: otherTeam.organizationId,
+  });
+  f.value = view;
+  await f.service.refresh();
+  const { organizationId, workspaceId } = f;
+  const target = { organizationId, workspaceId };
+  let calls = 0;
+  f.api.checkSupportIntake = async (checked) => {
+    calls++;
+    assert.deepEqual(checked, { kind: 'team', ...target });
+  };
+  await assert.rejects(
+    f.service.assertSupportIntake({ ...target, workspaceId: randomUUID() }),
+    /support-intake-unavailable/,
+  );
+  assert.equal(calls, 0);
+  await f.service.assertSupportIntake(target);
+  assert.equal(calls, 1);
+  f.api.checkSupportIntake = async () => {
+    throw Error('revoked');
+  };
+  await assert.rejects(
+    f.service.assertSupportIntake(target),
+    /support-intake-unavailable/,
+  );
+
+  const pending = Promise.withResolvers();
+  f.api.checkSupportIntake = () => pending.promise;
+  const opening = f.service.assertSupportIntake(target);
+  await f.service.select(otherTeam);
+  pending.resolve();
+  await assert.rejects(opening, /case-context/);
+  assert.deepEqual(f.service.snapshot().context.context, otherTeam);
+});

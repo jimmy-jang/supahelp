@@ -22,7 +22,8 @@
       "types": "./src/playbooks.d.ts"
     },
     "./sync": {
-      "types": "./src/sync.d.ts"
+      "types": "./src/sync.d.ts",
+      "default": "./src/sync.js"
     },
     "./onboarding": {
       "types": "./src/onboarding.d.ts",

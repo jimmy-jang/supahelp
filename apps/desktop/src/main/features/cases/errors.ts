@@ -27,6 +27,13 @@ const messages: Record<string, string> = {
     'This resolution already has a Zendesk note or an uncertain outcome. Check its receipt before continuing.',
   'chat-has-case':
     'This chat already has a case. Start a new chat to attach another.',
+  'publication-unavailable':
+    'Published Playbooks are unavailable in this workspace.',
+  'publication-review-required':
+    'Remove private details, links and images before sharing.',
+  'publication-changed':
+    'The publication or investigation changed. Refresh and try again.',
+  'not-found': 'This record is unavailable or has been withdrawn.',
   'unknown-playbook': 'This Playbook is unavailable in the current workspace.',
   'playbook-export-failed':
     'The Playbook could not be exported. Choose a writable folder and try again.',
@@ -50,6 +57,10 @@ const messages: Record<string, string> = {
   'note-unavailable':
     'Connect Zendesk with write access and continue this resolved case in a chat with a linked ticket.',
   'case-changed': CHANGED_SINCE,
+  'customer-reply-unreviewed':
+    'Review the new customer reply in My Work before changing the case resolution.',
+  'requests-outstanding':
+    'Complete or cancel open team requests before resolving this case.',
   'already-undone': 'Already undone.',
   'case-context': 'The account or workspace changed. Try again.',
   'case-store-not-ready': 'Cases are opening. Try again in a moment.',

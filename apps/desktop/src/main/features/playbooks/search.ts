@@ -1,3 +1,4 @@
+import type { PublishedPlaybook } from '@supahelp/contracts/playbooks';
 import type { DocumentMatch } from '../../../contracts/playbooks';
 
 const stop = new Set(
@@ -57,4 +58,32 @@ export function rankDocuments(
     )
     .slice(0, 5)
     .map(({ score: _score, ...d }) => d);
+}
+
+export function mergePublicationMatches(
+  query: string,
+  local: DocumentMatch[],
+  published: PublishedPlaybook[],
+): DocumentMatch[] {
+  const ranked = rankDocuments(
+    query,
+    published.map(
+      ({ ref, title, text, publishedAt, maintainedBy, audience }) => ({
+        id: ref.id,
+        title,
+        excerpt: text,
+        updatedAt: publishedAt,
+        publication: { ref, maintainedBy, audience },
+      }),
+    ),
+  );
+  const duplicated = new Set(
+    published
+      .filter(({ ref }) => ranked.some((match) => match.id === ref.id))
+      .map(({ localPlaybookId }) => localPlaybookId),
+  );
+  return [...ranked, ...local.filter(({ id }) => !duplicated.has(id))].slice(
+    0,
+    5,
+  );
 }

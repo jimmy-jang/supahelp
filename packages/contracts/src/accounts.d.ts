@@ -23,6 +23,7 @@ export type OrganizationView = {
   source: 'none' | 'pilot' | 'trial' | 'paid';
   expiresAt: string | null;
   trialWillRenew?: boolean;
+  supportWorkspaceId?: string;
 };
 
 export type BillingView = {
@@ -92,7 +93,11 @@ export type PendingInvitation = InvitationOffer & { id: string; token: string };
 export type FeatureFlagKey =
   | 'release.playbook-templates'
   | 'release.auto-run'
-  | 'release.auto-run-team';
+  | 'release.auto-run-team'
+  | 'release.team-requests'
+  | 'release.published-playbooks'
+  | 'release.request-routing'
+  | 'release.ownership-transfer';
 export type FeatureFlagDecisions = Partial<Record<FeatureFlagKey, boolean>>;
 
 export type IndividualBillingView = {

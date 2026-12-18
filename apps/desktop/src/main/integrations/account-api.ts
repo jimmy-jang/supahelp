@@ -27,6 +27,21 @@ export class AccountApiError extends Error {
       forbidden: 'You do not have permission for this change.',
       capacity: 'This organization needs an available seat.',
       'invalid-input': 'Check the details and try again.',
+      'request-audience-changed':
+        'The receiving team changed. Review the new audience.',
+      'transfer-changed': 'This ownership offer changed. Refresh the case.',
+      'transfer-pending': 'This case already has a pending ownership offer.',
+      'case-effect-unsettled':
+        'A customer action is still running or needs its outcome checked.',
+      'request-changed': 'This request changed. Refresh before continuing.',
+      'request-workspace-busy':
+        'Redirect or cancel open team requests before archiving the workspace.',
+      'customer-reply-unreviewed':
+        'Review the new customer reply in My Work before changing the case resolution.',
+      'requests-outstanding':
+        'Complete or cancel open team requests before resolving this case.',
+      'request-review-required': 'Review the masked request before sending.',
+      'owner-changed': 'The case owner changed. Review the request again.',
       'access-inactive': 'Active organization access and a seat are required.',
       'invalid-invitation':
         'This invitation does not match the signed-in account, or it has expired. Ask your workspace admin to check it.',
@@ -274,6 +289,9 @@ export class AccountApi {
                       })(),
               }),
           ownerId: accountId(o.ownerId),
+          ...(o.supportWorkspaceId === undefined
+            ? {}
+            : { supportWorkspaceId: accountId(o.supportWorkspaceId) }),
           access: choice(o.access, [
             'setup',
             'active',
@@ -630,6 +648,40 @@ export class AccountApi {
       organizationId: accountId(v.organizationId),
       name: String(v.name),
     };
+  }
+  async setSupportWorkspace(
+    input: {
+      organizationId: string;
+      workspaceId: string | null;
+      requestId: string;
+    },
+    signal: AbortSignal,
+  ) {
+    const v = await this.call(
+      `/v1/organizations/${accountId(input.organizationId)}/support-workspace`,
+      'PUT',
+      {
+        workspaceId:
+          input.workspaceId === null ? null : accountId(input.workspaceId),
+        requestId: accountId(input.requestId),
+      },
+      signal,
+    );
+    return {
+      workspaceId: v.workspaceId === null ? null : accountId(v.workspaceId),
+    };
+  }
+  async checkSupportIntake(
+    target: { organizationId: string; workspaceId: string },
+    signal: AbortSignal,
+  ) {
+    const v = await this.call(
+      `/v1/organizations/${accountId(target.organizationId)}/workspaces/${accountId(target.workspaceId)}/intake-access`,
+      'GET',
+      undefined,
+      signal,
+    );
+    if (v.allowed !== true) throw bad();
   }
   async exportMetadata(organizationId: string, signal: AbortSignal) {
     // shortcut: JSON exports buffer up to 64 MiB; stream before supporting larger exports.

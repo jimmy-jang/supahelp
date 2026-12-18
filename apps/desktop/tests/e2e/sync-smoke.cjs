@@ -1,7 +1,7 @@
 process.env.SUPAHELP_DISABLE_SUBSCRIPTIONS = '1';
 const assert = require('node:assert/strict');
-const { app, nativeImage } = require('electron');
-const { fork } = require('node:child_process');
+const { app, nativeImage, nativeTheme } = require('electron');
+const { fork, spawn } = require('node:child_process');
 const { mkdtempSync, rmSync, readFileSync, readdirSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
@@ -13,10 +13,13 @@ app.on('window-all-closed', () => {});
 let cloud, running;
 const waiting = new Map();
 let serial = 0;
-const timer = setTimeout(() => {
-  console.error('Sync native smoke timed out');
-  app.exit(1);
-}, 120000);
+const timer = setTimeout(
+  () => {
+    console.error('Sync native smoke timed out');
+    app.exit(1);
+  },
+  process.platform === 'win32' ? 200000 : 120000,
+);
 const command = (command) =>
   new Promise((resolve, reject) => {
     const id = ++serial;
@@ -26,7 +29,11 @@ const command = (command) =>
 app.whenReady().then(async () => {
   try {
     cloud = fork(
-      resolve(root, '../../../supahelp-api/services/api/tests/sync-cloud.mjs'),
+      process.env.SUPAHELP_TEST_SYNC_CLOUD ??
+        resolve(
+          root,
+          '../../../supahelp-api/services/api/tests/sync-cloud.mjs',
+        ),
       {
         execPath: 'node',
         env: process.env,
@@ -47,18 +54,23 @@ app.whenReady().then(async () => {
     });
     const packaged = join(
       process.env.SUPAHELP_TEST_PACKAGE_DIR ?? join(root, 'out'),
-      `Supahelp-${process.platform}-${process.arch}/Supahelp.app/Contents/Resources/app.asar`,
+      `Supahelp-${process.platform}-${process.arch}`,
+      process.platform === 'darwin'
+        ? 'Supahelp.app/Contents/Resources'
+        : 'resources',
+      'app.asar',
     );
-    const boot = async (token) => {
+    const boot = async (token, initialWorkspace = config.workspaceId) => {
       console.log(`Opening independent ${token} profile`);
       running = await require(join(tmpdir(), 'supahelp-sync-e2e/app.cjs')).boot(
         join(directory, token),
         packaged,
         config.origin,
         token,
-        config.workspaceId,
+        initialWorkspace,
         config.organizationId,
-        join(root, 'tests/support/case-codex.mjs'),
+        process.env.SUPAHELP_TEST_CODEX_EXECUTABLE ??
+          join(root, 'tests/support/case-codex.mjs'),
       );
       return running;
     };
@@ -86,29 +98,104 @@ app.whenReady().then(async () => {
     );
     assert(
       await evaluate(
-        `document.querySelector('main h1')?.textContent.startsWith('Good ')`,
+        `document.querySelector('main h1')?.textContent === 'My Work'`,
       ),
     );
     assert(
       await evaluate(`!document.body.textContent.includes('Shared workspace')`),
     );
-    const click = (label) =>
-      evaluate(
-        `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(label)}).click()`,
-      );
+    const click = async (label) => {
+      const button = `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled)`;
+      await waitFor(`!!(${button})`);
+      await evaluate(`(${button}).click()`);
+    };
     const waitFor = async (expression) => {
       for (let attempt = 0; attempt < 200; attempt++) {
         if (await evaluate(expression)) return;
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
-      assert.fail(`Timed out: ${expression}`);
+      assert.fail(
+        `Timed out: ${expression}\n${await evaluate('document.body.innerText')}`,
+      );
     };
     const teamHome = `document.querySelector('main h1')?.textContent.startsWith('Good ') && document.body.textContent.includes('New personal chat')`;
     const composer = `!!document.querySelector('main textarea[placeholder="Ask anything, or paste a ticket link…"]')`;
+    await click('New chat');
+    await waitFor(
+      `!!document.querySelector('dialog[open]')?.textContent.includes('Choose a workspace')`,
+    );
+    assert.equal((await context()).context.workspaceId, config.workspaceId);
+    await evaluate(
+      "document.querySelector('dialog').dispatchEvent(new Event('cancel', { cancelable: true }))",
+    );
+    await invoke('setSupportWorkspace', {
+      organizationId: config.organizationId,
+      workspaceId: config.secondWorkspaceId,
+      requestId: randomUUID(),
+      context: stamp,
+    });
+    await click('New chat');
+    await waitFor(
+      `document.body.textContent.includes('New chat in Investigations')`,
+    );
+    stamp = await context();
+    assert.equal(stamp.context.workspaceId, config.secondWorkspaceId);
+    await invoke('selectWorkspace', {
+      kind: 'team',
+      organizationId: config.organizationId,
+      workspaceId: config.workspaceId,
+    });
+    stamp = await context();
     // Personal chat works inside a team workspace.
+    await click('New personal chat');
     await waitFor(teamHome);
     await waitFor(composer);
     assert.equal((await context()).context.kind, 'team');
+    await waitFor(
+      `[...document.querySelectorAll('aside button')].some(b => b.textContent.trim() === 'Session troubleshooting')`,
+    );
+    await click('Session troubleshooting');
+    await waitFor(
+      `[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Organization publication')`,
+    );
+    await click('Organization publication');
+    await waitFor(
+      `!!document.querySelector('dialog[open] input[type=checkbox]')`,
+    );
+    assert.equal(
+      await evaluate(
+        `[...document.querySelectorAll('dialog[open] button')].find(b => b.textContent === 'Publish to organization').disabled`,
+      ),
+      true,
+      'organization publication requires review',
+    );
+    running.window.setContentSize(960, 640);
+    for (const theme of ['light', 'dark']) {
+      nativeTheme.themeSource = theme;
+      assert.equal(
+        await evaluate(`(() => {
+        const dialog = document.querySelector('dialog[open]');
+        const bounds = dialog.getBoundingClientRect();
+        const visibleFocus = dialog.contains(document.activeElement);
+        return bounds.left >= 0 && bounds.right <= innerWidth &&
+          bounds.top >= 0 && bounds.bottom <= innerHeight && visibleFocus;
+      })()`),
+        true,
+        `publication review fits at 960×640 in ${theme} mode`,
+      );
+    }
+    nativeTheme.themeSource = 'system';
+    running.window.setContentSize(1400, 950);
+    await evaluate(
+      `document.querySelector('dialog[open] input[type=checkbox]').click()`,
+    );
+    await click('Publish to organization');
+    await waitFor(
+      `document.querySelector('dialog[open]').innerText.includes('Version 1 · Organization')`,
+    );
+    await evaluate(
+      `[...document.querySelectorAll('dialog[open] button')].find(b => b.textContent === 'Close').click()`,
+    );
     await click('Settings');
     await waitFor(
       `[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Workspace')`,
@@ -118,6 +205,7 @@ app.whenReady().then(async () => {
       `document.querySelector('[data-settings-scroll] h1')?.textContent === 'Workspace'`,
     );
     await click('Open');
+    await click('New personal chat');
     await waitFor(teamHome);
     stamp = await context();
     await evaluate(
@@ -158,6 +246,187 @@ app.whenReady().then(async () => {
       if (!id) await new Promise((resolve) => setTimeout(resolve, 25));
     }
     assert(id, 'the Cases page creates a shared case');
+    const personalTitle = 'Personal case with the same ID';
+    running.cases.store.initialize();
+    running.cases.store.insertCase({
+      id,
+      workspaceId: 'personal',
+      title: personalTitle,
+      ownerId: 'local',
+      ticket: '',
+      chatId: randomUUID(),
+      at: new Date().toISOString(),
+    });
+    await invoke('syncNow', stamp);
+    await invoke('setNotificationPreferences', {
+      context: stamp,
+      preferences: { question: false, 'handed-off': false },
+    });
+    await command({ kind: 'return-answer', caseId: id });
+    const returnedAnswer = `[...document.querySelectorAll('section[aria-label="My Work"] li')].find(row => row.textContent.includes('Answer ready to review'))?.querySelector('button')`;
+    await evaluate(
+      `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b => b.textContent.startsWith('My Work')).click()`,
+    );
+    await waitFor(`!!(${returnedAnswer})`);
+    await click('Session troubleshooting');
+    await click('Edit');
+    const markdown = `document.querySelector('textarea[aria-label="Playbook Markdown"]')`;
+    await waitFor(`!!${markdown}`);
+    await evaluate(`(() => {
+      const editor = ${markdown};
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, 'Unsaved My Work draft');
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await evaluate(`(${returnedAnswer}).click()`);
+    await click('Keep editing');
+    assert.equal(await evaluate(`${markdown}.value`), 'Unsaved My Work draft');
+    await evaluate(`(${returnedAnswer}).click()`);
+    await click('Discard changes');
+    await waitFor(`document.body.textContent.includes('Back to My Work')`);
+    await invoke('selectWorkspace', {
+      kind: 'team',
+      organizationId: config.organizationId,
+      workspaceId: config.secondWorkspaceId,
+    });
+    await waitFor(
+      `document.querySelector('main h1')?.textContent === 'My Work'`,
+    );
+    stamp = await context();
+    assert.equal(stamp.context.workspaceId, config.secondWorkspaceId);
+    await evaluate(
+      `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b => b.textContent.startsWith('My Work')).click()`,
+    );
+    await waitFor(
+      `document.querySelector('section[aria-label="My Work"] li')?.textContent.includes('Answer ready to review')`,
+    );
+    running.window.setContentSize(960, 640);
+    for (const theme of ['light', 'dark']) {
+      nativeTheme.themeSource = theme;
+      await waitFor(`matchMedia('(prefers-color-scheme: ${theme})').matches`);
+      assert(
+        await evaluate(`(() => {
+        const queue = document.querySelector('section[aria-label="My Work"]');
+        return queue.clientWidth > 0 && queue.scrollWidth <= queue.clientWidth;
+      })()`),
+        `My Work fits at 960×640 in ${theme} mode`,
+      );
+    }
+    nativeTheme.themeSource = 'system';
+    running.window.setContentSize(1400, 950);
+    const invalid = await evaluate(
+      `window.supahelp.openCaseLink(${JSON.stringify({
+        context: stamp,
+        id,
+        target: {
+          organizationId: config.organizationId,
+          workspaceId: randomUUID(),
+        },
+      })})`,
+    );
+    assert.equal(
+      invalid.ok,
+      false,
+      'My Work cannot open an unexpected workspace',
+    );
+    const delayed = running.delayCaseLookup(id);
+    const opening = evaluate(
+      `window.supahelp.openCaseLink(${JSON.stringify({
+        context: stamp,
+        id,
+        target: {
+          organizationId: config.organizationId,
+          workspaceId: config.workspaceId,
+        },
+      })})`,
+    );
+    await delayed.started;
+    try {
+      await invoke('selectWorkspace', {
+        kind: 'team',
+        organizationId: config.organizationId,
+        workspaceId: config.workspaceId,
+      });
+    } finally {
+      delayed.release();
+    }
+    assert.equal(
+      (await opening).ok,
+      false,
+      'a stale lookup cannot open a case',
+    );
+    assert.equal((await invoke('getAccount')).pendingCaseLink, undefined);
+    await invoke('selectWorkspace', {
+      kind: 'team',
+      organizationId: config.organizationId,
+      workspaceId: config.secondWorkspaceId,
+    });
+    await waitFor(`!!(${returnedAnswer})`);
+    const pressEnter = async (target) => {
+      running.window.focus();
+      running.window.webContents.focus();
+      await evaluate(`(${target}).focus()`);
+      assert.equal(
+        await evaluate(`document.activeElement === (${target})`),
+        true,
+      );
+      running.window.webContents.sendInputEvent({
+        type: 'keyDown',
+        keyCode: 'Enter',
+      });
+      running.window.webContents.sendInputEvent({
+        type: 'char',
+        keyCode: '\r',
+      });
+      running.window.webContents.sendInputEvent({
+        type: 'keyUp',
+        keyCode: 'Enter',
+      });
+    };
+    await pressEnter(returnedAnswer);
+    await waitFor(`document.body.textContent.includes('Back to My Work')`);
+    assert.equal(
+      await evaluate(
+        `document.body.textContent.includes(${JSON.stringify(personalTitle)})`,
+      ),
+      false,
+    );
+    stamp = await context();
+    assert.equal(stamp.context.workspaceId, config.workspaceId);
+    const answerReview = `document.querySelector('button[aria-label^="Mark answer reviewed"]')`;
+    await waitFor(`${answerReview}?.disabled === false`);
+    await pressEnter(
+      `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Back to My Work')`,
+    );
+    await waitFor(`!!(${returnedAnswer})`);
+    await running.close();
+    running = undefined;
+    await boot('owner', config.secondWorkspaceId);
+    await waitFor(`!!(${returnedAnswer})`);
+    await evaluate(`${returnedAnswer}.click()`);
+    await waitFor(`${answerReview}?.disabled === false`);
+    stamp = await context();
+    assert.equal(stamp.context.workspaceId, config.workspaceId);
+    assert.ok(
+      (await invoke('getCases', stamp)).cases.some(
+        (record) => record.id === id,
+      ),
+    );
+    await evaluate(`${answerReview}.click()`);
+    await waitFor(`!${answerReview}`);
+    const workPage = await evaluate(
+      `window.supahelp.listMyWork(${JSON.stringify(stamp)}, { bucket: 'needs-me' })`,
+    );
+    assert.equal(workPage.ok, true);
+    assert.equal(workPage.value.state, 'ready');
+    assert.equal(
+      workPage.value.page.rows.some((row) =>
+        row.reasons.some((reason) => reason.kind === 'returned-answer'),
+      ),
+      false,
+    );
+    console.log(
+      'PASS: a muted returned answer opens across workspaces, survives a restart and clears on review.',
+    );
     const added = await invoke('editCaseEntry', {
       context: stamp,
       caseId: id,
@@ -212,6 +481,267 @@ app.whenReady().then(async () => {
     );
     console.log(
       'PASS: the packaged desktop reverses and reapplies a synced Team addition.',
+    );
+    const requestMenu = `[...document.querySelectorAll('button[title="More"]')].find(button => document.getElementById(button.getAttribute("popovertarget"))?.textContent.includes("Send to another team"))`;
+    await waitFor(`!!(${requestMenu})`);
+    await evaluate(`(${requestMenu}).click()`);
+    await click('Send to another team');
+    await waitFor(
+      `document.querySelector('dialog[open] h2')?.textContent === 'Send to another team'`,
+    );
+    const setRequestField = (selector, value) =>
+      evaluate(`(() => {
+      const field = document.querySelector('dialog[open] ' + ${JSON.stringify(selector)});
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, ${JSON.stringify(value)});
+      field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    })()`);
+    await setRequestField('input[required]', 'Check charge');
+    await setRequestField('textarea', 'Check charge.');
+    await click('Suggest a receiving team');
+    await waitFor(
+      `document.querySelector('dialog[open]')?.innerText.includes('No clear match')`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('dialog[open] select[required]').value`,
+      ),
+      '',
+    );
+    await setRequestField('select[required]', config.secondWorkspaceId);
+    await waitFor(
+      `document.querySelector('dialog[open] select[required]').value === ${JSON.stringify(config.secondWorkspaceId)}`,
+    );
+    await setRequestField('select[required]', '');
+    await setRequestField(
+      'textarea',
+      'Check duplicate charge settlement for synthetic@example.test. https://internal.example.test/case/12',
+    );
+    await click('Suggest a receiving team');
+    await waitFor(
+      `document.querySelector('dialog[open]')?.innerText.includes('Team description · Duplicate charge settlement and invoice payments')`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('dialog[open] select[required]').value`,
+      ),
+      '',
+    );
+    assert.equal((await command('requests')).rows.length, 0);
+    await click('Use suggested team');
+    await click('Review request');
+    await waitFor(
+      `document.querySelector('dialog[open] h2')?.textContent === 'Review request'`,
+    );
+    assert(
+      await evaluate(
+        `document.querySelector('dialog[open]').innerText.includes('[EMAIL]. [LINK]')`,
+      ),
+    );
+    assert(
+      await evaluate(
+        `!document.querySelector('dialog[open]').innerText.includes('synthetic@example.test')`,
+      ),
+    );
+    running.window.setContentSize(960, 640);
+    for (const theme of ['light', 'dark']) {
+      nativeTheme.themeSource = theme;
+      await waitFor(`matchMedia('(prefers-color-scheme: ${theme})').matches`);
+      const reviewLayout = await evaluate(`(() => {
+        const dialog = document.querySelector('dialog[open]');
+        return {
+          fits: dialog.clientWidth > 0 && dialog.scrollWidth <= dialog.clientWidth,
+          focus: dialog.contains(document.activeElement),
+        };
+      })()`);
+      assert.deepEqual(
+        reviewLayout,
+        { fits: true, focus: true },
+        `Request review at 960×640 in ${theme}`,
+      );
+    }
+    await command('drop-request-acknowledgement');
+    await click('Send request');
+    await waitFor(
+      `document.querySelector('dialog[open] [role="alert"]')?.innerText.length > 0`,
+    );
+    assert.equal((await command('requests')).rows.length, 1);
+    await click('Retry same request');
+    await waitFor(
+      `[...document.querySelectorAll('[role="status"]')].some(node => node.textContent === 'Request sent')`,
+    );
+    assert.deepEqual((await command('requests')).rows, [
+      {
+        title: 'Check charge',
+        brief: 'Check duplicate charge settlement for [EMAIL]. [LINK]',
+        evidence: [],
+      },
+    ]);
+    nativeTheme.themeSource = 'system';
+    running.window.setContentSize(1400, 950);
+    console.log(
+      'PASS: packaged request review shows masked text and retries the same delivery.',
+    );
+    await running.close();
+    running = undefined;
+    await command('remove');
+    await boot('person', config.secondWorkspaceId);
+    await waitFor(
+      `[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Team requests 1')`,
+    );
+    await click('Team requests 1');
+    await evaluate(
+      `[...document.querySelectorAll('dialog[open] li button')].find(b => b.textContent.includes('Check charge')).click()`,
+    );
+    await waitFor(
+      `document.querySelector('dialog[open] h2')?.textContent === 'Check charge'`,
+    );
+    assert(
+      await evaluate(
+        `!document.querySelector('dialog[open]').innerText.includes('PACKAGED_PRIVATE_MARKER')`,
+      ),
+    );
+    await click('Claim request');
+    await waitFor(
+      `document.querySelector('dialog[open]')?.innerText.includes('Return outcome')`,
+    );
+    await click('Open investigation');
+    await waitFor(
+      `document.body.textContent.includes('Private team investigation')`,
+    );
+    const chatsBeforeReturn = await invoke('getChats');
+    const investigation = chatsBeforeReturn.chats.find(
+      (chat) => chat.requestInvestigation,
+    );
+    assert.equal(
+      investigation.requestInvestigation.workspaceId,
+      config.secondWorkspaceId,
+    );
+    assert.equal(investigation.messages.length, 0);
+    await click('Attach published Playbook');
+    await waitFor(
+      `document.querySelector('dialog[open]')?.innerText.includes('Session troubleshooting')`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('dialog[open]').innerText.includes('Restricted specialist procedure')`,
+      ),
+      false,
+    );
+    await evaluate(
+      `[...document.querySelectorAll('dialog[open] li button')].find(b => b.textContent.includes('Session troubleshooting')).click()`,
+    );
+    await waitFor(
+      `document.querySelector('dialog[open]')?.innerText.includes('Flush the session cache.')`,
+    );
+    await click('Attach this version');
+    await waitFor(
+      `document.body.textContent.includes('Published Playbook · Version 1')`,
+    );
+    assert.equal(
+      (await command({ kind: 'republish-guide' })).publication.ref.version,
+      2,
+    );
+    const sendInvestigationMessage = async (text) => {
+      const reply = await evaluate(
+        `window.supahelp.sendMessage(${JSON.stringify({ chatId: investigation.id, text })}, ${JSON.stringify(stamp)})`,
+      );
+      assert.equal(reply.ok, true, reply.error);
+    };
+    stamp = await context();
+    await sendInvestigationMessage('read organization guide');
+    await waitFor(
+      `document.body.textContent.includes('Organization version 1: Flush the session cache.')`,
+    );
+    await sendInvestigationMessage('search restricted procedure');
+    await waitFor(
+      `document.body.textContent.includes('Restricted Playbook matches: 0')`,
+    );
+    await click('Back to My Work');
+    await waitFor(
+      `[...document.querySelectorAll('section[aria-label="My Work"] li button')].some(b => b.textContent.includes('Check charge'))`,
+    );
+    await evaluate(
+      `[...document.querySelectorAll('section[aria-label="My Work"] li button')].find(b => b.textContent.includes('Check charge')).click()`,
+    );
+    await waitFor(
+      `document.querySelector('dialog[open]')?.innerText.includes('Return outcome')`,
+    );
+    await click('Return outcome');
+    await setRequestField(
+      'textarea',
+      'The payment settled. Reach out to synthetic@example.test.',
+    );
+    await click('Review message');
+    await waitFor(
+      `document.querySelector('dialog[open]')?.innerText.includes('[EMAIL]')`,
+    );
+    await click('Return outcome');
+    await waitFor(
+      `document.querySelector('dialog[open]')?.innerText.includes('Work request · Returned')`,
+    );
+    await click('Suggest a Playbook improvement');
+    await waitFor(
+      `document.querySelector('dialog[open] select')?.options.length === 2`,
+    );
+    const proposalOption = await evaluate(
+      `document.querySelector('dialog[open] select').options[1].value`,
+    );
+    await setRequestField('select', proposalOption);
+    await setRequestField('textarea', 'Verify that the cache was cleared.');
+    await click('Review suggestion');
+    await click('Send to maintainer');
+    await waitFor(
+      `document.querySelector('dialog[open]')?.innerText.includes('Improvement sent to the Playbook maintainer.')`,
+    );
+    console.log(
+      'PASS: reviewed organization Playbook remains pinned in chat and the restricted procedure is excluded.',
+    );
+    await evaluate(
+      `[...document.querySelectorAll('dialog[open] button')].find(b => b.textContent === 'Close').click()`,
+    );
+    await waitFor(
+      `[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Queue metrics')`,
+    );
+    await click('Queue metrics');
+    await waitFor(
+      `document.querySelector('dialog[open]')?.innerText.includes('1 of 1 initial requests')`,
+    );
+    await waitFor(
+      `document.querySelector('dialog[open]')?.innerText.includes('Average time to return')`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('dialog[open]').innerText.includes('Check charge')`,
+      ),
+      false,
+    );
+    console.log(
+      'PASS: routing suggestions preserve manual selection, wait for review, and report aggregate queue metrics.',
+    );
+    await running.close();
+    running = undefined;
+    await command('rejoin');
+    await boot('owner');
+    await waitFor(
+      `[...document.querySelectorAll('section[aria-label="My Work"] li button')].some(b => b.textContent.includes('Team outcome ready to review'))`,
+    );
+    await evaluate(
+      `[...document.querySelectorAll('section[aria-label="My Work"] li button')].find(b => b.textContent.includes('Team outcome ready to review')).click()`,
+    );
+    await waitFor(
+      `document.querySelector('dialog[open]')?.innerText.includes('The payment settled. Reach out to [EMAIL].')`,
+    );
+    await click('Mark outcome reviewed');
+    await waitFor(
+      `!document.querySelector('dialog[open]') && !document.body.textContent.includes('Team outcome ready to review')`,
+    );
+    await evaluate(
+      `document.querySelector('section[aria-label="My Work"] li button').click()`,
+    );
+    await waitFor(`document.body.textContent.includes('Back to My Work')`);
+    stamp = await context();
+    console.log(
+      'PASS: specialist claims and returns without home access; the owner reviews the outcome in My Work.',
     );
     const statusMenu = `document.querySelector('button[title="Look up status"]')`;
     await waitFor(`!!${statusMenu}`);
@@ -305,15 +835,15 @@ app.whenReady().then(async () => {
       0,
     );
     // The case is resolved, so it is listed under the Resolved filter.
-    await evaluate(
-      `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b=>b.textContent.startsWith('Cases')).click()`,
-    );
+    const caseNavigation = `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b => b.textContent.startsWith('Cases'))`;
+    await waitFor(`!!(${caseNavigation})`);
+    await evaluate(`(${caseNavigation}).click()`);
     const resolved = `[...document.querySelectorAll('aside[aria-label="Filter by status"] button')].find(b => b.textContent.startsWith('Resolved'))`;
     await waitFor(`!!${resolved}`);
     await evaluate(`${resolved}.click()`);
-    await evaluate(
-      `document.querySelector('button[title="Filter cases"]').click()`,
-    );
+    const caseFilter = `document.querySelector('button[title="Filter cases"]')`;
+    await waitFor(`!!${caseFilter}`);
+    await evaluate(`${caseFilter}.click()`);
     await click('All cases');
     const sharedCase = `[...document.querySelectorAll('main section button')].find(b => b.textContent.includes('Untitled case'))`;
     await waitFor(`!!${sharedCase}`);
@@ -330,8 +860,9 @@ app.whenReady().then(async () => {
     );
     assert.equal(await evaluate(`!!${resolveButton('Reopen case')}`), false);
     const books = await invoke('getPlaybooks', { context: stamp });
-    assert.equal(books.playbooks[0].id, book.id);
-    assert.equal(books.playbooks[0].draft, undefined);
+    const syncedBook = books.playbooks.find((item) => item.id === book.id);
+    assert.ok(syncedBook);
+    assert.equal(syncedBook.draft, undefined);
     const shot = await invoke('getPlaybookScreenshot', {
       context: stamp,
       id: book.id,
@@ -380,6 +911,125 @@ app.whenReady().then(async () => {
       `window.supahelp.getPlaybookScreenshot(${JSON.stringify({ context: stamp, id: book.id, screenshotId: staged.id })})`,
     );
     assert.equal(removedImage.ok, false);
+    await evaluate(
+      `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b => b.textContent.startsWith('My Work')).click()`,
+    );
+    await waitFor(
+      `document.querySelector('section[aria-label="My Work"]')?.textContent.includes('Nothing in Needs me.')`,
+    );
+    const replyButton = `[...document.querySelectorAll('section[aria-label="My Work"] li button')].find(b => b.textContent.includes('New customer reply'))`;
+    assert.equal(await evaluate(`!!${replyButton}`), false);
+    // The fixture writes the verified event directly after this queue is open.
+    // Exercise the foreground refresh rather than waiting for the 30s interval.
+    const observed = { kind: 'observe-customer-reply', caseId: id };
+    assert.deepEqual((await command(observed)).case, {
+      request_key: 'zd:example:47',
+      status: 'done',
+    });
+    const refreshStarted = performance.now();
+    await evaluate(`window.dispatchEvent(new Event('focus'))`);
+    await waitFor(`!!${replyButton}`);
+    console.log(
+      `Zendesk fixture reply visible ${Math.round(performance.now() - refreshStarted)} ms after focus refresh.`,
+    );
+    await evaluate(`${replyButton}.click()`);
+    await waitFor(
+      `document.querySelector('dialog[open] h2')?.textContent === 'Review customer reply'`,
+    );
+    await click('Mark reply reviewed');
+    await waitFor(
+      `!document.querySelector('dialog[open]') && !(${replyButton})`,
+    );
+    assert.deepEqual((await command(observed)).case, {
+      request_key: 'zd:example:47',
+      status: 'done',
+    });
+    const observedPage = await evaluate(
+      `window.supahelp.listMyWork(${JSON.stringify(stamp)}, {bucket:'needs-me',requests:true})`,
+    );
+    assert(observedPage.ok);
+    assert(
+      !observedPage.value.page.rows.some((row) =>
+        row.reasons.some((reason) => reason.kind === 'customer-reply'),
+      ),
+    );
+    assert.equal(
+      (await invoke('getCases', stamp)).cases.filter(
+        (record) => record.id === id,
+      ).length,
+      1,
+    );
+    console.log(
+      'PASS: a Zendesk reply on the original resolved case is reviewed once after a replay.',
+    );
+    await evaluate(
+      `[...document.querySelectorAll('nav[aria-label="Workspace"] button')].find(b => b.textContent.startsWith('Cases')).click()`,
+    );
+    await waitFor(
+      `[...document.querySelectorAll('main button')].some(b => b.textContent.trim() === 'Create case')`,
+    );
+    const casesBeforeTransfer = new Set(
+      (await invoke('getCases', stamp)).cases.map(({ id }) => id),
+    );
+    await click('Create case');
+    const transferSection = `document.querySelector('section[aria-label="Ownership transfers"]')`;
+    await waitFor(`!!${transferSection}?.querySelector('select')`);
+    const offeredCase = (await invoke('getCases', stamp)).cases.find(
+      ({ id }) => !casesBeforeTransfer.has(id),
+    );
+    assert.ok(offeredCase);
+    await evaluate(`(() => {
+      const select = ${transferSection}.querySelector('select');
+      select.value = ${JSON.stringify(config.personId)};
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await click('Offer ownership');
+    await waitFor(
+      `${transferSection}?.innerText.includes('Awaiting acceptance')`,
+    );
+    assert.equal(
+      (await invoke('getCases', stamp)).cases.find(
+        ({ id }) => id === offeredCase.id,
+      ).ownerId,
+      stamp.accountId,
+    );
+    await running.close();
+    running = undefined;
+    await boot('person');
+    stamp = await context();
+    await waitFor(
+      `[...document.querySelectorAll('summary')].some(s => s.textContent.includes('Ownership transfers') && s.textContent.includes('pending'))`,
+    );
+    await evaluate(
+      `[...document.querySelectorAll('summary')].find(s => s.textContent.includes('Ownership transfers')).click()`,
+    );
+    await click('Accept ownership');
+    await click('Confirm acceptance');
+    await waitFor(`${transferSection}?.innerText.includes('Accepted')`);
+    await invoke('syncNow', stamp);
+    const newOwner = (await invoke('getCases', stamp)).cases.find(
+      ({ id }) => id === offeredCase.id,
+    );
+    assert.equal(newOwner.ownerId, stamp.accountId);
+    assert.equal(newOwner.workspaceId, config.workspaceId);
+    assert.equal(newOwner.ownerRevision, (offeredCase.ownerRevision ?? 0) + 1);
+    assert.ok(newOwner.contributorIds.includes(offeredCase.ownerId));
+    await running.close();
+    running = undefined;
+    await boot('owner');
+    stamp = await context();
+    const following = await evaluate(
+      `window.supahelp.listMyWork(${JSON.stringify(stamp)}, {bucket:'following',requests:true})`,
+    );
+    assert(
+      following.ok &&
+        following.value.page.rows.some(
+          ({ caseId }) => caseId === offeredCase.id,
+        ),
+    );
+    console.log(
+      'PASS: ownership stays with the sender until acceptance and the former owner follows the case.',
+    );
     await command('expire');
     await invoke('syncNow', stamp);
     await invoke('syncNow', stamp);
@@ -408,12 +1058,26 @@ app.whenReady().then(async () => {
       cloud.disconnect();
       await exited;
     }
-    rmSync(directory, {
+    const removeOptions = {
       recursive: true,
       force: true,
       maxRetries: 10,
       retryDelay: 100,
-    });
+    };
+    if (process.platform === 'win32') {
+      // Chromium keeps the Windows userData directory open until Electron exits.
+      spawn(
+        'node',
+        [
+          '-e',
+          `setTimeout(() => require('node:fs').rmSync(process.argv[1], ${JSON.stringify(removeOptions)}), 1500)`,
+          directory,
+        ],
+        { detached: true, windowsHide: true, stdio: 'ignore' },
+      ).unref();
+    } else {
+      rmSync(directory, removeOptions);
+    }
     app.exit(process.exitCode ?? 0);
   }
 });

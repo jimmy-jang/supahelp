@@ -1,15 +1,19 @@
 import { Icon, type IconName } from '../components/Icon';
 
-export type RailItem = 'home' | 'cases' | 'insights' | 'settings';
+export type RailItem = 'home' | 'my-work' | 'cases' | 'insights' | 'settings';
 
 // 64px nav rail: Home, Cases, Insights, and Settings.
 export function Rail({
   active,
   newCases,
+  showMyWork,
+  needsMe,
   onSelect,
   onSettings,
 }: {
   active: RailItem;
+  showMyWork?: boolean;
+  needsMe?: number;
   // New source cases; undefined when Auto run is not available.
   newCases?: number;
   onSelect: (item: Exclude<RailItem, 'settings'>) => void;
@@ -32,7 +36,7 @@ export function Rail({
       {label}
       {!!badge && (
         <span
-          title={`${badge} new`}
+          title={item === 'my-work' ? `${badge} need you` : `${badge} new`}
           className="absolute top-0.5 right-1.5 h-4 min-w-4 rounded-full bg-ink px-1 text-center text-[10px] leading-4 font-semibold text-on-ink"
         >
           {badge}
@@ -46,6 +50,8 @@ export function Rail({
       className="relative flex w-16 flex-none flex-col items-center gap-1 bg-rail pt-3 pb-3"
     >
       {nav('home', 'home', 'Home', () => onSelect('home'))}
+      {showMyWork &&
+        nav('my-work', 'check', 'My Work', () => onSelect('my-work'), needsMe)}
       {nav('cases', 'inbox', 'Cases', () => onSelect('cases'), newCases)}
       {nav('insights', 'chart', 'Insights', () => onSelect('insights'))}
       {nav('settings', 'gear', 'Settings', onSettings)}

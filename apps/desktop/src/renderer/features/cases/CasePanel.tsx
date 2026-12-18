@@ -1,6 +1,6 @@
 import { localName } from '../accounts/snapshots';
 import { MANUAL_CASE_STATUSES } from '@supahelp/contracts/cases';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { sharedCaseLink } from '../../../contracts/case-links';
 import {
   assignedNew,
@@ -10,6 +10,7 @@ import {
   type CaseRecord,
 } from '../../../contracts/cases';
 import type { PlaybookRecord } from '../../../contracts/playbooks';
+import type { RequestDestination } from '../../../contracts/sync';
 import { Avatar } from '../../components/Avatar';
 import { DocPanel, DocSection } from '../../components/DocPanel';
 import { Icon } from '../../components/Icon';
@@ -35,6 +36,8 @@ import { StatusPill } from './StatusPill';
 import { caseLink, type Case, type Entry, type SectionKey } from './types';
 import type { useCases } from './useCases';
 import { CaseCustomer, CustomerValue } from './CaseCustomer';
+import { OwnershipTransfers } from './OwnershipTransfers';
+import { RequestComposer } from './RequestComposer';
 
 // The case document beside the chat. Approvals are handled in chat.
 export function CasePanel({
@@ -111,6 +114,45 @@ export function CasePanel({
       });
   };
   const { snapshot } = useAccount();
+  const context = snapshot.context;
+  const canRequest =
+    shared &&
+    canSetStatus &&
+    record?.status !== 'dismissed' &&
+    context.context.kind === 'team' &&
+    context.context.workspaceId === record?.workspaceId;
+  const [directory, setDirectory] = useState<{
+    context: typeof context;
+    destinations: RequestDestination[];
+  }>();
+  const [requestOpen, setRequestOpen] = useState(false);
+  const [requestSent, setRequestSent] = useState(false);
+  const loadDestinations = useCallback(async () => {
+    try {
+      const reply = await window.supahelp?.listRequestDestinations?.(context);
+      return reply?.ok
+        ? reply.value.filter((item) => item.id !== record?.workspaceId)
+        : [];
+    } catch {
+      return [];
+    }
+  }, [context, record?.workspaceId]);
+  useEffect(() => {
+    if (!canRequest) return;
+    let current = true;
+    void loadDestinations().then((destinations) => {
+      if (current) setDirectory({ context, destinations });
+    });
+    return () => {
+      current = false;
+    };
+  }, [canRequest, context, loadDestinations]);
+  const destinations =
+    directory?.context.generation === context.generation
+      ? directory.destinations
+      : [];
+  const refreshDestinations = async () =>
+    setDirectory({ context, destinations: await loadDestinations() });
   const myName =
     snapshot.view?.account.name ||
     (record?.fromSource ? localName(snapshot) : undefined);
@@ -657,6 +699,11 @@ export function CasePanel({
       }
       actions={
         <>
+          {requestSent && (
+            <span role="status" className="text-meta text-ink-3">
+              Request sent
+            </span>
+          )}
           {copied && (
             <span role="status" className="text-meta text-ink-3">
               {copied}
@@ -669,6 +716,18 @@ export function CasePanel({
             buttonClass="no-drag grid size-7 place-items-center rounded-[7px] text-ink-2 hover:bg-hover"
             label={<Icon name="more" />}
           >
+            {canRequest && destinations.length > 0 && (
+              <button
+                type="button"
+                className={menuRow}
+                onClick={() => {
+                  setRequestSent(false);
+                  setRequestOpen(true);
+                }}
+              >
+                Send to another team
+              </button>
+            )}
             <button
               type="button"
               className={menuRow}
@@ -695,6 +754,20 @@ export function CasePanel({
         </>
       }
     >
+      {requestOpen && canRequest && record && (
+        <RequestComposer
+          key={`${context.generation}/${record.ownerRevision ?? 0}`}
+          context={context}
+          record={record}
+          destinations={destinations}
+          onRefresh={refreshDestinations}
+          onClose={() => setRequestOpen(false)}
+          onSent={() => {
+            setRequestOpen(false);
+            setRequestSent(true);
+          }}
+        />
+      )}
       {shared && collaboration?.error && (
         <p role="alert" className="text-meta text-bad">
           {collaboration.error}
@@ -955,6 +1028,24 @@ export function CasePanel({
         )}
       </details>
 
+      {shared && record && (
+        <OwnershipTransfers
+          key={context.generation + '/' + record.id}
+          context={context}
+          canWrite={canEdit}
+          kase={{
+            id: record.id,
+            workspaceId: record.workspaceId,
+            ownerRevision: record.ownerRevision ?? 0,
+            recipients:
+              canSetStatus && !closed
+                ? people.filter(
+                    ({ id, role }) => id !== myId && role !== 'viewer',
+                  )
+                : [],
+          }}
+        />
+      )}
       {!closed && resolveControls && (
         <div className="mt-3">{resolveControls}</div>
       )}

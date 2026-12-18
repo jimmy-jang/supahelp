@@ -29,6 +29,9 @@ export function registerChatIpc({
   resources,
   choosePaths,
   removalBlocked,
+  assertSupportIntake,
+  requestContext,
+  visibleChats,
   sent,
   decided,
 }: {
@@ -45,6 +48,9 @@ export function registerChatIpc({
   resources: ChatResources;
   choosePaths: (kind: 'project' | 'files') => Promise<string[]>;
   openExternal: (url: string) => Promise<void>;
+  assertSupportIntake?: (input: unknown) => Promise<void>;
+  requestContext?: (chatId: string) => Promise<string | undefined>;
+  visibleChats?: () => ReturnType<ChatService['snapshot']>;
   removalBlocked?: (chatId: string) => boolean;
   /** A person sent a message; background runs do not pass through here. */
   sent?: (chatId: string) => void;
@@ -121,7 +127,7 @@ export function registerChatIpc({
     if (!isClaudeModel(model)) throw Error('invalid-message');
     return provider.configure({ model });
   });
-  handle('chat:list', () => chats.snapshot());
+  handle('chat:list', () => visibleChats?.() ?? chats.snapshot());
   handle('chat:remove', (value) => {
     if (
       !value ||
@@ -185,8 +191,16 @@ export function registerChatIpc({
         throw Error('invalid-project');
       await resources.validateProject(message.options.project);
     }
+    if (message.supportIntake !== undefined) {
+      if (!assertSupportIntake) throw Error('support-intake-unavailable');
+      await assertSupportIntake(message.supportIntake);
+    }
+    const request =
+      requestContext && message.chatId && chats.requestForChat(message.chatId)
+        ? await requestContext(message.chatId)
+        : undefined;
     guard();
-    const id = chats.send(message, files);
+    const id = chats.send(message, files, false, request);
     resources.consume(message.attachments ?? []);
     sent?.(id);
     return id;

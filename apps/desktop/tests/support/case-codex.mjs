@@ -394,6 +394,50 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     }
     return;
   }
+  const publicationPrompt = prompt.trimEnd().toLowerCase();
+  const readOrganizationGuide = publicationPrompt.endsWith(
+    'read organization guide',
+  );
+  if (
+    bookEndpoint &&
+    (readOrganizationGuide ||
+      publicationPrompt.endsWith('search restricted procedure'))
+  ) {
+    const client = new Client({
+      name: 'controlled-organization-playbook',
+      version: '1',
+    });
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(bookEndpoint), {
+          requestInit: {
+            headers: {
+              Authorization: `Bearer ${process.env['SUPAHELP_SUPAHELP-PLAYBOOKS_TOKEN']}`,
+            },
+          },
+        }),
+      );
+      const reading = readOrganizationGuide;
+      const result = await client.callTool(
+        reading
+          ? { name: 'read_published_playbook', arguments: {} }
+          : {
+              name: 'search_saved_work',
+              arguments: { query: 'Restricted specialist procedure' },
+            },
+      );
+      assert.equal(result.isError, undefined, result.content[0].text);
+      const data = JSON.parse(result.content[0].text);
+      if (reading)
+        output(`Organization version ${data.ref.version}: ${data.text}`);
+      else output(`Restricted Playbook matches: ${data.playbooks.length}`);
+    } catch (error) {
+      output(`Controlled organization Playbook failed: ${error.message}`);
+    } finally {
+      await client.close();
+    }
+    return;
+  }
   const bookAction = new Map([
     ['publish it', 'publish'],
     ['discard the playbook draft', 'discard'],

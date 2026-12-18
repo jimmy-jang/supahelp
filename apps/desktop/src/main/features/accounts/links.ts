@@ -1,3 +1,8 @@
+import type {
+  AccountSnapshot,
+  ContextStamp,
+  TeamCaseTarget,
+} from '../../../contracts/accounts.ts';
 import { parseCaseLink } from '../../../contracts/case-links.ts';
 export type AppLink =
   | { kind: 'auth'; code: string; state: string }
@@ -54,4 +59,25 @@ export function parseAppLink(value: string): AppLink | undefined {
   } catch {
     /* Unrecognized links grant no capabilities. */
   }
+}
+
+export function assertTeamCaseTarget(
+  context: ContextStamp,
+  view: AccountSnapshot['view'],
+  target: TeamCaseTarget,
+  found: { workspaceId: string; caseId: string },
+  expectedId: string,
+) {
+  if (
+    context.context.kind !== 'team' ||
+    context.context.organizationId !== target.organizationId ||
+    found.caseId !== expectedId ||
+    found.workspaceId !== target.workspaceId ||
+    !view?.workspaces.some(
+      (w) =>
+        w.id === target.workspaceId &&
+        w.organizationId === target.organizationId,
+    )
+  )
+    throw Error('This case is unavailable or you no longer have access.');
 }

@@ -4,11 +4,16 @@ import { usesDraft } from './features/chat/decision-model';
 import { InvestigationProgress } from './features/chat/InvestigationProgress';
 import { localName } from './features/accounts/snapshots';
 import { useEffect, useRef, useState } from 'react';
+import type { WorkBucket, WorkRow } from '@supahelp/contracts/sync';
+import { MyWork } from './features/my-work/MyWork';
+import type { RequestView } from '../contracts/sync';
+import { useMyWork } from './features/my-work/useMyWork';
 import {
   composerState,
   latestRunChat,
   type CaseRecord,
 } from '../contracts/cases';
+import type { TeamCaseTarget } from '../contracts/accounts';
 import type { ChatOptions } from '../contracts/chat';
 import type { Conversation } from '../contracts/chat';
 import type { CaseNotification } from '../contracts/sync';
@@ -16,6 +21,7 @@ import type { PlaybookRecord } from '../contracts/playbooks';
 import { useCaseLinks } from './app/useCaseLinks';
 import { useDocumentPanel } from './app/useDocumentPanel';
 import { ChatClarification } from './features/chat/ChatClarification';
+import { Modal } from './components/Modal';
 import { Icon, IconButton } from './components/Icon';
 import { FindBar } from './components/FindBar';
 import { InlineTitle } from './components/InlineTitle';
@@ -55,6 +61,10 @@ import {
 } from './features/collaboration/Notifications';
 import { Onboarding } from './features/onboarding/Onboarding';
 import { InsightsView } from './features/insights/InsightsView';
+import {
+  PublicationProposal,
+  PublishedPlaybookLibrary,
+} from './features/playbooks/PublishedPlaybooks';
 import { LocalPlaybookDoc } from './features/playbooks/LocalPlaybookDoc';
 import { CustomerReplyDraft } from './features/chat/CustomerReplyDraft';
 import { FileApprovalCard } from './features/chat/FileApprovalCard';
@@ -81,11 +91,21 @@ import {
 } from './layout/WorkspaceSwitcher';
 
 export function App() {
-  const { snapshot: account, isCurrent, error: accountError } = useAccount();
+  const {
+    snapshot: account,
+    isCurrent,
+    error: accountError,
+    workNavigation,
+  } = useAccount();
   const workspace = account.context.context;
   const team = workspace.kind === 'team';
+  const organizationId = team ? workspace.organizationId : undefined;
   const workspaceId =
     workspace.kind === 'team' ? workspace.workspaceId : undefined;
+  const [library, setLibrary] = useState<{
+    context: typeof account.context;
+    chatId?: string;
+  }>();
   const [syncNotice, setSyncNotice] = useState('');
   const [creatingSharedCase, setCreatingSharedCase] = useState(false);
   const [syncRevision, setSyncRevision] = useState(0);
@@ -131,6 +151,7 @@ export function App() {
   // Real chats where you chose "Keep as chat" (in memory, like the chats).
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   const startingChat = useRef(false);
+  const navigation = workNavigation.current;
   const [view, setView] = useState<View>(() =>
     account.pendingInvitation
       ? { kind: 'settings', page: account.view ? 'workspace' : 'account' }
@@ -140,8 +161,54 @@ export function App() {
             account.view.onboarding === undefined &&
             !account.view.organizations.length
           ? { kind: 'settings', page: 'account' }
-          : { kind: 'home' },
+          : {
+              kind:
+                team && navigation.intake?.workspaceId !== workspaceId
+                  ? 'my-work'
+                  : 'home',
+            },
   );
+  const [workBucket, selectWorkBucket] = useState<WorkBucket>(
+    navigation.bucket,
+  );
+  const setWorkBucket = (bucket: WorkBucket) => {
+    navigation.bucket = bucket;
+    selectWorkBucket(bucket);
+  };
+  const workScroll = navigation.scroll;
+  const [openedWork, showOpenedWork] = useState(navigation.opened);
+  const setOpenedWork = (row: WorkRow | undefined) => {
+    navigation.opened = row;
+    showOpenedWork(row);
+  };
+  const openingWork = useRef(false);
+  const startIntakeRef = useRef<(() => Promise<void>) | undefined>(undefined);
+  const [chooseIntake, setChooseIntake] = useState(false);
+  const [openingIntake, setOpeningIntake] = useState(false);
+  const [intakeTarget, showIntakeTarget] = useState(
+    navigation.intake?.workspaceId === workspaceId
+      ? navigation.intake
+      : undefined,
+  );
+  const setIntakeTarget = (target: typeof intakeTarget) => {
+    navigation.intake = target;
+    showIntakeTarget(target);
+  };
+  const intakeOrganization = account.view?.organizations.find(
+    (org) => org.id === organizationId,
+  );
+  const intakeChoices =
+    intakeOrganization?.access === 'active'
+      ? (account.view?.workspaces.filter(
+          (w) => w.organizationId === organizationId && w.role !== 'viewer',
+        ) ?? [])
+      : [];
+  const intakeWorkspace =
+    intakeTarget?.organizationId === organizationId &&
+    intakeTarget?.workspaceId === workspaceId
+      ? intakeChoices.find((w) => w.id === workspaceId)
+      : undefined;
+  const myWork = useMyWork(team && view.kind === 'my-work', workBucket);
   const [sidebar, setSidebar] = useState(true);
   const [casesQuery, setCasesQuery] = useState('');
   const [casesOwner, setCasesOwner] = useState<OwnerFilter>('All cases');
@@ -186,9 +253,14 @@ export function App() {
   const [previousWorkspace, setPreviousWorkspace] = useState(workspaceId);
   if (previousWorkspace !== workspaceId) {
     setPreviousWorkspace(workspaceId);
-    if (account.context.accountId || view.kind !== 'settings')
-      setView({ kind: 'home' });
-    setBeforeSettings({ kind: 'home' });
+    if (intakeTarget && intakeTarget.workspaceId !== workspaceId)
+      setIntakeTarget(undefined);
+    if (
+      !intakeWorkspace &&
+      (account.context.accountId || view.kind !== 'settings')
+    )
+      setView({ kind: team ? 'my-work' : 'home' });
+    setBeforeSettings({ kind: team ? 'my-work' : 'home' });
     setPanelRaw(null);
     setExpanded(false);
     setFromCases(undefined);
@@ -265,7 +337,7 @@ export function App() {
         setSidebar((s) => !s);
       } else if (e.key === 'n') {
         e.preventDefault();
-        void newChat();
+        void (view.kind === 'my-work' ? startIntakeRef.current?.() : newChat());
       } else if (e.key === ',') {
         e.preventDefault();
         openSettings('general');
@@ -293,9 +365,95 @@ export function App() {
   const home = async () => {
     if (!(await setPanel(null))) return;
     setFromCases(undefined);
+    setIntakeTarget(undefined);
     setView({ kind: 'home' });
   };
   const newChat = home;
+  const openIntake = async (id: string) => {
+    if (
+      !organizationId ||
+      openingIntake ||
+      !intakeChoices.some((w) => w.id === id)
+    )
+      return;
+    const context = account.context;
+    if (!(await setPanel(null)) || !isCurrent(context)) return;
+    setOpeningIntake(true);
+    setSyncNotice('');
+    const target = { organizationId, workspaceId: id };
+    navigation.intake = target;
+    try {
+      if (id !== workspaceId) {
+        const selected = await window.supahelp.selectWorkspace(
+          {
+            kind: 'team',
+            organizationId,
+            workspaceId: id,
+          },
+          context,
+        );
+        if (!selected.ok) {
+          if (navigation.intake === target) navigation.intake = undefined;
+          if (isCurrent(context)) setSyncNotice(selected.error);
+          return;
+        }
+      }
+      if (isCurrent(context)) setIntakeTarget(target);
+      setChooseIntake(false);
+      setView({ kind: 'home' });
+    } catch {
+      if (navigation.intake === target) navigation.intake = undefined;
+      if (isCurrent(context))
+        setSyncNotice('Could not open this workspace. Try again.');
+    } finally {
+      setOpeningIntake(false);
+    }
+  };
+  const startIntake = async () => {
+    const id = intakeOrganization?.supportWorkspaceId;
+    if (id && intakeChoices.some((w) => w.id === id)) await openIntake(id);
+    else setChooseIntake(true);
+  };
+  startIntakeRef.current = startIntake;
+  useEffect(() => {
+    if (team && view.kind === 'my-work' && myWork.unavailable && account.view)
+      setView({ kind: 'home' });
+  }, [team, view.kind, myWork.unavailable, account.view]);
+
+  const openMyWork = async () => {
+    if (!team || !(await setPanel(null))) return;
+    setOpenedWork(undefined);
+    setIntakeTarget(undefined);
+    setFromCases(undefined);
+    setView({ kind: 'my-work' });
+  };
+  const openWorkCase = async (row: WorkRow) => {
+    if (openingWork.current || row.organizationId !== organizationId) return;
+    openingWork.current = true;
+    try {
+      if (!(await setPanel(null)) || !isCurrent(account.context)) return;
+      setOpenedWork(row);
+      const result = await window.supahelp.openCaseLink({
+        context: account.context,
+        id: row.caseId,
+        target: {
+          organizationId: row.organizationId,
+          workspaceId: row.workspaceId,
+        },
+      });
+      if (!result.ok && isCurrent(account.context)) {
+        setOpenedWork(undefined);
+        setSyncNotice(result.error);
+      }
+    } catch {
+      if (isCurrent(account.context)) {
+        setOpenedWork(undefined);
+        setSyncNotice('Could not open this case. Try again.');
+      }
+    } finally {
+      openingWork.current = false;
+    }
+  };
   const openCasesView = async (filter: CaseFilter = 'all') => {
     if (!(await setPanel(null))) return;
     setLost(undefined);
@@ -316,6 +474,47 @@ export function App() {
         ),
       );
   };
+  const openRequestInvestigation = async (request: RequestView) => {
+    const start = account.context;
+    if (
+      start.context.kind !== 'team' ||
+      !(await setPanel(null)) ||
+      !isCurrent(start)
+    )
+      return false;
+    let target = start;
+    if (start.context.workspaceId !== request.destinationId) {
+      const selected = await window.supahelp.selectWorkspace(
+        {
+          kind: 'team',
+          organizationId: start.context.organizationId,
+          workspaceId: request.destinationId,
+        },
+        start,
+      );
+      if (!selected.ok) return false;
+      const current = await window.supahelp.getAccount();
+      if (
+        !current.ok ||
+        current.value.context.accountId !== start.accountId ||
+        current.value.context.context.kind !== 'team' ||
+        current.value.context.context.workspaceId !== request.destinationId ||
+        current.value.context.context.organizationId !==
+          start.context.organizationId
+      )
+        return false;
+      target = current.value.context;
+    }
+    const chat = await window.supahelp.openRequestInvestigation(
+      target,
+      request.id,
+    );
+    if (!chat.ok || !isCurrent(target)) return false;
+    setFromCases(undefined);
+    setView({ kind: 'chat', id: chat.value });
+    return true;
+  };
+
   const openChat = async (id: string) => {
     const caseId =
       previewChats.find((c) => c.id === id)?.attached.caseId ??
@@ -346,8 +545,9 @@ export function App() {
         c?.chatId ? { kind: 'chat', id: c.chatId } : { kind: 'case', id },
       );
   };
-  const queueCaseLink = async (id: string) => {
+  const queueCaseLink = async (id: string, target?: TeamCaseTarget) => {
     if (
+      !target &&
       stored.records.some((c) => c.id === id && c.workspaceId === 'personal')
     ) {
       await openCase(id);
@@ -356,6 +556,7 @@ export function App() {
     const r = await window.supahelp.openCaseLink({
       context: account.context,
       id,
+      target,
     });
     if (!r.ok) setSyncNotice(r.error);
     return r.ok;
@@ -752,18 +953,31 @@ export function App() {
       actions={panelCase.example ? undefined : stored}
       autoRun={autoRun?.available}
       resolveControls={
-        (team || !account.personalReadOnly) &&
         panelRecord &&
-        panelCase.status === 'done' &&
-        !(team && panelRecord.ownerId !== account.context.accountId) && (
-          <ResolveControls
-            kase={panelCase}
-            chatId={realCase?.id === panelCase.id ? realChat?.id : undefined}
-            shared={team}
-            documents={documents}
-            hasCreatedPlaybook={!!createdPlaybook}
-            onOpenPlaybook={openPlaybook}
-          />
+        panelCase.status === 'done' && (
+          <>
+            {(team
+              ? panelRecord.ownerId === account.context.accountId
+              : !account.personalReadOnly) && (
+              <ResolveControls
+                kase={panelCase}
+                chatId={
+                  realCase?.id === panelCase.id ? realChat?.id : undefined
+                }
+                shared={team}
+                documents={documents}
+                hasCreatedPlaybook={!!createdPlaybook}
+                onOpenPlaybook={openPlaybook}
+              />
+            )}
+            {team && canWrite && (
+              <PublicationProposal
+                key={account.context.generation + '/' + panelRecord.id}
+                context={account.context}
+                target={{ kind: 'case', id: panelRecord.id }}
+              />
+            )}
+          </>
         )
       }
       playbookTitle={
@@ -795,6 +1009,16 @@ export function App() {
     <LocalPlaybookDoc
       key={`${displayedPlaybook.id}/${displayedPlaybook.securityGeneration ?? 0}`}
       playbook={displayedPlaybook}
+      publicationContext={
+        team &&
+        !removedPlaybook &&
+        (displayedPlaybook.ownerId === me ||
+          account.view?.workspaces.some(
+            ({ id, role }) => id === workspaceId && role === 'admin',
+          ))
+          ? account.context
+          : undefined
+      }
       removed={removedPlaybook}
       readOnly={!team && account.personalReadOnly}
       documents={documents}
@@ -825,12 +1049,26 @@ export function App() {
       ? 'settings'
       : view.kind === 'insights'
         ? 'insights'
-        : view.kind === 'cases' ||
-            (shownCaseId && (shownCaseId === fromCases || realChat?.autoRun))
-          ? 'cases'
-          : 'home';
-  const hasSide = railItem === 'home' || railItem === 'cases';
-  const homeSide = sidebar && railItem === 'home';
+        : view.kind === 'my-work'
+          ? 'my-work'
+          : view.kind === 'cases' ||
+              (shownCaseId && (shownCaseId === fromCases || realChat?.autoRun))
+            ? 'cases'
+            : 'home';
+  const hasSide =
+    railItem === 'home' || railItem === 'cases' || railItem === 'my-work';
+  const homeSide = sidebar && (railItem === 'home' || railItem === 'my-work');
+  const activeWork =
+    openedWork?.workspaceId === workspaceId &&
+    (openedWork?.caseId === shownCaseId ||
+      (panel?.kind === 'case' && openedWork?.caseId === panel.id))
+      ? openedWork
+      : undefined;
+  const workspaceNames = new Map(
+    account.view?.workspaces
+      .filter((w) => w.organizationId === organizationId)
+      .map((w) => [w.id, w.name]),
+  );
 
   const title =
     view.kind === 'cases'
@@ -921,6 +1159,13 @@ export function App() {
 
   return (
     <div className="grid h-full grid-cols-[auto_auto_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]">
+      {team && library && isCurrent(library.context) && (
+        <PublishedPlaybookLibrary
+          context={library.context}
+          chatId={library.chatId}
+          onClose={() => setLibrary(undefined)}
+        />
+      )}
       {account.status === 'ready' &&
         account.view &&
         !account.pendingInvitation && (
@@ -968,6 +1213,10 @@ export function App() {
       </header>
       <Rail
         active={railItem}
+        showMyWork={team && !myWork.unavailable}
+        needsMe={
+          view.kind === 'my-work' ? myWork.page?.counts['needs-me'] : undefined
+        }
         newCases={
           autoRun?.available ? countCases(stored.records).new : undefined
         }
@@ -976,7 +1225,9 @@ export function App() {
             ? home()
             : item === 'cases'
               ? openCasesView()
-              : openInsights())
+              : item === 'my-work'
+                ? openMyWork()
+                : openInsights())
         }
         onSettings={() => void openSettings('general')}
       />
@@ -1006,6 +1257,9 @@ export function App() {
             )
           }
           onOpenPlaybook={openPlaybook}
+          onPublishedPlaybooks={
+            team ? () => setLibrary({ context: account.context }) : undefined
+          }
           onRenameItem={renameItem}
           onRemoveItem={removeItem}
           view={view}
@@ -1138,7 +1392,10 @@ export function App() {
                     type="button"
                     className="ml-2 underline"
                     onClick={() =>
-                      void queueCaseLink(account.pendingCaseLink!.target)
+                      void queueCaseLink(
+                        account.pendingCaseLink!.target,
+                        account.pendingCaseLink!.team,
+                      )
                     }
                   >
                     Try opening again
@@ -1164,6 +1421,99 @@ export function App() {
                   key={account.context.generation}
                   revision={documents.revision + syncRevision}
                 />
+              </div>
+            )}
+            {team && view.kind === 'my-work' && (
+              <MyWork
+                key={account.context.generation}
+                context={account.context}
+                bucket={workBucket}
+                setBucket={setWorkBucket}
+                work={myWork}
+                scroll={workScroll}
+                workspaceNames={workspaceNames}
+                personName={(row, id) =>
+                  id === me
+                    ? 'You'
+                    : row.workspaceId === workspaceId
+                      ? stored.collaboration.value?.members.find(
+                          (m) => m.id === id,
+                        )?.name
+                      : undefined
+                }
+                openCase={(row) => void openWorkCase(row)}
+                openInvestigation={openRequestInvestigation}
+                newChat={() => void startIntake()}
+              />
+            )}
+            {chooseIntake && view.kind === 'my-work' && (
+              <Modal
+                title="Choose a workspace for this chat"
+                description={
+                  intakeChoices.length
+                    ? 'An organization owner can set a default Support workspace in Organization settings.'
+                    : 'You need write access to a workspace in this organization to start here.'
+                }
+                onCancel={() => {
+                  if (!openingIntake) setChooseIntake(false);
+                }}
+              >
+                <div className="flex flex-col gap-1">
+                  {intakeChoices.map((destination) => (
+                    <button
+                      key={destination.id}
+                      type="button"
+                      className="rounded-item px-3 py-2 text-left text-body hover:bg-hover disabled:opacity-60"
+                      disabled={openingIntake}
+                      onClick={() => void openIntake(destination.id)}
+                    >
+                      {destination.name}
+                    </button>
+                  ))}
+                  {syncNotice && (
+                    <p role="alert" className="text-meta text-bad">
+                      {syncNotice}
+                    </p>
+                  )}
+                </div>
+              </Modal>
+            )}
+            {activeWork && (
+              <div className="flex flex-wrap items-center gap-2 px-6 py-1 text-meta text-ink-2">
+                <button
+                  type="button"
+                  className="rounded-item px-2 py-1 hover:bg-hover"
+                  onClick={() => void openMyWork()}
+                >
+                  Back to My Work
+                </button>
+                <span>{workspaceNames.get(activeWork.workspaceId)}</span>
+                {myWork.error && <span role="status">{myWork.error}</span>}
+                {canWrite &&
+                  activeWork.reasons
+                    .filter((reason) => reason.kind === 'returned-answer')
+                    .map((reason) => (
+                      <button
+                        key={reason.subjectId}
+                        aria-label={`Mark answer reviewed: ${stored.records.find((record) => record.id === activeWork.caseId)?.entries.find((entry) => entry.id === reason.subjectId)?.text ?? 'Question'}`}
+                        type="button"
+                        className="rounded-item px-2 py-1 hover:bg-hover disabled:opacity-60"
+                        disabled={myWork.busy || myWork.stale}
+                        onClick={async () => {
+                          if (!(await myWork.review(activeWork, reason)))
+                            return;
+                          if (navigation.opened === activeWork)
+                            setOpenedWork({
+                              ...activeWork,
+                              reasons: activeWork.reasons.filter(
+                                (item) => item !== reason,
+                              ),
+                            });
+                        }}
+                      >
+                        Mark answer reviewed
+                      </button>
+                    ))}
               </div>
             )}
             {view.kind === 'notifications' && (
@@ -1209,7 +1559,21 @@ export function App() {
             {view.kind === 'insights' && (
               <InsightsView key={account.context.generation} />
             )}
-            {view.kind === 'home' && (
+            {view.kind === 'home' && intakeWorkspace && (
+              <div className="flex items-center gap-2 px-6 pt-2 text-meta text-ink-2">
+                <button
+                  type="button"
+                  className="rounded-item px-2 py-1 hover:bg-hover"
+                  onClick={() => void openMyWork()}
+                >
+                  Back to My Work
+                </button>
+                <span>
+                  New chat in {intakeWorkspace.name} · Private transcript
+                </span>
+              </div>
+            )}
+            {view.kind === 'home' && (!intakeTarget || intakeWorkspace) && (
               <Home
                 key={account.context.generation}
                 needsYou={count(['appr', 'unk', 'handoff', 'resume'])}
@@ -1252,10 +1616,14 @@ export function App() {
                       prepared,
                       options,
                       attachments,
+                      undefined,
+                      intakeTarget,
                     );
                     if (!isCurrent(account.context)) return false;
-                    if (id) setView({ kind: 'chat', id });
-                    else if (prepared) {
+                    if (id) {
+                      setIntakeTarget(undefined);
+                      setView({ kind: 'chat', id });
+                    } else if (prepared) {
                       if (attached?.caseId)
                         await documents.run('detachCase', {
                           chatId: prepared,
@@ -1272,6 +1640,60 @@ export function App() {
                   }
                 }}
               />
+            )}
+            {realChat?.requestInvestigation && (
+              <div className="flex items-center gap-2 px-6 pt-2 text-meta text-ink-2">
+                <button
+                  type="button"
+                  className="rounded-item px-2 py-1 hover:bg-hover"
+                  onClick={() => void openMyWork()}
+                >
+                  Back to My Work
+                </button>
+                <span>Private team investigation</span>
+              </div>
+            )}
+            {team && realChat && realChat.status === 'idle' && (
+              <div className="flex flex-wrap items-center gap-2 px-6 pt-2 text-meta text-ink-2">
+                {realChat.publication && (
+                  <>
+                    <span>
+                      Published Playbook · Version{' '}
+                      {realChat.publication.version}
+                    </span>
+                    <button
+                      type="button"
+                      className="rounded-item px-2 py-1 hover:bg-hover"
+                      onClick={async () => {
+                        const context = account.context;
+                        const reply = await window.supahelp.setChatPublication({
+                          context,
+                          chatId: realChat.id,
+                          ref: null,
+                        });
+                        if (!reply.ok && isCurrent(context))
+                          setSyncNotice(reply.error);
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="rounded-item px-2 py-1 hover:bg-hover"
+                  onClick={() =>
+                    setLibrary({
+                      context: account.context,
+                      chatId: realChat.id,
+                    })
+                  }
+                >
+                  {realChat.publication
+                    ? 'Change published Playbook'
+                    : 'Attach published Playbook'}
+                </button>
+              </div>
             )}
             {realChat && (
               <Thread

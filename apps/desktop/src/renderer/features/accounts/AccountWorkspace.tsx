@@ -281,6 +281,15 @@ export function OrganizationSettings() {
   const { snapshot, busy, run, model, act } = usePage('organization');
   const { organization, owner } = model;
   const [orgName, setOrgName] = useState('');
+  const [supportDraft, setSupportDraft] = useState<{
+    organizationId: string;
+    workspaceId: string;
+  }>();
+  const supportWorkspaceId = organization?.supportWorkspaceId ?? '';
+  const pendingSupportWorkspace =
+    supportDraft && supportDraft.organizationId === organization?.id
+      ? supportDraft.workspaceId
+      : supportWorkspaceId;
   const [rename, setRename] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [iconError, setIconError] = useState('');
@@ -453,6 +462,57 @@ export function OrganizationSettings() {
                       }
                     >
                       Save name
+                    </Button>
+                  }
+                />
+              )}
+              {organization && owner && organization.access === 'active' && (
+                <FormRow
+                  title="Support workspace"
+                  description="New chats from My Work start in this workspace when the person has write access."
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (busy || supportWorkspaceId === pendingSupportWorkspace)
+                      return;
+                    void act(
+                      `support-workspace:${organization.id}:${pendingSupportWorkspace}`,
+                      (requestId) =>
+                        window.supahelp.setSupportWorkspace({
+                          organizationId: organization.id,
+                          workspaceId: pendingSupportWorkspace || null,
+                          requestId,
+                          context: snapshot.context,
+                        }),
+                    ).then((result) => {
+                      if (result) setSupportDraft(undefined);
+                    });
+                  }}
+                  fields={
+                    <Choice
+                      label="Support workspace"
+                      value={pendingSupportWorkspace}
+                      disabled={busy}
+                      onChange={(workspaceId) =>
+                        setSupportDraft({
+                          organizationId: organization.id,
+                          workspaceId,
+                        })
+                      }
+                      options={[
+                        { id: '', name: 'Choose when starting a chat' },
+                        ...model.workspaces,
+                      ]}
+                    />
+                  }
+                  button={
+                    <Button
+                      kind="secondary"
+                      type="submit"
+                      disabled={
+                        busy || supportWorkspaceId === pendingSupportWorkspace
+                      }
+                    >
+                      Save Support workspace
                     </Button>
                   }
                 />
