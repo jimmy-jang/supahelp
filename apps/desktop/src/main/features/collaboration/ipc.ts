@@ -1,5 +1,6 @@
 import type { IpcMain } from 'electron';
 import { notificationDefaults } from '../../../contracts/sync.ts';
+import { assertTeamCaseTarget } from '../accounts/links.ts';
 import type { AccountService } from '../accounts/service';
 import { publicCaseError } from '../cases/errors.ts';
 import type { CaseService } from '../cases/service';
@@ -32,6 +33,7 @@ export function registerCollaborationIpc(
     'clear-link',
     'open-link',
   ];
+  let openRequest = 0;
   for (const kind of channels)
     ipc.handle(`sync:${kind}`, async (_event, input) => {
       let sync: SyncService | undefined;
@@ -55,9 +57,9 @@ export function registerCollaborationIpc(
           'read-notification': ['id'],
           preferences: ['preferences'],
           'banner-settings': ['value'],
-          'resolve-link': ['id'],
+          'resolve-link': ['id', 'pendingId'],
           'clear-link': ['id'],
-          'open-link': ['id'],
+          'open-link': ['id', 'target'],
         };
         if (
           Object.keys(input).some(
@@ -71,7 +73,38 @@ export function registerCollaborationIpc(
           return { ok: true, value: await notifications.settings(input.value) };
         if (kind === 'open-link') {
           if (!uuid(input.id)) throw Error(unavailable);
-          await accounts.receiveLink(`supahelp://case/${input.id}`);
+          const request = ++openRequest;
+          if (input.target !== undefined) {
+            const target = input.target;
+            if (
+              !target ||
+              Object.keys(target).sort().join(',') !==
+                'organizationId,workspaceId' ||
+              !uuid(target.workspaceId) ||
+              !uuid(target.organizationId) ||
+              !transport?.lookup ||
+              context.context.kind !== 'team' ||
+              context.context.organizationId !== target.organizationId
+            )
+              throw Error(unavailable);
+            const found = await transport.lookup(
+              input.id,
+              cases.operationSignal(),
+              target.workspaceId,
+            );
+            accounts.assertCurrentContext(context);
+            if (request !== openRequest) throw Error(unavailable);
+            assertTeamCaseTarget(
+              context,
+              accounts.snapshot().view,
+              target,
+              found,
+              input.id,
+            );
+            accounts.receiveTeamCaseLink(input.id, target);
+          } else {
+            await accounts.receiveLink(`supahelp://case/${input.id}`);
+          }
           return { ok: true, value: undefined };
         }
         if (kind === 'clear-link') {
@@ -82,11 +115,34 @@ export function registerCollaborationIpc(
         if (kind === 'resolve-link') {
           if (!uuid(input.id) || !transport?.lookup || !context.accountId)
             throw Error(unavailable);
+          const pending = accounts.snapshot().pendingCaseLink;
+          const checkPending = () => {
+            if (
+              input.pendingId !== undefined &&
+              (pending?.target !== input.id ||
+                pending?.id !== input.pendingId ||
+                accounts.snapshot().pendingCaseLink?.id !== pending?.id)
+            )
+              throw Error(unavailable);
+          };
+          checkPending();
           const value = await transport.lookup(
             input.id,
             cases.operationSignal(),
+            pending?.id === input.pendingId
+              ? pending?.team?.workspaceId
+              : undefined,
           );
           accounts.assertCurrentContext(context);
+          checkPending();
+          if (pending?.team && pending.id === input.pendingId)
+            assertTeamCaseTarget(
+              context,
+              accounts.snapshot().view,
+              pending.team,
+              value,
+              input.id,
+            );
           if (
             context.context.kind === 'team' &&
             context.context.workspaceId === value.workspaceId
@@ -99,6 +155,7 @@ export function registerCollaborationIpc(
             if (!sync.cases().some((c) => c.id === value.caseId))
               throw Error(unavailable);
           }
+          checkPending();
           return { ok: true, value };
         }
         if (context.context.kind === 'personal') {
@@ -278,7 +335,7 @@ export function registerCollaborationIpc(
           ok: false,
           error:
             refused ??
-            (kind === 'resolve-link'
+            (['resolve-link', 'open-link'].includes(kind)
               ? unavailable
               : ['answer', 'check-answer', 'cancel-answer'].includes(kind)
                 ? publicCaseError(error)

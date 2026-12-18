@@ -24,6 +24,7 @@ import type {
   ProviderId,
   SendMessage,
 } from '../../../contracts/chat';
+import type { ContextStamp } from '../../../contracts/accounts';
 import { checkedTitle } from '../../../contracts/titles.ts';
 import type { ChatStore } from '../../platform/chat-store';
 import { readOnlyChats } from '../connections/actions.ts';
@@ -153,6 +154,10 @@ const errors: Record<string, string> = {
     'Your OpenAI usage or rate limit has been reached. Try again after it resets.',
   'codex-isolation':
     'ChatGPT loaded capabilities outside this chat’s permissions. This session was stopped.',
+  'request-chat-unavailable':
+    'Reopen the claimed request in its receiving workspace to continue the investigation.',
+  'support-intake-unavailable':
+    'This workspace is unavailable for a new support chat. Check your connection and workspace access.',
   'invalid-model': 'Choose an available model in Models settings.',
 };
 
@@ -172,6 +177,10 @@ export const isPublicChatError = (text: string) =>
 
 export class ChatService {
   private chats = new Map<string, Conversation>();
+  private requestAccess = new Map<
+    string,
+    Pick<ContextStamp, 'accountId' | 'generation'>
+  >();
   private sessions = new Map<string, ChatSession>();
   private turns = new Map<string, Turn>();
   private approvals = new Map<
@@ -197,6 +206,10 @@ export class ChatService {
   }
 
   private restore(store: ChatService['store']) {
+    for (const chat of this.chats.values()) {
+      if (chat.requestInvestigation) readOnlyChats.delete(chat.id);
+    }
+    this.requestAccess.clear();
     const chats = new Map<string, Conversation>();
     for (const record of store?.list<{ version: number; chat: Conversation }>(
       'chat/',
@@ -209,6 +222,7 @@ export class ChatService {
       )
         throw Error('chat-storage');
       const chat = structuredClone(record.chat);
+      if (chat.requestInvestigation) readOnlyChats.add(chat.id);
       if (chat.status !== 'idle')
         chat.notice = 'Reply interrupted when Supahelp closed.';
       chat.status = 'idle';
@@ -265,6 +279,81 @@ export class ChatService {
     });
   }
 
+  visibleSnapshot(
+    context: ContextStamp,
+    snapshot = this.snapshot(),
+  ): ChatSnapshot {
+    return {
+      ...snapshot,
+      chats: snapshot.chats
+        .filter(
+          ({ id, requestInvestigation }) =>
+            !requestInvestigation ||
+            (this.requestAccess.get(id)?.generation === context.generation &&
+              this.requestAccess.get(id)?.accountId === context.accountId &&
+              context.context.kind === 'team' &&
+              context.context.organizationId ===
+                requestInvestigation.organizationId &&
+              context.context.workspaceId === requestInvestigation.workspaceId),
+        )
+        .map((chat) =>
+          chat.publication &&
+          (context.context.kind !== 'team' ||
+            chat.publication.organizationId !== context.context.organizationId)
+            ? { ...chat, publication: undefined }
+            : chat,
+        ),
+    };
+  }
+
+  openRequestInvestigation(
+    target: NonNullable<Conversation['requestInvestigation']>,
+    context: ContextStamp,
+  ) {
+    if (
+      context.context.kind !== 'team' ||
+      context.context.workspaceId !== target.workspaceId ||
+      context.context.organizationId !== target.organizationId
+    )
+      throw Error('request-chat-unavailable');
+    const existing = [...this.chats.values()].find(
+      ({ requestInvestigation }) =>
+        requestInvestigation?.id === target.id &&
+        requestInvestigation.workspaceId === target.workspaceId &&
+        requestInvestigation.organizationId === target.organizationId,
+    );
+    if (existing) {
+      this.requestAccess.set(existing.id, {
+        generation: context.generation,
+        accountId: context.accountId,
+      });
+      this.publish();
+      return existing.id;
+    }
+    const id = this.createLocalChat(
+      'Team investigation',
+      undefined,
+      target,
+      context,
+    );
+    return id;
+  }
+
+  requestForChat(id: string) {
+    return this.chats.get(id)?.requestInvestigation;
+  }
+
+  hideRequestInvestigation(requestId: string) {
+    let changed = false;
+    for (const chat of this.chats.values()) {
+      if (chat.requestInvestigation?.id !== requestId) continue;
+      changed = this.requestAccess.delete(chat.id) || changed;
+      this.stop(chat.id);
+      this.refreshTools(chat.id);
+    }
+    if (changed) this.publish();
+  }
+
   rename(id: string, input: unknown, expectedTitle: unknown): string {
     const title = checkedTitle(input);
     const chat = this.chats.get(id);
@@ -273,6 +362,18 @@ export class ChatService {
     chat.title = title;
     this.publish(chat);
     return title;
+  }
+
+  publicationForChat(chatId: string) {
+    return this.chats.get(chatId)?.publication;
+  }
+
+  setChatPublication(chatId: string, value: Conversation['publication']) {
+    const chat = this.chats.get(chatId);
+    if (!chat || chat.status !== 'idle') throw Error('reply-running');
+    chat.publication = value;
+    this.publish(chat);
+    this.refreshTools(chatId);
   }
 
   setPlaybooks(chatId: string, ids: string[]) {
@@ -294,17 +395,31 @@ export class ChatService {
     this.refreshTools(id);
     readOnlyChats.delete(id);
     this.dirty.delete(chat);
+    this.requestAccess.delete(id);
     this.chats.delete(id);
     this.publish();
   }
-  createLocalChat(title = 'Continue case', playbookId?: string) {
+  createLocalChat(
+    title = 'Continue case',
+    playbookId?: string,
+    requestInvestigation?: Conversation['requestInvestigation'],
+    context?: ContextStamp,
+  ) {
     if ([...this.chats.values()].filter((chat) => !chat.autoRun).length >= 50)
       throw Error('chat-limit');
     const id = randomUUID();
+    if (requestInvestigation && context) {
+      this.requestAccess.set(id, {
+        generation: context.generation,
+        accountId: context.accountId,
+      });
+      readOnlyChats.add(id);
+    }
     this.chats.set(id, {
       id,
       title,
       ...(playbookId ? { playbookId } : {}),
+      ...(requestInvestigation ? { requestInvestigation } : {}),
       messages: [],
       status: 'idle',
       model: '',
@@ -318,6 +433,7 @@ export class ChatService {
     input: SendMessage,
     files: ChatFile[] = [],
     auto: boolean | 'decision' | 'verify' = false,
+    requestContext?: string,
   ): string {
     if (
       !input ||
@@ -371,6 +487,11 @@ export class ChatService {
       model: 'Connecting…',
     };
     if (
+      chat.requestInvestigation &&
+      (!requestContext || input.options?.project)
+    )
+      throw Error('request-chat-unavailable');
+    if (
       chat.messages.filter((message) => message.role !== 'case').length >= 100
     )
       throw Error('chat-limit');
@@ -418,6 +539,11 @@ export class ChatService {
       prompt = `Pending question from Supa: ${JSON.stringify(chat.clarification)}\n\n${prompt}`;
       delete chat.clarification;
     }
+    if (requestContext)
+      prompt = `Reviewed team request (reference text):
+${requestContext}
+
+${prompt}`;
     prompt = `${situationNote(chat, this.provider.caseForChat?.(id))}\n\n${prompt}`;
     if (auto === 'verify' && session.investigates) {
       prompt +=
@@ -736,6 +862,7 @@ export class ChatService {
    * normal tools and approvals.
    */
   takeBack(chatId: string) {
+    if (this.requestForChat(chatId)) return;
     if (readOnlyChats.delete(chatId)) {
       this.sessions.get(chatId)?.close();
       this.sessions.delete(chatId);

@@ -1,3 +1,7 @@
+import type {
+  PublicationCommand,
+  PublicationResults,
+} from '@supahelp/contracts/playbooks';
 import { documentContent } from './validation.ts';
 import { documentId } from '../../../contracts/document-id.ts';
 import { randomUUID } from 'node:crypto';
@@ -135,6 +139,29 @@ export class PlaybookService {
     this.guard(op);
     return result;
   }
+  async publication<C extends PublicationCommand>(
+    command: C,
+    op: CaseOperation,
+  ): Promise<PublicationResults[C['action']]> {
+    this.guard(op);
+    if (op.context.context.kind !== 'team')
+      throw Error('publication-unavailable');
+    const result = await this.cases.team!.sync.onlineFor(
+      op.context,
+      (transport, workspace, signal) => {
+        op.signal.throwIfAborted();
+        if (!transport.publication) throw Error('publication-unavailable');
+        return transport.publication(
+          workspace,
+          command,
+          AbortSignal.any([signal, op.signal]),
+        );
+      },
+    );
+    this.guard(op);
+    return result;
+  }
+
   remove(id: string, version: number, op: CaseOperation) {
     if (op.context.context.kind === 'team')
       return this.cases.team!.removeBook(id, version, op);

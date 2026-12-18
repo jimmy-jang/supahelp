@@ -1,6 +1,9 @@
 import type {
   PlaybookContent,
   PlaybookRecord,
+  PublicationCommand,
+  PublicationResults,
+  PublicationRef,
 } from '@supahelp/contracts/playbooks';
 import type { ContextStamp, Scoped } from './accounts.ts';
 import type { Reply } from './chat.ts';
@@ -74,6 +77,11 @@ export type DocumentMatch = {
   excerpt: string;
   updatedAt: string;
   matchedTerms: string[];
+  publication?: {
+    ref: PublicationRef;
+    maintainedBy: string;
+    audience: 'organization';
+  };
 };
 export type DocumentSearch = {
   cases: DocumentMatch[];
@@ -110,6 +118,15 @@ export type DocumentApi = {
     input: DocumentRequest,
   ) => Promise<Reply<DocumentResults[K]>>;
 } & {
+  publication<C extends PublicationCommand>(input: {
+    context: ContextStamp;
+    command: C;
+  }): Promise<Reply<PublicationResults[C['action']]>>;
+  setChatPublication(input: {
+    context: ContextStamp;
+    chatId: string;
+    ref: PublicationRef | null;
+  }): Promise<Reply<null>>;
   onPlaybooksChanged(
     listener: (snapshot: Scoped<PlaybookSnapshot>) => void,
   ): () => void;

@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Scoped } from '../../../contracts/accounts';
-import type { ChatOptions, ChatSnapshot } from '../../../contracts/chat';
+import type {
+  ChatOptions,
+  ChatSnapshot,
+  SendMessage,
+} from '../../../contracts/chat';
 import { useAccount } from '../accounts/AccountProvider';
 
 export function useConversations() {
@@ -44,6 +48,7 @@ export function useConversations() {
     options?: ChatOptions,
     attachments?: string[],
     clarificationId?: string,
+    supportIntake?: SendMessage['supportIntake'],
   ) => {
     if (pending.current) return;
     if (!window.supahelp) {
@@ -60,6 +65,7 @@ export function useConversations() {
           options,
           attachments,
           clarificationId,
+          ...(supportIntake ? { supportIntake } : {}),
           ...(chatId ? { chatId } : {}),
         },
         account.context,

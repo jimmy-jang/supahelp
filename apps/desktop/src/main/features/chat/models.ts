@@ -222,11 +222,18 @@ export class ChatModels {
   private playbooks?: PlaybookService;
   private attachedPlaybooks = new Map<string, string[]>();
   freshTools(chatId: string) {
-    return !!this.attachedPlaybooks.get(chatId)?.length;
+    return !!(
+      this.attachedPlaybooks.get(chatId)?.length ||
+      this.playbookChats?.publicationForChat(chatId)
+    );
   }
   private playbookChats?: Pick<
     ChatService,
-    'playbookFocus' | 'offerPlaybookAction' | 'requestFileApproval'
+    | 'playbookFocus'
+    | 'offerPlaybookAction'
+    | 'requestFileApproval'
+    | 'publicationForChat'
+    | 'requestForChat'
   >;
   configurePlaybooks(
     books: PlaybookService,
@@ -769,6 +776,7 @@ export class ChatModels {
               );
           }
           if (playbooks && originContext && currentTurn) {
+            const publication = this.playbookChats?.publicationForChat(chatId);
             const agent = playbookAgent(
               playbooks,
               this.attachedPlaybooks.get(chatId) ?? [],
@@ -811,6 +819,23 @@ export class ChatModels {
                         ),
                       },
                     });
+                  }
+                : undefined,
+              !run && this.playbookChats
+                ? {
+                    ref:
+                      originContext.context.kind === 'team' &&
+                      publication?.organizationId ===
+                        originContext.context.organizationId
+                        ? { id: publication.id, version: publication.version }
+                        : undefined,
+                    target: () => {
+                      const request =
+                        this.playbookChats?.requestForChat(chatId);
+                      if (request) return { kind: 'request', id: request.id };
+                      const id = cases?.caseForChat(chatId);
+                      return id ? { kind: 'case', id } : undefined;
+                    },
                   }
                 : undefined,
             );

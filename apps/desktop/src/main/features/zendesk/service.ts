@@ -30,6 +30,7 @@ type Remote = Pick<
   | 'ticketState'
   | 'requester'
   | 'customerCommentedSince'
+  | 'requesterReplies'
 >;
 type Store = {
   load(): Promise<ZendeskRecord | undefined>;
@@ -489,6 +490,20 @@ export class ZendeskConnector {
         : Promise.resolve(undefined),
     );
   }
+  requesterReplies(
+    site: string,
+    id: number,
+    after: string,
+    through: string,
+    signal: AbortSignal,
+  ) {
+    return this.intake((remote) => {
+      if (!this.record.site || zendeskSubdomain(this.record.site) !== site)
+        throw Error('The Zendesk connection changed.');
+      return remote.requesterReplies(id, after, through, signal);
+    });
+  }
+
   ticketState(id: number, signal?: AbortSignal) {
     return this.intake((remote) => remote.ticketState(id, signal));
   }

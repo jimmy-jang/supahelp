@@ -1,4 +1,8 @@
-import { actionReceipt } from '../features/connections/actions.ts';
+import { AccountApiError } from '../integrations/account-api.ts';
+import {
+  actionReceipt,
+  teamCaseEffects,
+} from '../features/connections/actions.ts';
 import type { AccountSnapshot, ContextStamp } from '../../contracts/accounts';
 import { AutoRunCoordinator } from '../features/auto-run/coordinator';
 import { WorkspaceSync } from '../features/sync/workspaces';
@@ -51,6 +55,8 @@ import {
   autoRunScope,
   NotificationDelivery,
 } from '../features/notifications/service';
+import { registerMyWorkIpc } from '../features/my-work/ipc';
+import { MyWorkService } from '../features/my-work/service';
 import { registerPilotMetricsIpc } from '../features/pilot-metrics/ipc';
 import { PilotMetrics } from '../features/pilot-metrics/service';
 import { registerPlaybooksIpc } from '../features/playbooks/ipc';
@@ -400,7 +406,11 @@ export async function startApplication() {
   );
   const chats = new ChatService(
     models,
-    (snapshot) => publish('chat:changed', snapshot),
+    (snapshot) =>
+      publish(
+        'chat:changed',
+        chats.visibleSnapshot(accounts.snapshot().context, snapshot),
+      ),
     chatStore,
   );
   const books = new PlaybookService(cases, cases.store.books, (snapshot) =>
@@ -713,7 +723,7 @@ export async function startApplication() {
       });
       const data = JSON.stringify(
         {
-          chats: chats.snapshot().chats,
+          chats: chats.visibleSnapshot(stamp).chats,
           cases: cases.snapshot().cases,
           playbooks: documents.playbooks,
           resolutionDrafts: documents.resolutions,
@@ -776,6 +786,86 @@ export async function startApplication() {
     teamTransport,
     notifications,
   );
+  teamCaseEffects.capture = (chatId, sourceCaseId) => {
+    const context = accounts.snapshot().context;
+    const active = context.context;
+    const attached = chats.teamCase(chatId);
+    if (active.kind !== 'team' || !context.accountId) {
+      if (attached)
+        throw Error(
+          'Return to the case workspace before approving this action.',
+        );
+      return;
+    }
+    const id = sourceCaseId ?? attached;
+    if (!id) return;
+    const record = cases.read(id, { context, signal: cases.operationSignal() });
+    return {
+      accountId: context.accountId,
+      organizationId: active.organizationId,
+      workspaceId: active.workspaceId,
+      caseId: id,
+      securityGeneration: record.securityGeneration ?? 1,
+      ownerRevision: record.ownerRevision ?? 0,
+    };
+  };
+  teamCaseEffects.begin = async (target, id, signal) => {
+    const { context, accountId } = accounts.snapshot().context;
+    if (
+      context.kind !== 'team' ||
+      context.workspaceId !== target.workspaceId ||
+      context.organizationId !== target.organizationId ||
+      accountId !== target.accountId
+    )
+      throw Error('Return to the case workspace before approving this action.');
+    try {
+      const result = await teamTransport?.beginCaseEffect?.(
+        target.organizationId,
+        target.workspaceId,
+        {
+          id,
+          caseId: target.caseId,
+          securityGeneration: target.securityGeneration,
+          ownerRevision: target.ownerRevision,
+        },
+        signal,
+      );
+      return result?.tracked ?? false;
+    } catch (error) {
+      if (
+        error instanceof AccountApiError &&
+        error.status === 404 &&
+        error.code === 'unavailable'
+      )
+        return false;
+      throw error;
+    }
+  };
+  teamCaseEffects.finish = async (target, id) => {
+    if (accounts.snapshot().context.accountId !== target.accountId)
+      throw Error('Return to the account that owns this action.');
+    try {
+      await teamTransport?.finishCaseEffect?.(
+        target.organizationId,
+        target.workspaceId,
+        id,
+        AbortSignal.timeout(15000),
+      );
+    } catch (error) {
+      if (
+        !(
+          error instanceof AccountApiError &&
+          error.status === 404 &&
+          error.code === 'unavailable'
+        )
+      )
+        throw error;
+    }
+  };
+  const myWork = new MyWorkService(accounts, teamTransport, () =>
+    cases.operationSignal(),
+  );
+  registerMyWorkIpc(featureIpc, myWork, chats);
   registerSyncIpc(featureIpc, cases, foregroundSync);
   registerCasesIpc(
     featureIpc,
@@ -956,6 +1046,30 @@ export async function startApplication() {
         settings,
         zendesk,
         connections,
+        ...(sync && {
+          replyWatch: {
+            load: (site, op) =>
+              sync.onlineFor(
+                op.context,
+                (transport, id, signal) =>
+                  transport.zendeskReplyWatch?.(
+                    id,
+                    site,
+                    AbortSignal.any([op.signal, signal]),
+                  ) ?? Promise.resolve(undefined),
+              ),
+            record: (observation, op) =>
+              sync.onlineFor(op.context, (transport, id, signal) => {
+                if (!transport.recordZendeskReplies)
+                  throw Error('Reply tracking is unavailable.');
+                return transport.recordZendeskReplies(
+                  id,
+                  observation,
+                  AbortSignal.any([op.signal, signal]),
+                );
+              }),
+          },
+        }),
         allowOwnSlackPosts:
           !app.isPackaged && __SUPAHELP_DEV_SLACK_SELF_INTAKE__,
         available,
@@ -1090,6 +1204,21 @@ export async function startApplication() {
   });
   registerChatIpc({
     ipcMain: featureIpc,
+    assertSupportIntake: (target) => accounts.assertSupportIntake(target),
+    visibleChats: () => chats.visibleSnapshot(accounts.snapshot().context),
+    requestContext: async (chatId) => {
+      const target = chats.requestForChat(chatId);
+      if (!target) return;
+      try {
+        return await myWork.investigationContext(
+          accounts.snapshot().context,
+          target,
+        );
+      } catch {
+        chats.hideRequestInvestigation(target.id);
+        throw Error('request-chat-unavailable');
+      }
+    },
     removalBlocked: (chatId) => hasUnsettledActions([chatId]),
     sent: (chatId) => cases.chatSent(chatId),
     decided: async (chatId, decision) => {

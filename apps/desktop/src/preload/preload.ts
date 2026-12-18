@@ -66,6 +66,31 @@ const invoke = (channel: string, input?: unknown, supplied?: ContextStamp) => {
 };
 
 const api: SupahelpApi = {
+  listTransfers: (context, caseId) =>
+    call('sync:transfer-list', { context, caseId }),
+  offerTransfer: (context, draft) =>
+    call('sync:transfer-offer', { context, draft }),
+  updateTransfer: (context, command) =>
+    call('sync:transfer-update', { context, command }),
+  openRequestInvestigation: (context, id) =>
+    call('sync:request-investigation', { context, id }),
+  requestQueue: (context, after, organizationWide) =>
+    call('sync:request-queue', { context, after, organizationWide }),
+  getTeamRequest: (context, id) => call('sync:request-detail', { context, id }),
+  transitionTeamRequest: (context, id, command) =>
+    call('sync:request-transition', { context, id, command }),
+  suggestRequestRoutes: (context, query) =>
+    call('sync:request-routing', { context, query }),
+  requestQueueMetrics: (context) => call('sync:request-metrics', { context }),
+  listRequestDestinations: (context, requestId) =>
+    call('sync:request-directory', { context, requestId }),
+  createRequest: (context, draft) =>
+    call('sync:request-create', { context, draft }),
+  listMyWork: (context, query) => call('sync:my-work-list', { context, query }),
+  reviewMyWork: (context, review) =>
+    call('sync:my-work-review', { context, review }),
+  followUpMyWork: (context, followUp) =>
+    call('sync:my-work-follow-up', { context, followUp }),
   openCaseLink: (input) => call('sync:open-link', input),
   getCollaboration: (input) => call('sync:collaboration', input),
   collaborateCase: (input) => call('sync:collaborate', input),
@@ -112,6 +137,8 @@ const api: SupahelpApi = {
   exportPilotMetrics: (input) => call('pilot-metrics:export', input),
   deletePilotMetrics: (input) => call('pilot-metrics:delete', input),
   cancelDocumentWork: (input) => call('playbooks:cancel', input),
+  publication: (input) => call('playbooks:publication', input),
+  setChatPublication: (input) => call('chat:setPublication', input),
   getPlaybooks: (input) => call('playbooks:list', input),
   exportPlaybook: (input) => call('playbooks:export', input),
   openPlaybookLink: (input) => call('playbooks:openLink', input),
@@ -212,6 +239,8 @@ const api: SupahelpApi = {
   removeOrganizationMember: (input) =>
     invoke('accounts:remove-organization-member', input),
   leaveOrganization: (input) => invoke('accounts:leave', input),
+  setSupportWorkspace: (input) =>
+    invoke('accounts:set-support-workspace', input),
   renameOrganization: (input) => invoke('accounts:rename-organization', input),
   deleteOrganization: (input) => invoke('accounts:delete-organization', input),
   setOrganizationIcon: (input) => invoke('accounts:organization-icon', input),

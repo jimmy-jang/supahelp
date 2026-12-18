@@ -15,6 +15,7 @@ import { SidebarSearch } from './SidebarSearch';
 
 type View =
   | { kind: 'home' }
+  | { kind: 'my-work' }
   | { kind: 'chat'; id: string }
   | { kind: 'case'; id: string }
   | { kind: 'cases'; filter: CaseFilter }
@@ -201,6 +202,7 @@ export function Sidebar({
   onOpenCase,
   onOpenPlaybook,
   onNewPlaybook,
+  onPublishedPlaybooks,
   syncStatus,
   creatingPlaybook,
   playbookBusy,
@@ -221,6 +223,7 @@ export function Sidebar({
   openPlaybook?: string;
   onOpenPlaybook: (id: string) => void;
   onNewPlaybook?: () => void;
+  onPublishedPlaybooks?: () => void;
   syncStatus?: ReactNode;
   creatingPlaybook?: boolean;
   playbookBusy?: boolean;
@@ -292,6 +295,16 @@ export function Sidebar({
         <h2 className="flex h-[26px] items-center px-2 text-meta font-normal text-ink-3">
           Playbooks
         </h2>
+        {onPublishedPlaybooks && (
+          <button
+            type="button"
+            className={`${row} hover:bg-hover`}
+            onClick={onPublishedPlaybooks}
+          >
+            <Icon name="book" />
+            Published Playbooks
+          </button>
+        )}
         {onNewPlaybook && (
           <button
             type="button"

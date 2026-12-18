@@ -30,7 +30,22 @@ import type { Encryption } from '../../platform/auth-store';
 import { TeamStore } from '../../platform/team-store.ts';
 import { TeamProjection } from './projection.ts';
 
-export type SyncTransport = {
+import type {
+  ZendeskReplyObservation,
+  ZendeskReplyWatch,
+} from '@supahelp/contracts/sync';
+
+export type SyncTransport = import('../my-work/service.ts').WorkTransport & {
+  zendeskReplyWatch?(
+    workspaceId: string,
+    site: string,
+    signal: AbortSignal,
+  ): Promise<ZendeskReplyWatch | undefined>;
+  recordZendeskReplies?(
+    workspaceId: string,
+    observation: ZendeskReplyObservation,
+    signal: AbortSignal,
+  ): Promise<void>;
   customers?(
     workspace: string,
     caseId: string,
@@ -57,6 +72,7 @@ export type SyncTransport = {
   lookup?(
     id: string,
     signal: AbortSignal,
+    workspaceId?: string,
   ): Promise<{ workspaceId: string; caseId: string }>;
   preferences?(
     value: import('../../../contracts/sync').NotificationPreferences,

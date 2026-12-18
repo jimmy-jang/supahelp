@@ -157,3 +157,20 @@ function ShotBlock({
     </div>
   );
 }
+
+export function PublishedPlaybookContent({
+  playbook,
+}: {
+  playbook: import('@supahelp/contracts/playbooks').PublishedPlaybook;
+}) {
+  return (
+    <>
+      <h3 className="m-0 text-title font-semibold">{playbook.title}</h3>
+      <p className="my-2 text-meta text-ink-2">
+        Maintained by {playbook.maintainedBy} · Version {playbook.ref.version} ·
+        Organization
+      </p>
+      <p className="m-0 whitespace-pre-wrap wrap-anywhere">{playbook.text}</p>
+    </>
+  );
+}

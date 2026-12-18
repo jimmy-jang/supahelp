@@ -32,6 +32,7 @@ export type ContextStamp = {
   context: ActiveContext;
 };
 export type Scoped<T> = T & { context: ContextStamp };
+export type TeamCaseTarget = { organizationId: string; workspaceId: string };
 export type AccountSnapshot = {
   membersWorkspaceId?: string;
   revision: number;
@@ -45,7 +46,12 @@ export type AccountSnapshot = {
   billingReturnId?: string;
   individualBillingRequired?: true;
   personalReadOnly?: boolean;
-  pendingCaseLink?: { id: string; target: string; local?: boolean };
+  pendingCaseLink?: {
+    id: string;
+    target: string;
+    local?: boolean;
+    team?: TeamCaseTarget;
+  };
   pendingInvitation?: {
     id: string;
     status:

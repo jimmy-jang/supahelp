@@ -4,6 +4,7 @@ import {
   ConnectionActions,
   modelCall,
   receiptForResult,
+  teamCaseEffects,
 } from '../../../src/main/features/connections/actions.ts';
 
 const schema = { type: 'object', properties: {}, additionalProperties: true };
@@ -117,4 +118,59 @@ test('an approval whose draft changed meanwhile is cancelled, not sent', async (
   await settled();
   assert.equal(runs(), 0);
   assert.equal(receipts[0].status, 'cancelled');
+});
+
+test('a stale ownership approval never reaches the provider and unknown effects stay open', async (t) => {
+  const scope = {
+    accountId: 'account',
+    organizationId: 'org',
+    workspaceId: 'workspace',
+    caseId: 'case',
+    securityGeneration: 1,
+    ownerRevision: 0,
+  };
+  let authority = false;
+  const open = new Set();
+  teamCaseEffects.capture = () => scope;
+  teamCaseEffects.begin = async (target, id) => {
+    assert.deepEqual(target, scope);
+    if (!authority) throw Error('Owner already changed');
+    open.add(id);
+    return true;
+  };
+  teamCaseEffects.finish = async (_target, id) => {
+    open.delete(id);
+  };
+  t.after(() => {
+    delete teamCaseEffects.capture;
+    delete teamCaseEffects.begin;
+    delete teamCaseEffects.finish;
+  });
+  const { actions, receipts, execute, runs } = setup();
+  const stale = actions.run('chat', tool, {}, () => {}, execute);
+  await settled();
+  await actions.decide(receipts[0].id, 'approve');
+  await assert.rejects(stale, /Owner already changed/);
+  assert.equal(runs(), 0);
+  assert.equal(receipts[0].status, 'cancelled');
+
+  authority = true;
+  const unknown = actions.run(
+    'chat',
+    tool,
+    {},
+    () => {},
+    async () => {
+      assert.equal(open.size, 1);
+      throw Error('Provider response disappeared');
+    },
+  );
+  await settled();
+  const id = receipts[0].id;
+  await actions.decide(id, 'approve');
+  await assert.rejects(unknown, /Provider response disappeared/);
+  assert.equal(receipts[0].status, 'unknown');
+  assert.equal(open.has(id), true);
+  await actions.decide(id, 'checked');
+  assert.equal(open.size, 0);
 });

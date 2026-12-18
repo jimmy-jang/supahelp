@@ -32,7 +32,7 @@ export function useCaseLinks({
         if (context.context.kind !== 'personal') {
           if (!(await leavePlaybook()) || !active || !isCurrent(context))
             return;
-          await window.supahelp.selectWorkspace({ kind: 'personal' });
+          await window.supahelp.selectWorkspace({ kind: 'personal' }, context);
           return;
         }
         const records = await window.supahelp.getCases(context);
@@ -60,6 +60,7 @@ export function useCaseLinks({
       const r = await window.supahelp.resolveCaseLink({
         context,
         id: pending.target,
+        pendingId: pending.id,
       });
       if (!active || !isCurrent(context)) return;
       if (!r.ok) {
@@ -69,7 +70,14 @@ export function useCaseLinks({
       const workspace = account.view?.workspaces.find(
         (w) => w.id === r.value.workspaceId,
       );
-      if (!workspace) {
+      if (
+        !workspace ||
+        (pending.team &&
+          (workspace.id !== pending.team.workspaceId ||
+            workspace.organizationId !== pending.team.organizationId ||
+            context.context.kind !== 'team' ||
+            context.context.organizationId !== pending.team.organizationId))
+      ) {
         setSyncNotice('This case is unavailable or you no longer have access.');
         return;
       }
@@ -78,11 +86,14 @@ export function useCaseLinks({
         context.context.workspaceId !== workspace.id
       ) {
         if (!(await leavePlaybook()) || !active || !isCurrent(context)) return;
-        const selected = await window.supahelp.selectWorkspace({
-          kind: 'team',
-          organizationId: workspace.organizationId,
-          workspaceId: workspace.id,
-        });
+        const selected = await window.supahelp.selectWorkspace(
+          {
+            kind: 'team',
+            organizationId: workspace.organizationId,
+            workspaceId: workspace.id,
+          },
+          context,
+        );
         if (!selected.ok && active) setSyncNotice(selected.error);
         return;
       }

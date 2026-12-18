@@ -22,6 +22,8 @@ import { ResolveService } from '../../src/main/features/cases/resolve';
 import { PlaybookScreenshots } from '../../src/main/platform/playbook-screenshots';
 import { SyncService } from '../../src/main/features/sync/service';
 import { TeamDocuments } from '../../src/main/features/sync/documents';
+import { registerMyWorkIpc } from '../../src/main/features/my-work/ipc';
+import { MyWorkService } from '../../src/main/features/my-work/service';
 import { registerSyncIpc } from '../../src/main/features/sync/ipc';
 import { teamApi } from '../../src/main/integrations/team-api';
 import { ChatService } from '../../src/main/features/chat/service';
@@ -167,7 +169,12 @@ export async function boot(
     (id, update) => chats.caseUpdated(id, update),
     credentials,
   );
-  const chats = new ChatService(models, (s) => publish('chat:changed', s));
+  const chats = new ChatService(models, (s) =>
+    publish(
+      'chat:changed',
+      chats.visibleSnapshot(accounts.snapshot().context, s),
+    ),
+  );
   cases.teamChats = {
     get: (chatId) => chats.teamCase(chatId),
     link: (chatId, caseId) => chats.linkTeamCase(chatId, caseId),
@@ -212,17 +219,44 @@ export async function boot(
     encryption,
     (e) => delivered.push(e.id),
   );
+  let delayedCaseLookup:
+    | { path: string; hold: () => Promise<void> }
+    | undefined;
+  const collaborationFetch: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    const url = input instanceof Request ? input.url : String(input);
+    if (delayedCaseLookup && new URL(url).pathname === delayedCaseLookup.path) {
+      const { hold } = delayedCaseLookup;
+      delayedCaseLookup = undefined;
+      await hold();
+    }
+    return response;
+  };
   registerCollaborationIpc(
     scoped,
     cases,
     sync,
     accounts,
-    teamApi(origin, auth.token, fetch, true),
+    teamApi(origin, auth.token, collaborationFetch, true),
     notifications,
   );
+  const myWork = new MyWorkService(
+    accounts,
+    teamApi(origin, auth.token, fetch, true),
+    () => cases.operationSignal(),
+  );
+  registerMyWorkIpc(scoped, myWork, chats);
   registerSyncIpc(scoped, cases, sync);
   registerChatIpc({
     ipcMain: scoped,
+    assertSupportIntake: (target) => accounts.assertSupportIntake(target),
+    visibleChats: () => chats.visibleSnapshot(accounts.snapshot().context),
+    requestContext: async (id) => {
+      const target = chats.requestForChat(id);
+      return target
+        ? myWork.investigationContext(accounts.snapshot().context, target)
+        : undefined;
+    },
     getWindow: () => window,
     location,
     provider: claude,
@@ -254,6 +288,18 @@ export async function boot(
     books,
     accounts,
     screenshots,
+    delayCaseLookup(caseId: string) {
+      const started = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
+      delayedCaseLookup = {
+        path: `/v1/cases/${caseId}`,
+        hold: () => {
+          started.resolve();
+          return released.promise;
+        },
+      };
+      return { started: started.promise, release: released.resolve };
+    },
     async close() {
       window.destroy();
       await chats.close();

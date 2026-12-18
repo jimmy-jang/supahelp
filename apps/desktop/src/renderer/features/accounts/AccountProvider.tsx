@@ -13,6 +13,8 @@ import type {
   ContextStamp,
   FeatureFlagKey,
 } from '../../../contracts/accounts';
+import type { WorkBucket, WorkRow } from '@supahelp/contracts/sync';
+import type { TeamCaseTarget } from '../../../contracts/accounts';
 import type { Reply } from '../../../contracts/chat';
 import { isContextChanged, newerAccount, sameContext } from './snapshots';
 import { rememberWorkspace } from './workspace-preference';
@@ -25,7 +27,24 @@ const initial: AccountSnapshot = {
   members: [],
   invitations: [],
 };
+type WorkNavigation = {
+  bucket: WorkBucket;
+  scroll: { current: number };
+  loadedPages: Partial<Record<WorkBucket, number>>;
+  opened?: WorkRow;
+  intake?: TeamCaseTarget;
+};
+
+const freshWorkNavigation = (): WorkNavigation => ({
+  bucket: 'needs-me',
+  scroll: { current: 0 },
+  loadedPages: {},
+});
+const organizationOf = (stamp: ContextStamp) =>
+  stamp.context.kind === 'team' ? stamp.context.organizationId : undefined;
+
 type AccountState = {
+  workNavigation: { current: WorkNavigation };
   snapshot: AccountSnapshot;
   busy: boolean;
   error?: string;
@@ -45,6 +64,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<string>();
   const latest = useRef(snapshot);
+  const workNavigation = useRef(freshWorkNavigation());
   latest.current = snapshot;
   const pending = useRef(false),
     intents = useRef(new Map<string, string>());
@@ -71,6 +91,11 @@ export function AccountProvider({ children }: { children: ReactNode }) {
           setBusy(false);
           setError(undefined);
         }
+        if (
+          current.context.accountId !== next.context.accountId ||
+          organizationOf(current.context) !== organizationOf(next.context)
+        )
+          workNavigation.current = freshWorkNavigation();
         latest.current = next;
         setSnapshot(next);
       }
@@ -139,7 +164,9 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     [run],
   );
   return (
-    <AccountContext value={{ snapshot, busy, error, isCurrent, run, mutate }}>
+    <AccountContext
+      value={{ snapshot, busy, error, isCurrent, run, mutate, workNavigation }}
+    >
       {loaded ? (
         <Fragment key={snapshot.context.generation}>{children}</Fragment>
       ) : (

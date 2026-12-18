@@ -1,3 +1,7 @@
+import type {
+  PublicationCommand,
+  PublicationRef,
+} from '@supahelp/contracts/playbooks';
 import { composerState, latestRunChat } from '../../../contracts/cases.ts';
 import { documentId } from '../../../contracts/document-id.ts';
 import type { BrowserWindow, IpcMain } from 'electron';
@@ -136,6 +140,58 @@ export function registerPlaybooksIpc(
       }
     });
   handle('playbooks:list', [], (_a, op) => books.snapshot(op));
+  handle('playbooks:publication', ['command'], (a, op) => {
+    const { command } = a as DocumentRequest & { command?: PublicationCommand };
+    if (
+      !command ||
+      typeof command !== 'object' ||
+      ![
+        'search',
+        'read',
+        'used',
+        'manage',
+        'publish',
+        'withdraw',
+        'propose',
+      ].includes(command.action)
+    )
+      throw Error('invalid-entry');
+    return books.publication(command, op);
+  });
+  handle('chat:setPublication', ['chatId', 'ref'], async (a, op) => {
+    const { ref } = a as DocumentRequest & { ref?: PublicationRef | null };
+    if (
+      !a.chatId ||
+      op.context.context.kind !== 'team' ||
+      !chats
+        .snapshot()
+        .chats.some(({ id, status }) => id === a.chatId && status === 'idle')
+    )
+      throw Error('invalid-entry');
+    if (ref !== null) {
+      if (
+        !ref ||
+        typeof ref.id !== 'string' ||
+        !Number.isSafeInteger(ref.version)
+      )
+        throw Error('invalid-entry');
+      const approved = await books.publication({ action: 'read', ref }, op);
+      if (
+        !chats
+          .snapshot()
+          .chats.some(({ id, status }) => id === a.chatId && status === 'idle')
+      )
+        throw Error('invalid-entry');
+      chats.setChatPublication(a.chatId, {
+        ...approved.ref,
+        organizationId: op.context.context.organizationId,
+      });
+    } else {
+      chats.setChatPublication(a.chatId, undefined);
+    }
+    return null;
+  });
+
   handle('playbooks:openLink', ['text'], async (a) => {
     const url = typeof a.text === 'string' && safePlaybookLink(a.text);
     if (!url || !files) throw Error('invalid-entry');

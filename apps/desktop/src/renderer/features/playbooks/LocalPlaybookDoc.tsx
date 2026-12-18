@@ -11,6 +11,8 @@ import { InlineTitle } from '../../components/InlineTitle';
 import { Popover, menuRow } from '../../components/Popover';
 import { useFeatureFlag } from '../accounts/AccountProvider';
 import { MarkdownPreview } from './MarkdownPreview';
+import type { ContextStamp } from '../../../contracts/accounts';
+import { ManagePublication } from './PublishedPlaybooks';
 import { ScreenshotReview } from './ScreenshotReview';
 import { usePlaybookEditor } from './usePlaybookEditor';
 import type { usePlaybooks } from './usePlaybooks';
@@ -71,6 +73,7 @@ export function LocalPlaybookDoc({
   guard,
   removed,
   readOnly = false,
+  publicationContext,
 }: {
   playbook: PlaybookRecord;
   documents: Documents;
@@ -80,7 +83,9 @@ export function LocalPlaybookDoc({
   guard: React.RefObject<() => Promise<boolean>>;
   removed: boolean;
   readOnly?: boolean;
+  publicationContext?: ContextStamp;
 }) {
+  const [manage, setManage] = useState(false);
   const confirm = useConfirmation();
   const showEscalationHandoff = useFeatureFlag('release.playbook-templates');
   const starters = showEscalationHandoff
@@ -580,6 +585,21 @@ export function LocalPlaybookDoc({
         )}
       </h1>
       {meta}
+      {publicationContext && p.published && !removed && !editing && (
+        <div className="mt-2">
+          <Button kind="secondary" onClick={() => setManage(true)}>
+            Organization publication
+          </Button>
+          {manage && (
+            <ManagePublication
+              key={publicationContext.generation}
+              source={p}
+              context={publicationContext}
+              onClose={() => setManage(false)}
+            />
+          )}
+        </div>
+      )}
       {editing && mode !== 'preview' && insertBar}
       {editing && mode === 'edit' && !content.markdown && (
         <div className="flex flex-wrap items-center gap-2 pt-3">
