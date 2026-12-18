@@ -972,14 +972,28 @@ export class AccountService {
           ...entry,
           actions: actions(entry.actions ?? []),
         };
-      const connecting =
-        entry.state === 'connecting' &&
+      const pending =
+        (entry.state === 'connecting' || !!entry.instanceOf) &&
         (await this.canManageConnection(capability, true));
+      const connecting = entry.state === 'connecting' && pending;
+      const accountRestricted = !!entry.instanceOf && !pending;
+      const setupMessage = accountRestricted
+        ? stamp.accountId && (await this.access.allows(capability, null))
+          ? 'Sign out of Supahelp to use or remove this connection. It was set up while signed out.'
+          : 'Sign in with the Supahelp account you used to set up this connection to use or remove it.'
+        : entry.state === 'connected'
+          ? 'Connect this service to use it with your current Supahelp account.'
+          : undefined;
+      // Connection failures use fixed messages safe to show without credentials.
+      const failed =
+        entry.state === 'error' && typeof entry.message === 'string';
       return {
         ...entry,
-        state: connecting ? 'connecting' : 'disconnected',
+        state: connecting ? 'connecting' : failed ? 'error' : 'disconnected',
         account: undefined,
         postgres: undefined,
+        ...(entry.instanceOf ? { canRemove: false } : {}),
+        ...(accountRestricted ? { accountRestricted } : {}),
         ...(entry.instanceOf === 'postgres' ? { name: 'PostgreSQL' } : {}),
         site: undefined,
         role: undefined,
@@ -991,10 +1005,10 @@ export class AccountService {
         // Failure messages are fixed, account-free text from Connections; keep
         // them so a failed sign-in doesn't look like nothing happened.
         message:
-          (connecting || entry.state === 'error') &&
-          typeof entry.message === 'string'
+          !accountRestricted &&
+          (failed || (connecting && typeof entry.message === 'string'))
             ? entry.message
-            : 'Connect for this Supahelp account.',
+            : setupMessage,
         ...(entry.fields
           ? {
               fields: entry.fields.map((f: Record<string, any>) => {

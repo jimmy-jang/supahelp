@@ -412,8 +412,13 @@ export function scopedFeatureIpc(
                   channel.endsWith(':disconnect') ||
                     channel === 'connections:finish',
                 ))
-              )
+              ) {
+                if (channel === 'connections:remove')
+                  throw Error(
+                    'Return to the account or signed-out session you used to set up this connection before removing it.',
+                  );
                 throw Error('Connect this tool for the current account.');
+              }
             }
           }
           if (generation !== service.generation())

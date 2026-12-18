@@ -53,6 +53,7 @@ export type ConnectionGroupId = (typeof connectionGroups)[number]['id'];
 
 export type CatalogTool = {
   id: string;
+  logoId?: string;
   abbr: string;
   name: string;
   group: ConnectionGroupId;

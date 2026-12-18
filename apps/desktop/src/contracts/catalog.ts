@@ -59,6 +59,9 @@ export type PostgresColumn = {
 export type CatalogConnection = ConnectionDefinition & {
   // Set on one of the user's own servers/APIs: the template it was added from.
   instanceOf?: string;
+  // The current Supahelp session cannot use or manage this saved setup.
+  accountRestricted?: boolean;
+  canRemove?: boolean;
   postgres?: { columns: PostgresColumn[]; selected: string[] };
   revision: number;
   state: 'disconnected' | 'connecting' | 'connected' | 'error';

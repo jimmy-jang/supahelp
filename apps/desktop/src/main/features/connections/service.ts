@@ -217,7 +217,7 @@ export class Connections {
     for (const provider of connectionProviders) this.add(provider.id, provider);
     this.loaded = this.restore(discover);
   }
-  private add(id: string, provider: ConnectionProvider) {
+  private add(id: string, provider: ConnectionProvider, register = true) {
     const item: Runtime = {
       id,
       provider,
@@ -265,7 +265,7 @@ export class Connections {
         ? 'Microsoft accepted the email for sending.'
         : undefined,
     );
-    this.items.set(id, item);
+    if (register) this.items.set(id, item);
     return item;
   }
   private nameOf(item: Runtime) {
@@ -672,11 +672,15 @@ export class Connections {
       );
     if (['custom-mcp', 'custom-api', 'postgres'].includes(input?.id))
       throw Error('Add this as a new connection.');
-    const item = isCustomInstance(input?.id)
-      ? (this.items.get(input.id) ?? this.add(input.id, providerFor(input.id)))
-      : this.item(input.id);
     const p = providerFor(input.id);
     const { values } = connectionSetup(input);
+    const existing = this.items.get(input.id);
+    const newPostgres = p.id === 'postgres' && !existing;
+    const item =
+      existing ??
+      (isCustomInstance(input.id)
+        ? this.add(input.id, p, !newPostgres)
+        : this.item(input.id));
     if (p.id === 'outlook' && !oauthAvailable(p.id))
       throw new ProviderError(
         'Outlook sign-in is not configured in this build.',
@@ -692,7 +696,7 @@ export class Connections {
         if (!this.broker) throw new OAuthBrokerError('unavailable');
         await this.broker.requireSignIn(new AbortController().signal);
       }
-      await this.disconnect(input.id, guard);
+      if (!newPostgres) await this.disconnect(input.id, guard);
       guard?.();
       item.record = {
         access: p.readOnly ? 'read' : input.access,
@@ -700,7 +704,7 @@ export class Connections {
         actions: item.record.actions,
       };
       item.state = 'connecting';
-      this.publish();
+      if (!newPostgres) this.publish();
       const epoch = item.epoch;
       try {
         await this.establish(item, true, guard);
@@ -721,8 +725,10 @@ export class Connections {
                     ? 'Authorization was canceled or timed out. You can try again.'
                     : 'This connection did not finish. Check your account permissions and region, then try again.';
           await item.remote?.close();
+          if (newPostgres) throw new ProviderError(item.message);
         }
       }
+      if (newPostgres) this.items.set(item.id, item);
       this.publish();
       return this.snapshot();
     } finally {

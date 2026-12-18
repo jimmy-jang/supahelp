@@ -116,15 +116,18 @@ test(
         );
       }
       const id = 'postgres-aabbccdd';
-      const badLogin = await connections.connect({
-        id,
-        access: 'write',
-        values: { ...values, key: 'wrong-password' },
-      });
-      assert.match(
-        badLogin.connections.find((item) => item.id === id).message,
-        /rejected the database login/,
+      await assert.rejects(
+        connections.connect({
+          id,
+          access: 'write',
+          values: { ...values, key: 'wrong-password' },
+        }),
+        /Check the username, password, and port/,
       );
+      assert.ok(
+        !connections.snapshot().connections.some((item) => item.id === id),
+      );
+      assert.ok(!records.has(id));
       const snapshot = await connections.connect({
         id,
         access: 'write',

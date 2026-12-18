@@ -70,6 +70,7 @@ export function Connections({
       {
         ...template,
         id: c.id,
+        logoId: c.instanceOf === 'postgres' ? template.id : undefined,
         abbr: c.name.slice(0, 2).toUpperCase(),
         name: c.name,
         summary: host
@@ -336,7 +337,7 @@ function ToolCard({
     >
       <span className={blocked ? 'opacity-50 grayscale' : undefined}>
         <ToolTile
-          id={tool.id}
+          id={tool.logoId ?? tool.id}
           abbr={tool.abbr}
           needsYou={status === 'reconnect'}
         />
@@ -385,7 +386,7 @@ function ConnectionDetail({
       </button>
       <div className="flex items-center gap-3.5 border-b border-line pb-[22px]">
         <ToolTile
-          id={tool.id}
+          id={tool.logoId ?? tool.id}
           abbr={tool.abbr}
           large
           needsYou={status === 'reconnect'}

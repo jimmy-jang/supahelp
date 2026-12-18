@@ -670,4 +670,41 @@ test('an account can use its own connections and approvals in Team', async () =>
   owner = 'someone-else';
   assert.equal(await service.canUse('catalog:github-issues'), false);
   assert.deepEqual((await scoped('github-issues')).actions, []);
+
+  const catalog = async () =>
+    (
+      await service.scopeSnapshot('connections:status', {
+        connections: [
+          {
+            id: 'postgres-0000abcd',
+            instanceOf: 'postgres',
+            state: 'connected',
+          },
+          {
+            id: 'custom-api-0000abcd',
+            instanceOf: 'custom-api',
+            state: 'disconnected',
+          },
+          { id: 'postgres', state: 'disconnected' },
+          { id: 'gmail', state: 'disconnected', requiresSupahelpAccount: true },
+        ],
+      })
+    ).connections;
+  let [postgres, api, template, gmail] = await catalog();
+  for (const saved of [postgres, api]) {
+    assert.equal(saved.accountRestricted, true);
+    assert.equal(saved.canRemove, false);
+    assert.match(saved.message, /Sign in with the Supahelp account/);
+  }
+  assert.equal(template.message, undefined);
+  assert.equal(gmail.message, undefined);
+  owner = null;
+  [postgres] = await catalog();
+  assert.match(postgres.message, /Sign out of Supahelp/);
+  const attempt = await service.beginConnection('catalog:custom-api-0000abcd');
+  service.finishConnection('catalog:custom-api-0000abcd', attempt, true);
+  [, api] = await catalog();
+  assert.equal(api.accountRestricted, undefined);
+  assert.equal(api.canRemove, false);
+  assert.equal(api.message, undefined);
 });

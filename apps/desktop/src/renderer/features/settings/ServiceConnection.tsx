@@ -53,6 +53,7 @@ export function ServiceConnection({
     id === 'custom-api' || connection?.instanceOf === 'custom-api';
   const connected = connection?.state === 'connected';
   const connecting = connection?.state === 'connecting';
+  const failed = !!error || connection?.state === 'error';
   const needsSignIn =
     connection?.requiresSupahelpAccount && !account.snapshot.view?.account;
   useEffect(() => {
@@ -77,7 +78,7 @@ export function ServiceConnection({
     setBusy(true);
     setError(undefined);
     const target = isNew ? newId(id) : id;
-    if (isNew) creating.current = target;
+    if (isNew && !isPostgres) creating.current = target;
     const setup = {
       id: target,
       access:
@@ -96,11 +97,18 @@ export function ServiceConnection({
           ),
     };
     const request = window.supahelp.connectConnection(setup);
-    setValues({});
+    setValues(isPostgres ? { ...values, key: '' } : {});
     try {
       const reply = await request;
       if (!reply.ok) setError(reply.error);
-      else if (isNew) onCreated?.(target);
+      else if (
+        isNew &&
+        (!isPostgres ||
+          reply.value.connections.some(
+            (item) => item.id === target && item.state === 'connected',
+          ))
+      )
+        onCreated?.(target);
     } catch {
       setError('This service could not connect.');
     } finally {
@@ -108,6 +116,16 @@ export function ServiceConnection({
     }
   };
   if (!connection) return <Note>{error || 'Loading connection setup…'}</Note>;
+  if (connection.accountRestricted)
+    return (
+      <Group label="Your connection">
+        <Card>
+          <p role="status" className="m-0 px-3.5 py-3 text-meta text-ink-2">
+            {connection.message}
+          </p>
+        </Card>
+      </Group>
+    );
   const redirect = connection.fields.find(
     (field) => field.key === 'redirectUri',
   )?.value;
@@ -189,8 +207,8 @@ export function ServiceConnection({
         <Card>
           {(error || connection.message) && (
             <p
-              role={error ? 'alert' : 'status'}
-              className={`m-0 px-3.5 py-3 text-meta ${error ? 'text-bad' : 'text-ink-2'}`}
+              role={failed ? 'alert' : 'status'}
+              className={`m-0 px-3.5 py-3 text-meta ${failed ? 'text-bad' : 'text-ink-2'}`}
             >
               {error || connection.message}
             </p>
@@ -473,27 +491,29 @@ export function ServiceConnection({
           </Card>
         </Group>
       )}
-      {connection.instanceOf && (
-        <Group label="Remove">
-          <Card>
-            <Row
-              title={`Remove ${connection.name}`}
-              description="Disconnects it and deletes its saved settings and action receipts from this computer."
-            >
-              <Button
-                kind="ghost"
-                onClick={async () => {
-                  const reply = await window.supahelp.removeConnection(id);
-                  if (reply.ok) onRemoved?.();
-                  else setError(reply.error);
-                }}
+      {connection.instanceOf &&
+        connection.canRemove !== false &&
+        !connecting && (
+          <Group label="Remove">
+            <Card>
+              <Row
+                title={`Remove ${connection.name}`}
+                description="Disconnects it and deletes its saved settings and action receipts from this computer."
               >
-                Remove
-              </Button>
-            </Row>
-          </Card>
-        </Group>
-      )}
+                <Button
+                  kind="ghost"
+                  onClick={async () => {
+                    const reply = await window.supahelp.removeConnection(id);
+                    if (reply.ok) onRemoved?.();
+                    else setError(reply.error);
+                  }}
+                >
+                  Remove
+                </Button>
+              </Row>
+            </Card>
+          </Group>
+        )}
     </>
   );
 }
@@ -511,6 +531,47 @@ function PostgresScope({
   const relations = Map.groupBy(scope.columns, (item) =>
     JSON.stringify([item.schema, item.relation]),
   );
+  const fieldKey = ({
+    schema,
+    relation,
+    column,
+  }: (typeof scope.columns)[number]) =>
+    JSON.stringify([schema, relation, column]);
+  const setFields = (keys: string[], checked: boolean) => {
+    setMessage('');
+    setSelection((prior) => {
+      const next = new Set(prior);
+      for (const key of keys) {
+        if (checked) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
+  };
+  const selectAll = (
+    keys: string[],
+    selected: number,
+    label: string,
+    accessibleLabel = label,
+    className = '',
+  ) => (
+    <label
+      className={`flex items-center gap-2 text-meta text-ink-2 ${className}`}
+    >
+      <input
+        type="checkbox"
+        aria-label={accessibleLabel}
+        checked={selected === keys.length}
+        ref={(input) => {
+          if (input)
+            input.indeterminate = selected > 0 && selected < keys.length;
+        }}
+        disabled={busy}
+        onChange={(event) => setFields(keys, event.currentTarget.checked)}
+      />
+      {label}
+    </label>
+  );
   return (
     <Group label="PostgreSQL columns available to chat">
       <Card>
@@ -519,50 +580,55 @@ function PostgresScope({
             Select the columns chat can use for lookups and filters. Returned
             values may be sent to your selected AI model and retained in chat.
           </Note>
-          {relations.size === 0 && (
+          {relations.size === 0 ? (
             <Note>No readable columns found for this database role.</Note>
+          ) : (
+            selectAll(
+              scope.columns.map(fieldKey),
+              scope.columns.filter((column) => selection.has(fieldKey(column)))
+                .length,
+              'Select all available fields',
+            )
           )}
           <div className="max-h-80 overflow-auto">
-            {[...relations.entries()].map(([relation, columns]) => (
-              <details key={relation} className="py-1">
-                <summary className="cursor-pointer text-body text-ink">
-                  {columns[0].schema}.{columns[0].relation}
-                  {' · '}
-                  {
-                    columns.filter(({ schema, relation, column }) =>
-                      selection.has(JSON.stringify([schema, relation, column])),
-                    ).length
-                  }{' '}
-                  selected
-                </summary>
-                {columns.map(({ schema, relation, column, type }) => {
-                  const key = JSON.stringify([schema, relation, column]);
-                  return (
-                    <label
-                      className="flex items-center gap-2 py-1 pl-4 text-meta text-ink-2"
-                      key={key}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selection.has(key)}
-                        disabled={busy}
-                        onChange={(event) => {
-                          const checked = event.currentTarget.checked;
-                          setMessage('');
-                          setSelection((prior) => {
-                            const next = new Set(prior);
-                            if (checked) next.add(key);
-                            else next.delete(key);
-                            return next;
-                          });
-                        }}
-                      />
-                      {column} ({type})
-                    </label>
-                  );
-                })}
-              </details>
-            ))}
+            {[...relations.entries()].map(([relation, columns]) => {
+              const table = `${columns[0].schema}.${columns[0].relation}`;
+              const keys = columns.map(fieldKey);
+              const selected = keys.filter((key) => selection.has(key)).length;
+              return (
+                <details key={relation} className="py-1">
+                  <summary className="cursor-pointer text-body text-ink">
+                    {table} · {selected} selected
+                  </summary>
+                  {selectAll(
+                    keys,
+                    selected,
+                    'Select all fields',
+                    `Select all fields in ${table}`,
+                    'py-1 pl-4',
+                  )}
+                  {columns.map((field) => {
+                    const key = fieldKey(field);
+                    return (
+                      <label
+                        className="flex items-center gap-2 py-1 pl-4 text-meta text-ink-2"
+                        key={key}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selection.has(key)}
+                          disabled={busy}
+                          onChange={(event) =>
+                            setFields([key], event.currentTarget.checked)
+                          }
+                        />
+                        {field.column} ({field.type})
+                      </label>
+                    );
+                  })}
+                </details>
+              );
+            })}
           </div>
           <div className="self-start">
             <Button

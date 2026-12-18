@@ -134,8 +134,14 @@ const properties = {
 
 function databaseError(error: unknown) {
   const code = (error as { code?: string })?.code ?? '';
+  if (code === '28P01')
+    return new ProviderError(
+      'PostgreSQL rejected the username or password. Check the username, password, and port for this server.',
+    );
   if (code.startsWith('28'))
-    return new ProviderError('PostgreSQL rejected the database login.');
+    return new ProviderError(
+      'PostgreSQL rejected the database login. Check whether the server allows this user to connect to this database from this host.',
+    );
   if (code === '3D000')
     return new ProviderError(
       'The requested PostgreSQL database does not exist.',

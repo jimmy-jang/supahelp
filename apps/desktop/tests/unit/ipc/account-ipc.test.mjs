@@ -145,6 +145,19 @@ test('team IPC permits connector settings, chat and approvals on connections the
     false,
   );
   assert.equal(connectorCalls, 3);
+  let removed = false;
+  ipc.handle('connections:remove', () => {
+    removed = true;
+    return { ok: true };
+  });
+  const remove = (id) =>
+    handlers.get('connections:remove')(event, { context, input: { id } });
+  const denied = await remove('postgres-0000abcd');
+  assert.equal(denied.ok, false);
+  assert.match(denied.error, /before removing it/);
+  assert.equal(removed, false);
+  assert.equal((await remove('custom-api-0000abcd')).ok, true);
+  assert.equal(removed, true);
   assert.equal(
     (await handlers.get('chat:send')(event, { context: {}, input: {} })).ok,
     false,
