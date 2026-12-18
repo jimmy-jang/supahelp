@@ -54,15 +54,19 @@ export function registerConnectionsIpc(
   };
   handle('connections:status', () => connections.status());
   handle('connections:guide', (input) => connections.guide(id(input)));
-  handle('connections:connect', async (input, guard) => {
-    id(input);
-    chats.refreshTools();
-    try {
-      return await connections.connect(input as CatalogSetup, guard);
-    } finally {
+  handle(
+    'connections:connect',
+    async (input, guard) => {
+      id(input);
       chats.refreshTools();
-    }
-  });
+      try {
+        return await connections.connect(input as CatalogSetup, guard);
+      } finally {
+        chats.refreshTools();
+      }
+    },
+    400000,
+  );
   handle(
     'connections:api-spec',
     (input) => loadApiSpec(input as unknown as ApiSpecRequest),
@@ -96,6 +100,24 @@ export function registerConnectionsIpc(
     if (typeof input.url !== 'string') throw Error('Invalid return.');
     return connections.finish(id(input), input.url, guard);
   });
+  handle(
+    'connections:postgres-scope',
+    async (input, guard) => {
+      const selected = input.selected;
+      if (
+        !Array.isArray(selected) ||
+        selected.some((key) => typeof key !== 'string')
+      )
+        throw Error('Invalid PostgreSQL scope.');
+      chats.refreshTools();
+      try {
+        await connections.setPostgresScope(id(input), selected, guard);
+      } finally {
+        chats.refreshTools();
+      }
+    },
+    500000,
+  );
   handle('connections:review-reads', async (input, guard) => {
     if (
       !Array.isArray(input.tools) ||

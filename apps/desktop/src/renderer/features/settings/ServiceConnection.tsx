@@ -46,7 +46,9 @@ export function ServiceConnection({
   // "Your REST API" builds its own values from the form; ready means they are complete.
   const custom = useRef<Record<string, string>>({});
   const [customBlocker, setCustomBlocker] = useState<string>();
-  const isNew = id === 'custom-mcp' || id === 'custom-api';
+  const isNew = ['custom-mcp', 'custom-api', 'postgres'].includes(id);
+  const isPostgres = id === 'postgres' || connection?.instanceOf === 'postgres';
+  const native = isPostgres || id === 'powershell';
   const isCustomApi =
     id === 'custom-api' || connection?.instanceOf === 'custom-api';
   const connected = connection?.state === 'connected';
@@ -213,14 +215,20 @@ export function ServiceConnection({
           )}
           {connecting && (
             <>
-              <Row title="Finish sign-in in your browser…">
+              <Row
+                title={
+                  native
+                    ? 'Testing connection…'
+                    : 'Finish sign-in in your browser…'
+                }
+              >
                 <Button
                   kind="secondary"
                   onClick={() =>
                     run(() => window.supahelp.disconnectConnection(id))
                   }
                 >
-                  Cancel sign-in
+                  {native ? 'Cancel connection' : 'Cancel sign-in'}
                 </Button>
               </Row>
               {connection.verificationCode && (
@@ -397,17 +405,22 @@ export function ServiceConnection({
                   />
                 )}
                 <Button type="submit" disabled={busy || !!needsSignIn}>
-                  {connection.state === 'error'
-                    ? `Reconnect ${connection.name}`
-                    : id === 'outlook'
-                      ? 'Sign in with Microsoft'
-                      : `Connect ${connection.name}`}
+                  {isPostgres
+                    ? 'Test connection'
+                    : connection.state === 'error'
+                      ? `Reconnect ${connection.name}`
+                      : id === 'outlook'
+                        ? 'Sign in with Microsoft'
+                        : `Connect ${connection.name}`}
                 </Button>
               </div>
             </form>
           )}
         </Card>
       </Group>
+      {connected && connection.postgres && (
+        <PostgresScope key={id} id={id} scope={connection.postgres} />
+      )}
       {connected && (
         <Abilities
           name={connection.name}
@@ -482,5 +495,112 @@ export function ServiceConnection({
         </Group>
       )}
     </>
+  );
+}
+
+function PostgresScope({
+  id,
+  scope,
+}: {
+  id: string;
+  scope: NonNullable<CatalogConnection['postgres']>;
+}) {
+  const [selection, setSelection] = useState(() => new Set(scope.selected));
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const relations = Map.groupBy(scope.columns, (item) =>
+    JSON.stringify([item.schema, item.relation]),
+  );
+  return (
+    <Group label="PostgreSQL columns available to chat">
+      <Card>
+        <div className="flex flex-col gap-3 px-3.5 py-3">
+          <Note>
+            Select the columns chat can use for lookups and filters. Returned
+            values may be sent to your selected AI model and retained in chat.
+          </Note>
+          {relations.size === 0 && (
+            <Note>No readable columns found for this database role.</Note>
+          )}
+          <div className="max-h-80 overflow-auto">
+            {[...relations.entries()].map(([relation, columns]) => (
+              <details key={relation} className="py-1">
+                <summary className="cursor-pointer text-body text-ink">
+                  {columns[0].schema}.{columns[0].relation}
+                  {' · '}
+                  {
+                    columns.filter(({ schema, relation, column }) =>
+                      selection.has(JSON.stringify([schema, relation, column])),
+                    ).length
+                  }{' '}
+                  selected
+                </summary>
+                {columns.map(({ schema, relation, column, type }) => {
+                  const key = JSON.stringify([schema, relation, column]);
+                  return (
+                    <label
+                      className="flex items-center gap-2 py-1 pl-4 text-meta text-ink-2"
+                      key={key}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selection.has(key)}
+                        disabled={busy}
+                        onChange={(event) => {
+                          const checked = event.currentTarget.checked;
+                          setMessage('');
+                          setSelection((prior) => {
+                            const next = new Set(prior);
+                            if (checked) next.add(key);
+                            else next.delete(key);
+                            return next;
+                          });
+                        }}
+                      />
+                      {column} ({type})
+                    </label>
+                  );
+                })}
+              </details>
+            ))}
+          </div>
+          <div className="self-start">
+            <Button
+              kind="secondary"
+              disabled={
+                busy ||
+                (selection.size === scope.selected.length &&
+                  scope.selected.every((key) => selection.has(key)))
+              }
+              onClick={async () => {
+                setBusy(true);
+                setMessage('');
+                try {
+                  const reply = await window.supahelp.setPostgresScope(id, [
+                    ...selection,
+                  ]);
+                  setMessage(
+                    reply.ok
+                      ? 'Chat access saved.'
+                      : (reply.error ?? 'Could not save chat access.'),
+                  );
+                } catch {
+                  setMessage('Could not save chat access.');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Save chat access
+            </Button>
+          </div>
+          {message && (
+            <p role="status" className="m-0 text-meta text-ink-2">
+              {message}
+            </p>
+          )}
+        </div>
+      </Card>
+    </Group>
   );
 }

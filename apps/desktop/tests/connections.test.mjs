@@ -176,9 +176,9 @@ test('every catalog entry has a main-owned setup, with no duplicate provider IDs
     if (previous === undefined) delete process.env.SUPAHELP_GOOGLE_CLIENT_ID;
     else process.env.SUPAHELP_GOOGLE_CLIENT_ID = previous;
   });
-  assert.equal(connectionCatalog.length, 36);
-  assert.equal(connectionProviders.length, 34);
-  assert.equal(new Set(connectionProviders.map((p) => p.id)).size, 34);
+  assert.equal(connectionCatalog.length, 38);
+  assert.equal(connectionProviders.length, 36);
+  assert.equal(new Set(connectionProviders.map((p) => p.id)).size, 36);
   assert.deepEqual(
     connectionCatalog.map((p) => p.id).sort(),
     [...connectionProviders.map((p) => p.id), 'linear', 'zendesk'].sort(),
@@ -791,7 +791,7 @@ test('connection IPC rejects other frames and malformed requests before invoking
   );
   assert.equal(
     (await handlers.get('connections:status')(event)).value.connections.length,
-    34,
+    36,
   );
 });
 

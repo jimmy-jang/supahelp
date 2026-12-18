@@ -257,6 +257,7 @@ export function scopedFeatureIpc(
     'connections:finish',
     'connections:guide',
     'connections:review-reads',
+    'connections:postgres-scope',
   ]);
   // These connection channels return their own result, not the catalog snapshot.
   const ownReply = new Set([

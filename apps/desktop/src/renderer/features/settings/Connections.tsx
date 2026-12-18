@@ -58,7 +58,8 @@ export function Connections({
     if (statusOf(id) !== 'off') return;
     if (!catalog) return 'Checking availability…';
     if (catalog.pendingReview?.includes(id)) return 'Pending provider review';
-    if (unavailable.has(id)) return 'Unavailable in this build';
+    if (unavailable.has(id))
+      return id === 'powershell' ? 'Windows only' : 'Unavailable in this build';
   };
   // The user's own MCP servers and APIs: one entry each, shaped like a catalog tool.
   const own: CatalogTool[] = (catalog?.connections ?? []).flatMap((c) => {

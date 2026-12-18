@@ -181,6 +181,7 @@ test('builds without the account service or client IDs mark those connections un
       'hubspot-service',
       'intercom',
       'outlook',
+      ...(process.platform === 'win32' ? [] : ['powershell']),
       'salesforce',
       'salesforce-service',
       'slack',
@@ -193,7 +194,10 @@ test('builds without the account service or client IDs mark those connections un
       'https://accounts.test',
       async () => undefined,
     );
-    assert.deepEqual(await unavailable(broker), []);
+    assert.deepEqual(
+      await unavailable(broker),
+      process.platform === 'win32' ? [] : ['powershell'],
+    );
   } finally {
     keys.forEach((key, i) =>
       saved[i] === undefined
@@ -388,7 +392,9 @@ test('named connections never request developer app IDs, secrets or redirect URL
       provider.id,
     );
     if (
-      !['freshdesk', 'shortcut', 'gitbook', 'pagerduty'].includes(provider.id)
+      !['freshdesk', 'shortcut', 'gitbook', 'pagerduty', 'postgres'].includes(
+        provider.id,
+      )
     )
       assert.equal(
         provider.fields.some((field) => field.secret),

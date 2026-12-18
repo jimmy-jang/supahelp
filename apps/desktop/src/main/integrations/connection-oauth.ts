@@ -42,6 +42,7 @@ export type CatalogRecord = {
   client?: Awaited<ReturnType<OAuthClientProvider['clientInformation']>>;
   expiresAt?: number;
   draftBinding?: string;
+  postgresColumns?: string[];
   readTools?: Record<string, string>;
 };
 export type AuthEndpoints = {

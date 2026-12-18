@@ -979,6 +979,8 @@ export class AccountService {
         ...entry,
         state: connecting ? 'connecting' : 'disconnected',
         account: undefined,
+        postgres: undefined,
+        ...(entry.instanceOf === 'postgres' ? { name: 'PostgreSQL' } : {}),
         site: undefined,
         role: undefined,
         scopes: [],

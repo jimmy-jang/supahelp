@@ -980,8 +980,9 @@ export class ChatModels {
             replyIndex,
           )) ?? []) {
             if (
-              accountContext &&
-              !(await this.canUse(`catalog:${connection.id}`, !!background))
+              (background && connection.foregroundOnly) ||
+              (accountContext &&
+                !(await this.canUse(`catalog:${connection.id}`, !!background)))
             )
               continue;
             names.set(connection.id, connection.destination.split(' · ')[0]);

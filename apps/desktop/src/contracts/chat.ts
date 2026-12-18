@@ -366,6 +366,7 @@ export type SupahelpApi = import('./sync.ts').SyncApi &
     disconnectConnection(id: string): Promise<Reply<void>>;
     removeConnection(id: string): Promise<Reply<void>>;
     finishConnectionSignIn(id: string, url: string): Promise<Reply<void>>;
+    setPostgresScope(id: string, selected: string[]): Promise<Reply<void>>;
     reviewConnectionReads(
       id: string,
       tools: { name: string; fingerprint: string }[],

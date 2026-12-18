@@ -4,7 +4,8 @@ import type {
 } from '../../contracts/catalog';
 
 export type ConnectionProvider = ConnectionDefinition & {
-  transport: 'mcp' | 'api';
+  transport: 'mcp' | 'api' | 'native';
+  unavailable?: boolean;
   endpoint?: string;
   regions?: Record<string, string>;
   scopes?: string;
@@ -96,6 +97,52 @@ export const githubExtraReads = [
 
 // Provider facts stay in main. Only public form descriptions cross IPC.
 export const connectionProviders: ConnectionProvider[] = [
+  {
+    id: 'postgres',
+    name: 'PostgreSQL',
+    transport: 'native',
+    readOnly: true,
+    documentation:
+      'https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Connecting.html',
+    fields: [
+      field('name', 'Connection name'),
+      field('host', 'Host'),
+      field('port', 'Port', { value: '5432' }),
+      field('database', 'Database'),
+      field('username', 'Username'),
+      field('key', 'Password', { secret: true }),
+      field('tls', 'TLS', {
+        value: 'Verify certificate and hostname',
+        choices: ['Verify certificate and hostname', 'Local without TLS'],
+      }),
+      field('ca', 'Trusted CA certificate or bundle (PEM)', {
+        multiline: true,
+        optional: true,
+      }),
+    ],
+    instructions:
+      'Use a dedicated read-only database role. For private Aurora, connect to your VPN first. Use the Aurora endpoint hostname and paste the RDS CA bundle if needed. The reader endpoint can lag behind recent writes. Chat can access only the columns you approve. Retrieved data may be sent to your selected AI model and retained in chat.',
+  },
+  {
+    id: 'powershell',
+    name: 'PowerShell',
+    transport: 'native',
+    readOnly: true,
+    unavailable: process.platform !== 'win32',
+    documentation: 'https://learn.microsoft.com/powershell/',
+    fields: [
+      field('services', 'Service status', {
+        value: 'Disabled',
+        choices: ['Disabled', 'Enabled'],
+      }),
+      field('events', 'Application event metadata', {
+        value: 'Disabled',
+        choices: ['Disabled', 'Enabled'],
+      }),
+    ],
+    instructions:
+      'Supahelp checks the built-in Windows PowerShell installation. Enable the diagnostics chat can use. Event lookups return the ID, time and severity. Results may be sent to your selected AI model and retained in chat.',
+  },
   api(
     'outlook',
     'Outlook',
@@ -483,7 +530,7 @@ export const connectionProviders: ConnectionProvider[] = [
 ];
 
 // A user can add many servers/APIs: `custom-mcp-1a2b3c4d` is one instance of the `custom-mcp` template.
-const customInstance = /^(custom-mcp|custom-api)-[0-9a-f]{8}$/;
+const customInstance = /^(custom-mcp|custom-api|postgres)-[0-9a-f]{8}$/;
 export const isCustomInstance = (id: string) => customInstance.test(id);
 export const templateOf = (id: string) => customInstance.exec(id)?.[1] ?? id;
 

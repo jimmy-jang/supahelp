@@ -237,6 +237,8 @@ const api: SupahelpApi = {
   removeConnection: (id) => invoke('connections:remove', { id }),
   finishConnectionSignIn: (id, url) =>
     invoke('connections:finish', { id, url }),
+  setPostgresScope: (id, selected) =>
+    invoke('connections:postgres-scope', { id, selected }),
   reviewConnectionReads: (id, tools) =>
     invoke('connections:review-reads', { id, tools }),
   decideConnectionAction: (id, action, decision) =>

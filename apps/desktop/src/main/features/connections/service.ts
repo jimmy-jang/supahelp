@@ -22,6 +22,11 @@ import {
   outlookWrite,
   validateOutlookSetup,
 } from '../../integrations/connection-api/outlook.ts';
+import {
+  PostgresConnection,
+  columnKey,
+} from '../../integrations/connection-postgres.ts';
+import { PowerShellConnection } from '../../integrations/connection-powershell.ts';
 import { McpConnection } from '../../integrations/connection-mcp.ts';
 import {
   ProviderError,
@@ -88,7 +93,7 @@ export function connectionSetup(value: unknown): CatalogSetup {
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
-    JSON.stringify(value).length > 100000
+    JSON.stringify(value).length > 400000
   )
     throw Error('Invalid setup.');
   const input = value as CatalogSetup;
@@ -107,12 +112,18 @@ export function connectionSetup(value: unknown): CatalogSetup {
     const value = input.values[field.key] ?? field.value ?? '';
     if (
       typeof value !== 'string' ||
-      value.length > (field.multiline ? 48000 : 8192) ||
+      value.length >
+        (field.key === 'ca' && p.id === 'postgres'
+          ? 350000
+          : field.multiline
+            ? 48000
+            : 8192) ||
       (!field.optional && !value.trim()) ||
       (field.choices && !field.choices.includes(value))
     )
       throw Error(`Check ${field.label}.`);
-    values[field.key] = value.trim();
+    values[field.key] =
+      p.id === 'postgres' && field.secret ? value : value.trim();
   }
   if (p.id === 'outlook') validateOutlookSetup(values.sharedMailbox);
   return { id: input.id, access: input.access, values };
@@ -126,7 +137,10 @@ function hasCredential(
   return !!(
     record.tokens ||
     record.values.key ||
-    (provider.id === 'custom-api' && record.values.operations)
+    (provider.id === 'custom-api' && record.values.operations) ||
+    (provider.id === 'powershell' &&
+      (record.values.services === 'Enabled' ||
+        record.values.events === 'Enabled'))
   );
 }
 
@@ -167,11 +181,22 @@ export class Connections {
       external: (url: string) => Promise<void>,
       notify: (toolsChanged?: boolean) => void,
     ): Remote =>
-      provider.transport === 'mcp'
-        ? new McpConnection(provider, record, save, external, notify, broker)
-        : provider.id === 'outlook'
-          ? new OutlookConnection(record, save, external)
-          : new ApiConnection(provider, record, save, external, broker),
+      provider.id === 'postgres'
+        ? new PostgresConnection(record.values, record.postgresColumns ?? [])
+        : provider.id === 'powershell'
+          ? new PowerShellConnection(record.values)
+          : provider.transport === 'mcp'
+            ? new McpConnection(
+                provider,
+                record,
+                save,
+                external,
+                notify,
+                broker,
+              )
+            : provider.id === 'outlook'
+              ? new OutlookConnection(record, save, external)
+              : new ApiConnection(provider, record, save, external, broker),
     accountContext?: {
       principal(): string | null;
       generation(): number;
@@ -350,8 +375,17 @@ export class Connections {
             requiresSupahelpAccount: p.requiresSupahelpAccount,
             unavailable:
               (p.requiresSupahelpAccount && !this.broker) ||
+              p.unavailable ||
               !oauthAvailable(p.id) ||
               undefined,
+            postgres:
+              item.remote instanceof PostgresConnection &&
+              item.state === 'connected'
+                ? {
+                    columns: item.remote.columns.slice(0, 1000),
+                    selected: item.remote.selected,
+                  }
+                : undefined,
             fields: p.fields.map((field) => ({
               ...field,
               value: field.secret
@@ -447,7 +481,7 @@ export class Connections {
       )
         return [];
       const read =
-        item.provider.transport === 'api'
+        item.provider.transport !== 'mcp'
           ? tool.annotations?.readOnlyHint === true
           : custom
             ? item.record.readTools?.[tool.name] === toolFingerprint(tool)
@@ -548,7 +582,10 @@ export class Connections {
     }
     item.offered = tools;
     item.tools = this.classify(item, tools);
-    if (!item.tools.length && item.provider.id !== 'custom-mcp')
+    if (
+      !item.tools.length &&
+      !['custom-mcp', 'postgres'].includes(item.provider.id)
+    )
       throw Error('No supported tools are available with this grant.');
     item.account = typeof account === 'string' ? account : undefined;
     const identityTool: Record<string, string> = {
@@ -633,7 +670,7 @@ export class Connections {
       throw new ProviderError(
         'Finish sign-in in your browser or cancel it in Connections, then try again.',
       );
-    if (input?.id === 'custom-mcp' || input?.id === 'custom-api')
+    if (['custom-mcp', 'custom-api', 'postgres'].includes(input?.id))
       throw Error('Add this as a new connection.');
     const item = isCustomInstance(input?.id)
       ? (this.items.get(input.id) ?? this.add(input.id, providerFor(input.id)))
@@ -644,6 +681,10 @@ export class Connections {
       throw new ProviderError(
         'Outlook sign-in is not configured in this build.',
       );
+    if (p.unavailable)
+      throw new ProviderError('This connection is unavailable on this device.');
+    if (p.id === 'powershell' && !Object.values(values).includes('Enabled'))
+      throw new ProviderError('Enable at least one Windows diagnostic.');
     this.signingIn = input.id;
     try {
       await this.restoring.get(item.id);
@@ -711,8 +752,9 @@ export class Connections {
       values: isCustomInstance(id) && name ? { name } : {},
       actions: item.record.actions,
     };
+    if (item.provider.transport === 'native') await remote?.close();
     await this.save(item);
-    await remote?.close();
+    if (item.provider.transport !== 'native') await remote?.close();
     this.publish();
   }
   // Forget one of the user's own servers/APIs, including its saved receipts.
@@ -737,6 +779,36 @@ export class Connections {
     if (item.state !== 'connecting')
       throw Error('Sign-in is no longer pending.');
     item.remote?.finish(url);
+  }
+  async setPostgresScope(id: string, selected: string[], guard?: () => void) {
+    await this.loaded;
+    guard?.();
+    const item = this.item(id);
+    const remote = item.remote;
+    if (!(remote instanceof PostgresConnection) || item.state !== 'connected')
+      throw new ProviderError('Connect to PostgreSQL first.');
+    const allowed = new Set(remote.columns.slice(0, 1000).map(columnKey));
+    if (selected.length > 1000 || selected.some((key) => !allowed.has(key)))
+      throw new ProviderError(
+        'Choose columns from the current PostgreSQL connection.',
+      );
+    const previous = remote.selected;
+    const update = [...new Set(selected)];
+    item.record.postgresColumns = update;
+    remote.setScope(update);
+    this.refreshTools(item, remote);
+    try {
+      await this.save(item);
+    } catch (error) {
+      if (item.remote === remote && remote.selected === update) {
+        item.record.postgresColumns = previous;
+        remote.setScope(previous);
+        this.refreshTools(item, remote);
+      }
+      throw error;
+    }
+    await item.refreshingTools;
+    guard?.();
   }
   async reviewReads(
     id: string,
@@ -1006,6 +1078,7 @@ export class Connections {
         };
         return {
           id: item.id,
+          foregroundOnly: item.provider.transport === 'native',
           name: item.id.replaceAll('-', '_'),
           destination: item.account
             ? `${this.nameOf(item)} · ${item.account}`
@@ -1043,6 +1116,15 @@ export class Connections {
             ) => {
               active();
               args = structuredClone(args);
+              if (
+                item.provider.transport === 'native' &&
+                this.accountContext &&
+                !(await this.accountContext.canUse(item.id))
+              )
+                throw new ProviderError(
+                  'This connection is unavailable for the current account.',
+                );
+              active();
               let tool = tools.find((tool) => tool.name === name);
               if (!tool) throw Error('Tool unavailable.');
               if (
@@ -1055,6 +1137,11 @@ export class Connections {
                 tool.annotations?.readOnlyHint !== true
               )
                 throw Error('This connection is read only.');
+              if (item.provider.transport === 'native') {
+                const result = await remote.callTool(name, args, signal);
+                active();
+                return result;
+              }
               this.validateEffect(item, name, args);
               if (
                 (item.provider.id === 'teams' && name === 'post_message') ||

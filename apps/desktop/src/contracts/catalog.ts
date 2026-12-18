@@ -49,9 +49,17 @@ export type CatalogSetup = {
   access: ConnectionAccess;
   values: Record<string, string>;
 };
+export type PostgresColumn = {
+  schema: string;
+  relation: string;
+  column: string;
+  type: string;
+};
+
 export type CatalogConnection = ConnectionDefinition & {
   // Set on one of the user's own servers/APIs: the template it was added from.
   instanceOf?: string;
+  postgres?: { columns: PostgresColumn[]; selected: string[] };
   revision: number;
   state: 'disconnected' | 'connecting' | 'connected' | 'error';
   access: ConnectionAccess;

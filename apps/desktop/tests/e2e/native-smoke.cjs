@@ -502,7 +502,7 @@ app.whenReady().then(async () => {
     assert.equal((await pilot('getPilotMetrics')).value.state, 'off');
     const connections = await evaluate('window.supahelp.getConnections()');
     assert.equal(connections.ok, true, connections.error);
-    assert.equal(connections.value.connections.length, 34);
+    assert.equal(connections.value.connections.length, 36);
     // The source Electron executable can also load a packaged main bundle.
     assert.deepEqual(
       connections.value.pendingReview,
@@ -581,6 +581,89 @@ app.whenReady().then(async () => {
     );
     await evaluate(
       '[...document.querySelectorAll("button")].find(button=>button.textContent.trim()==="Connections").click()',
+    );
+    const postgresTile = `document.querySelector('[data-tool="postgres"]')`;
+    const powershellTile = `document.querySelector('[data-tool="powershell"]')`;
+    await waitFor(() => evaluate(`!!${postgresTile} && !!${powershellTile}`));
+    assert.equal(
+      await evaluate(`${powershellTile}.disabled`),
+      process.platform !== 'win32',
+    );
+    await evaluate(`${postgresTile}.click()`);
+    await waitFor(() =>
+      evaluate('document.body.innerText.includes("Test connection")'),
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelectorAll('input[type="password"]').length`,
+      ),
+      1,
+    );
+    const postgresPort = Number(process.env.SUPAHELP_TEST_POSTGRES_PORT);
+    if (postgresPort) {
+      assert.ok(
+        Number.isInteger(postgresPort) &&
+          postgresPort > 0 &&
+          postgresPort <= 65535,
+      );
+      const fixture = {
+        id: 'postgres-abcd1234',
+        access: 'read',
+        values: {
+          name: 'Packaged fixture',
+          host: '127.0.0.1',
+          port: String(postgresPort),
+          database: 'postgres',
+          username: 'support_reader',
+          key: 'fixture-password',
+          tls: 'Local without TLS',
+        },
+      };
+      const linked = await evaluate(
+        `window.supahelp.connectConnection(${JSON.stringify(fixture)})`,
+      );
+      assert.equal(linked.ok, true, linked.error);
+      const database = linked.value.connections.find(
+        (item) => item.id === fixture.id,
+      );
+      assert.equal(database.state, 'connected', database.message);
+      assert.doesNotMatch(JSON.stringify(database), /fixture-password/);
+      assert.deepEqual(database.tools, []);
+      await evaluate(
+        '[...document.querySelectorAll("button")].find(button=>button.textContent.trim()==="All connections").click()',
+      );
+      const instance = `document.querySelector('[data-tool="${fixture.id}"]')`;
+      await waitFor(() => evaluate(`!!${instance}`));
+      await evaluate(`${instance}.click()`);
+      await waitFor(() =>
+        evaluate('document.body.innerText.includes("support.customers")'),
+      );
+      await evaluate(
+        `[...document.querySelectorAll('summary')].find(el=>el.textContent.includes('support.customers')).click()`,
+      );
+      await evaluate(
+        `[...document.querySelectorAll('label')].find(el=>el.textContent.includes('customer_id')).querySelector('input').click()`,
+      );
+      await evaluate(
+        `[...document.querySelectorAll('button')].find(el=>el.textContent.trim()==='Save chat access').click()`,
+      );
+      await waitFor(() =>
+        evaluate('document.body.innerText.includes("Chat access saved.")'),
+      );
+      const scoped = await evaluate('window.supahelp.getConnections()');
+      assert.equal(
+        scoped.value.connections.find((item) => item.id === fixture.id).tools
+          .length,
+        2,
+      );
+      const removed = await evaluate(
+        `window.supahelp.removeConnection(${JSON.stringify(fixture.id)})`,
+      );
+      assert.equal(removed.ok, true, removed.error);
+      console.log('Packaged PostgreSQL setup, scope, and removal passed.');
+    }
+    await evaluate(
+      '[...document.querySelectorAll("button")].find(button=>button.textContent.trim()==="All connections")?.click()',
     );
     const gmailTile = 'document.querySelector(\'[data-tool="gmail"]\')';
     await waitFor(() => evaluate(`!!${gmailTile}`));

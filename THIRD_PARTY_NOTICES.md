@@ -21,7 +21,7 @@ package itself (`node_modules/<name>/LICENSE*`). The table is generated from
 - **Supahelp name and logo** (`apps/desktop/src/renderer/assets/brand/`, `apps/desktop/assets/`) are trademarks of the
   copyright holder and are not licensed for use as the name or logo of a derivative product (Apache-2.0 section 6).
 
-## Runtime dependencies (220)
+## Runtime dependencies (233)
 
 | Package | Version | License |
 | --- | --- | --- |
@@ -194,7 +194,19 @@ package itself (`node_modules/<name>/LICENSE*`). The table is generated from
 | parseurl | 1.3.3 | MIT |
 | path-key | 3.1.1 | MIT |
 | path-to-regexp | 8.4.2 | MIT |
+| pg | 8.23.1 | MIT |
+| pg-cloudflare | 1.4.1 | MIT |
+| pg-connection-string | 2.14.1 | MIT |
+| pg-int8 | 1.0.1 | ISC |
+| pg-pool | 3.14.0 | MIT |
+| pg-protocol | 1.16.1 | MIT |
+| pg-types | 2.2.0 | MIT |
+| pgpass | 1.0.5 | MIT |
 | pkce-challenge | 5.0.1 | MIT |
+| postgres-array | 2.0.0 | MIT |
+| postgres-bytea | 1.0.1 | MIT |
+| postgres-date | 1.0.7 | MIT |
+| postgres-interval | 1.2.0 | MIT |
 | property-information | 7.2.0 | MIT |
 | proxy-addr | 2.0.8 | MIT |
 | qs | 6.17.1 | BSD-3-Clause |
@@ -221,6 +233,7 @@ package itself (`node_modules/<name>/LICENSE*`). The table is generated from
 | side-channel-map | 1.0.1 | MIT |
 | side-channel-weakmap | 1.0.2 | MIT |
 | space-separated-tokens | 2.0.2 | MIT |
+| split2 | 4.2.0 | ISC |
 | standardwebhooks | 1.1.1 | MIT |
 | statuses | 2.0.2 | MIT |
 | stringify-entities | 4.0.4 | MIT |
