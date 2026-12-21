@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import type { ActiveContext, OrganizationView } from '../../contracts/accounts';
 import { Icon } from '../components/Icon';
 import { Popover, menuGroup, menuRow } from '../components/Popover';
@@ -59,15 +60,12 @@ export function WorkspaceSwitcher({ onContextChange }: ContextChange) {
   const { view } = snapshot;
   const { context } = snapshot.context;
   const team = context.kind === 'team' ? context : undefined;
-  const organization = view?.organizations.find(
-    (o) => o.id === team?.organizationId,
-  );
-  const workspaces =
-    view?.workspaces.filter((w) => w.organizationId === team?.organizationId) ??
-    [];
+  const workspaces = view?.workspaces ?? [];
   const name = team
-    ? (workspaces.find((w) => w.id === team.workspaceId)?.name ??
-      'Team workspace')
+    ? (workspaces.find(
+        (w) =>
+          w.id === team.workspaceId && w.organizationId === team.organizationId,
+      )?.name ?? 'Team workspace')
     : 'Personal';
 
   return (
@@ -99,43 +97,52 @@ export function WorkspaceSwitcher({ onContextChange }: ContextChange) {
         </span>
         {!team && <Icon name="check" size={14} />}
       </button>
-      {organization && (
-        <>
-          <div className={divider} />
-          <div className={`${menuGroup} truncate`} title={organization.name}>
-            {organization.name}
-          </div>
-          {workspaces.map((workspace) => {
-            const current = team?.workspaceId === workspace.id;
-            return (
-              <button
-                type="button"
-                key={workspace.id}
-                className={menuRow}
-                aria-current={current || undefined}
-                disabled={busy}
-                onClick={() =>
-                  !current &&
-                  void select({
-                    kind: 'team',
-                    organizationId: organization.id,
-                    workspaceId: workspace.id,
-                  })
-                }
-              >
-                <Icon name="folder" />
-                <span
-                  className="min-w-0 flex-1 truncate"
-                  title={workspace.name}
+      {view?.organizations.map((organization) => {
+        if (UNAVAILABLE[organization.access]) return null;
+        const organizationWorkspaces = workspaces.filter(
+          (workspace) => workspace.organizationId === organization.id,
+        );
+        if (!organizationWorkspaces.length) return null;
+        return (
+          <Fragment key={organization.id}>
+            <div className={divider} />
+            <div className={`${menuGroup} truncate`} title={organization.name}>
+              {organization.name}
+            </div>
+            {organizationWorkspaces.map((workspace) => {
+              const current =
+                team?.organizationId === organization.id &&
+                team.workspaceId === workspace.id;
+              return (
+                <button
+                  type="button"
+                  key={workspace.id}
+                  className={menuRow}
+                  aria-current={current || undefined}
+                  disabled={busy}
+                  onClick={() =>
+                    !current &&
+                    void select({
+                      kind: 'team',
+                      organizationId: organization.id,
+                      workspaceId: workspace.id,
+                    })
+                  }
                 >
-                  {workspace.name}
-                </span>
-                {current && <Icon name="check" size={14} />}
-              </button>
-            );
-          })}
-        </>
-      )}
+                  <Icon name="folder" />
+                  <span
+                    className="min-w-0 flex-1 truncate"
+                    title={workspace.name}
+                  >
+                    {workspace.name}
+                  </span>
+                  {current && <Icon name="check" size={14} />}
+                </button>
+              );
+            })}
+          </Fragment>
+        );
+      })}
     </Popover>
   );
 }

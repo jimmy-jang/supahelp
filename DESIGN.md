@@ -139,7 +139,7 @@ components:
 ## Layout
 
 - A 272px sidebar and a flexible chat area. When a case or Playbook is open, a **document panel** (about 540px, `surface`, separated by a hairline) sits on the right of the chat and can expand to full width.
-- The window toolbar shows the workspace dropdown on the left and notifications, the organization dropdown, and the account avatar on the right. The workspace menu lists Personal and the active organization's workspaces. Choosing another organization opens the last workspace used there on this device, or the first available workspace.
+- The window toolbar shows the workspace dropdown on the left and notifications, the organization dropdown, and the account avatar on the right. The workspace menu lists Personal and all accessible team workspaces, grouped by organization. Choosing another organization opens the last workspace used there on this device, or the first available workspace.
 - The left rail holds navigation for Home, Cases, Insights, and Settings.
 - Sidebar, top to bottom:
   - **Chats**: New chat, the 4 most recent chats, Show all. No date groups.

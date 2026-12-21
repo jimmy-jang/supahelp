@@ -126,6 +126,9 @@ app.whenReady().then(async () => {
 
     await reset('icon-switcher');
     await activeWorkspace('Personal');
+    await openSwitcher(workspace);
+    await choose('Customer Care');
+    await activeWorkspace('Customer Care');
     await openSwitcher(organization);
     await wait(
       `[...document.querySelectorAll(':popover-open button img')].some(img=>img.naturalWidth > 0)`,
@@ -150,13 +153,16 @@ app.whenReady().then(async () => {
       await run(
         `document.querySelector(':popover-open').textContent.includes('Customer Care')`,
       ),
-      false,
+      true,
     );
     await choose('Escalations');
     await activeWorkspace('Escalations');
-    await openSwitcher(organization);
-    await choose('Harbor');
+    await openSwitcher(workspace);
+    await choose('Customer Care');
     await activeWorkspace('Customer Care');
+    await openSwitcher(organization);
+    await choose('Acme');
+    await activeWorkspace('Escalations');
     await openSwitcher(workspace);
     await choose('Personal');
     await activeWorkspace('Personal');
