@@ -505,3 +505,42 @@ test('cached Individual access is account-bound and ends at the earlier of expir
   assert.equal(lapsed.snapshot().context.accountId, account.id);
   assert.equal(lapsed.canUsePersonal(now), false);
 });
+
+test('packaged sign-in policy blocks guest workspace access and leaves local source runs usable', async () => {
+  const { AccountService } =
+    await import('../../../src/main/features/accounts/service.ts');
+  const options = {
+    access: { allows: async () => true },
+    invalidate: async () => {},
+    changed() {},
+  };
+  const account = { id: '123', email: 'person@example.test', name: 'Person' };
+  const packaged = new AccountService({
+    ...options,
+    signInRequired: true,
+    auth: { signOut: async () => {}, cachedSubject: async () => 'subject' },
+    api: {
+      view: async () => ({ account, organizations: [], workspaces: [] }),
+      pendingInvitation: async () => undefined,
+      pendingInvitations: async () => [],
+    },
+  });
+  const source = new AccountService(options);
+  assert.equal(packaged.snapshot().signInRequired, true);
+  assert.equal(packaged.canUsePersonal(), false);
+  assert.throws(
+    () => packaged.assertCurrentContext(packaged.snapshot().context),
+    /Sign in to continue/,
+  );
+  assert.equal(source.snapshot().signInRequired, undefined);
+  assert.equal(source.canUsePersonal(), true);
+  assert.doesNotThrow(() =>
+    source.assertCurrentContext(source.snapshot().context),
+  );
+  await packaged.refresh();
+  assert.equal(packaged.snapshot().context.accountId, account.id);
+  assert.equal(packaged.canUsePersonal(), true);
+  await packaged.signOut();
+  assert.equal(packaged.snapshot().context.accountId, null);
+  assert.equal(packaged.canUsePersonal(), false);
+});

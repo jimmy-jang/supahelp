@@ -69,8 +69,10 @@ export class AccountService {
     saveExport?: (data: string) => Promise<boolean>;
     deviceName?: string;
     individualBillingRequired?: boolean;
+    signInRequired?: boolean;
   }) {
     this.state.deviceName = options.deviceName;
+    if (options.signInRequired) this.state.signInRequired = true;
     this.individualBillingRequired = options.individualBillingRequired ?? false;
     this.auth = options.auth;
     this.cache = options.cache;
@@ -82,8 +84,9 @@ export class AccountService {
     if (!this.auth || !this.api)
       this.state.error = {
         code: 'not-configured',
-        message:
-          'Account sign-in is not configured yet. Personal work is available on this computer.',
+        message: this.state.signInRequired
+          ? 'Sign-in is unavailable in this build.'
+          : 'Account sign-in is not configured yet. Personal work is available on this computer.',
       };
   }
   async settled() {
@@ -107,6 +110,7 @@ export class AccountService {
     return snapshot;
   }
   canUsePersonal(now = Date.now()) {
+    if (this.state.signInRequired && !this.principal()) return false;
     if (!this.individualBillingRequired) return true;
     const view = this.state.view;
     const verifiedAt = this.individualVerifiedAt;
@@ -189,6 +193,8 @@ export class AccountService {
     return allowed;
   }
   assertCurrentContext(input: unknown) {
+    if (this.state.signInRequired && !this.principal())
+      throw Error('Sign in to continue.');
     const stamp = input as ContextStamp | undefined;
     const current = this.state.context;
     if (

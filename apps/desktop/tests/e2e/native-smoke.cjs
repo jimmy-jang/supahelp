@@ -25,6 +25,8 @@ const guard = require('../support/offline-guard.cjs')({
 });
 const development = process.env.SUPAHELP_SMOKE_MODE === 'development';
 const individual = process.env.SUPAHELP_SMOKE_INDIVIDUAL_BILLING === '1';
+const requireSignIn = process.env.SUPAHELP_SMOKE_REQUIRE_SIGN_IN === '1';
+if (requireSignIn) Object.defineProperty(app, 'isPackaged', { value: true });
 const personalExportPath = path.join(profile, 'personal-export.json');
 if (individual)
   dialog.showSaveDialog = async () => ({
@@ -124,6 +126,31 @@ app.whenReady().then(async () => {
     assert.equal(preferences.contextIsolation, true);
     assert.equal(preferences.sandbox, true);
     assert.equal(preferences.nodeIntegration, false);
+    if (requireSignIn) {
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('h1')?.textContent.trim() === 'Sign in to Supahelp'",
+        ),
+      );
+      assert.equal(
+        await evaluate('!!document.querySelector("textarea[data-composer]")'),
+        false,
+      );
+      const access = await evaluate(
+        '(async () => (await window.supahelp.getAccount()).value)()',
+      );
+      assert.equal(access.signInRequired, true);
+      assert.equal(access.context.accountId, null);
+      const read = await evaluate(`window.supahelp.getCaseMarkdown({
+        caseId: 'case-panel-smoke', context: ${JSON.stringify(access.context)}
+      })`);
+      assert.equal(read.ok, false);
+      assert.match(read.error, /Sign in to continue/);
+      assert.equal(failures, 0);
+      console.log('Native packaged sign-in smoke passed.');
+      app.exit(0);
+      return;
+    }
     if (individual) {
       await waitFor(() =>
         evaluate("document.body.textContent.includes('Personal · Read-only')"),

@@ -17,6 +17,7 @@ import type { WorkBucket, WorkRow } from '@supahelp/contracts/sync';
 import type { TeamCaseTarget } from '../../../contracts/accounts';
 import type { Reply } from '../../../contracts/chat';
 import { isContextChanged, newerAccount, sameContext } from './snapshots';
+import { SignInPage } from './SignInPage';
 import { rememberWorkspace } from './workspace-preference';
 
 const initial: AccountSnapshot = {
@@ -168,7 +169,18 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       value={{ snapshot, busy, error, isCurrent, run, mutate, workNavigation }}
     >
       {loaded ? (
-        <Fragment key={snapshot.context.generation}>{children}</Fragment>
+        <Fragment key={snapshot.context.generation}>
+          {snapshot.signInRequired && !snapshot.context.accountId ? (
+            <SignInPage
+              snapshot={snapshot}
+              busy={busy}
+              error={error}
+              run={run}
+            />
+          ) : (
+            children
+          )}
+        </Fragment>
       ) : (
         <div role="status" className="m-auto p-6 text-ink-2">
           Loading account settings…

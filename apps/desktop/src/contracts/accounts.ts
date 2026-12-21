@@ -44,6 +44,7 @@ export type AccountSnapshot = {
   members: MemberView[];
   invitations: InvitationView[];
   billingReturnId?: string;
+  signInRequired?: true;
   individualBillingRequired?: true;
   personalReadOnly?: boolean;
   pendingCaseLink?: {

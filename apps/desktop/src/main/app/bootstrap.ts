@@ -166,6 +166,7 @@ export async function startApplication() {
   let accountChanged = (_snapshot: AccountSnapshot) => {};
   const accounts = new AccountService({
     deviceName: await deviceUserName(),
+    signInRequired: app.isPackaged,
     individualBillingRequired:
       __SUPAHELP_INDIVIDUAL_BILLING__ ||
       (!app.isPackaged && process.env.SUPAHELP_INDIVIDUAL_BILLING === '1'),
