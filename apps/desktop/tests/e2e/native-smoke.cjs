@@ -306,14 +306,36 @@ app.whenReady().then(async () => {
         );
       }
       if (page === 'Settings') {
+        const settingsNav = 'nav[aria-label="Settings"]';
+        const hideSettingsSidebar = `${settingsNav} button[aria-label^="Hide sidebar"]`;
         assert.ok(
           await evaluate(`(() => {
-            const nav = document.querySelector('nav[aria-label="Settings"]');
+            const nav = document.querySelector('${settingsNav}');
             const search = nav.querySelector('input[placeholder="Search settings"]');
             return search.closest('label').getBoundingClientRect().top -
               nav.getBoundingClientRect().top >= 8;
           })()`),
           'the Settings navigation has space above its search field',
+        );
+        assert.ok(
+          await evaluate(`!!document.querySelector('${hideSettingsSidebar}')`),
+          'the collapse button is inside the Settings navigation',
+        );
+        await evaluate(
+          `document.querySelector('${hideSettingsSidebar}').click()`,
+        );
+        await waitFor(() =>
+          evaluate(
+            `!document.querySelector('${settingsNav}')?.checkVisibility() &&
+              !!document.querySelector('aside[aria-label="Collapsed sidebar"] ${showSidebar}') &&
+              document.querySelector('[data-settings-scroll]')?.checkVisibility()`,
+          ),
+        );
+        await evaluate(`document.querySelector('${showSidebar}').click()`);
+        await waitFor(() =>
+          evaluate(
+            `document.querySelector('${hideSettingsSidebar}')?.checkVisibility()`,
+          ),
         );
       }
     }

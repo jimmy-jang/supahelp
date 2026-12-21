@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Icon } from '../../components/Icon';
+import { SidebarToggle } from '../../layout/Sidebar';
 import { useAccount } from '../accounts/AccountProvider';
 import {
   SETTINGS_NAV,
@@ -15,6 +16,8 @@ export function SettingsView({
   billingFor,
   sourceSetup,
   autoRun,
+  sidebar,
+  onCollapse,
   onPage,
   onOpenWorkspace,
 }: {
@@ -23,6 +26,8 @@ export function SettingsView({
   sourceSetup?: SourceSetup;
   // Auto run is available in this workspace.
   autoRun: boolean;
+  sidebar: boolean;
+  onCollapse: () => void;
   onPage: OpenSettingsPage;
   onOpenWorkspace: () => void;
 }) {
@@ -36,17 +41,24 @@ export function SettingsView({
     <div className="flex min-h-0 flex-1 pr-2 pb-2">
       <nav
         aria-label="Settings"
-        className="flex w-[224px] flex-none flex-col gap-px pt-2 pr-2 pl-2.5"
+        className={
+          sidebar
+            ? 'flex w-[224px] flex-none flex-col gap-px pt-2 pr-2 pl-2.5'
+            : 'hidden'
+        }
       >
-        <label className="mb-2.5 flex h-7 items-center gap-2 rounded-item bg-surface px-2 text-ink-3 shadow-1">
-          <Icon name="search" size={14} />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search settings"
-            className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-3"
-          />
-        </label>
+        <div className="mb-2.5 flex items-center gap-2">
+          <label className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-item bg-surface px-2 text-ink-3 shadow-1">
+            <Icon name="search" size={14} />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search settings"
+              className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-3"
+            />
+          </label>
+          <SidebarToggle expanded onClick={onCollapse} />
+        </div>
         {SETTINGS_NAV.map((g, gi) => {
           const items = g.items.filter(
             (i) =>

@@ -210,6 +210,7 @@ export function App() {
       : undefined;
   const myWork = useMyWork(team && view.kind === 'my-work', workBucket);
   const [sidebar, setSidebar] = useState(true);
+  const [settingsSidebar, setSettingsSidebar] = useState(true);
   const [casesQuery, setCasesQuery] = useState('');
   const [casesOwner, setCasesOwner] = useState<OwnerFilter>('All cases');
   // The case a Cases row opened: its chat stays under Cases in the rail.
@@ -334,7 +335,8 @@ export function App() {
       if (!hasCommandKey(e)) return;
       if (e.key === '\\') {
         e.preventDefault();
-        setSidebar((s) => !s);
+        if (view.kind === 'settings') setSettingsSidebar((s) => !s);
+        else setSidebar((s) => !s);
       } else if (e.key === 'n') {
         e.preventDefault();
         void (view.kind === 'my-work' ? startIntakeRef.current?.() : newChat());
@@ -1281,12 +1283,18 @@ export function App() {
         />
       )}
 
-      {!sidebar && hasSide && (
+      {(view.kind === 'settings' ? !settingsSidebar : !sidebar && hasSide) && (
         <aside
           aria-label="Collapsed sidebar"
           className="flex flex-col items-center bg-sidebar px-1 pt-3"
         >
-          <SidebarToggle expanded={false} onClick={() => setSidebar(true)} />
+          <SidebarToggle
+            expanded={false}
+            onClick={() => {
+              if (view.kind === 'settings') setSettingsSidebar(true);
+              else setSidebar(true);
+            }}
+          />
         </aside>
       )}
 
@@ -1409,6 +1417,8 @@ export function App() {
                 billingFor={view.billingFor}
                 sourceSetup={view.sourceSetup}
                 autoRun={!!autoRun?.available}
+                sidebar={settingsSidebar}
+                onCollapse={() => setSettingsSidebar(false)}
                 onPage={(page, sourceSetup) =>
                   setView({ kind: 'settings', page, sourceSetup })
                 }
