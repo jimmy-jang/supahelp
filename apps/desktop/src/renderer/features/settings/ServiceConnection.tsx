@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CatalogConnection } from '../../../contracts/catalog';
+import type {
+  CatalogConnection,
+  PostgresColumn,
+} from '../../../contracts/catalog';
 import { Button } from '../../components/Button';
 import { Select } from '../../components/controls';
 import { useAccount } from '../accounts/AccountProvider';
@@ -24,6 +27,8 @@ const newId = (template: string) =>
   `${template}-${Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('')}`;
 // With an own OAuth app these three matter; otherwise the defaults are used.
 const advancedKeys = ['clientId', 'clientSecret', 'redirectUri'];
+const postgresFieldKey = ({ schema, relation, column }: PostgresColumn) =>
+  JSON.stringify([schema, relation, column]);
 
 // `custom-mcp` / `custom-api` are add forms: connecting creates a new `<template>-<id>` connection.
 export function ServiceConnection({
@@ -525,18 +530,19 @@ function PostgresScope({
   id: string;
   scope: NonNullable<CatalogConnection['postgres']>;
 }) {
-  const [selection, setSelection] = useState(() => new Set(scope.selected));
+  const [selection, setSelection] = useState(
+    () =>
+      new Set(
+        scope.hasSavedScope
+          ? scope.selected
+          : scope.columns.map(postgresFieldKey),
+      ),
+  );
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const relations = Map.groupBy(scope.columns, (item) =>
     JSON.stringify([item.schema, item.relation]),
   );
-  const fieldKey = ({
-    schema,
-    relation,
-    column,
-  }: (typeof scope.columns)[number]) =>
-    JSON.stringify([schema, relation, column]);
   const setFields = (keys: string[], checked: boolean) => {
     setMessage('');
     setSelection((prior) => {
@@ -584,16 +590,17 @@ function PostgresScope({
             <Note>No readable columns found for this database role.</Note>
           ) : (
             selectAll(
-              scope.columns.map(fieldKey),
-              scope.columns.filter((column) => selection.has(fieldKey(column)))
-                .length,
+              scope.columns.map(postgresFieldKey),
+              scope.columns.filter((column) =>
+                selection.has(postgresFieldKey(column)),
+              ).length,
               'Select all available fields',
             )
           )}
           <div className="max-h-80 overflow-auto">
             {[...relations.entries()].map(([relation, columns]) => {
               const table = `${columns[0].schema}.${columns[0].relation}`;
-              const keys = columns.map(fieldKey);
+              const keys = columns.map(postgresFieldKey);
               const selected = keys.filter((key) => selection.has(key)).length;
               return (
                 <details key={relation} className="py-1">
@@ -608,7 +615,7 @@ function PostgresScope({
                     'py-1 pl-4',
                   )}
                   {columns.map((field) => {
-                    const key = fieldKey(field);
+                    const key = postgresFieldKey(field);
                     return (
                       <label
                         className="flex items-center gap-2 py-1 pl-4 text-meta text-ink-2"
@@ -635,8 +642,10 @@ function PostgresScope({
               kind="secondary"
               disabled={
                 busy ||
-                (selection.size === scope.selected.length &&
-                  scope.selected.every((key) => selection.has(key)))
+                (scope.hasSavedScope
+                  ? selection.size === scope.selected.length &&
+                    scope.selected.every((key) => selection.has(key))
+                  : scope.columns.length === 0)
               }
               onClick={async () => {
                 setBusy(true);

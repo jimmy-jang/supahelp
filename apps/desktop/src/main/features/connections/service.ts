@@ -384,6 +384,7 @@ export class Connections {
                 ? {
                     columns: item.remote.columns.slice(0, 1000),
                     selected: item.remote.selected,
+                    hasSavedScope: item.record.postgresColumns !== undefined,
                   }
                 : undefined,
             fields: p.fields.map((field) => ({
@@ -799,6 +800,7 @@ export class Connections {
         'Choose columns from the current PostgreSQL connection.',
       );
     const previous = remote.selected;
+    const previousSaved = item.record.postgresColumns;
     const update = [...new Set(selected)];
     item.record.postgresColumns = update;
     remote.setScope(update);
@@ -807,7 +809,7 @@ export class Connections {
       await this.save(item);
     } catch (error) {
       if (item.remote === remote && remote.selected === update) {
-        item.record.postgresColumns = previous;
+        item.record.postgresColumns = previousSaved;
         remote.setScope(previous);
         this.refreshTools(item, remote);
       }

@@ -745,9 +745,6 @@ app.whenReady().then(async () => {
       await evaluate(
         `[...document.querySelectorAll('summary')].find(el=>el.textContent.includes('support.customers')).click()`,
       );
-      await evaluate(
-        `[...document.querySelectorAll('label')].find(el=>el.textContent.includes('customer_id')).querySelector('input').click()`,
-      );
       const databaseCheckbox =
         'document.querySelector(\'input[aria-label="Select all available fields"]\')';
       const tableCheckbox =
@@ -756,6 +753,13 @@ app.whenReady().then(async () => {
         evaluate(
           `[...document.querySelectorAll('details input[type="checkbox"]:not([aria-label])')].map(input=>input.checked)`,
         );
+      assert.equal(await evaluate(`${databaseCheckbox}?.checked`), true);
+      assert.ok((await draftSelection()).every(Boolean));
+      assert.deepEqual(database.postgres.selected, []);
+      assert.equal(database.postgres.hasSavedScope, false);
+      await evaluate(
+        `[...document.querySelectorAll('label')].find(el=>el.textContent.includes('customer_id')).querySelector('input').click()`,
+      );
       assert.equal(await evaluate(`${databaseCheckbox}?.indeterminate`), true);
       await evaluate(`${databaseCheckbox}.click()`);
       const all = await draftSelection();
@@ -786,6 +790,23 @@ app.whenReady().then(async () => {
         savedDatabase.postgres.columns.length,
       );
       assert.equal(savedDatabase.tools.length, 2);
+      assert.equal(savedDatabase.postgres.hasSavedScope, true);
+      await evaluate(`${databaseCheckbox}.click()`);
+      await evaluate(
+        `[...document.querySelectorAll('button')].find(el=>el.textContent.trim()==='Save chat access').click()`,
+      );
+      await waitFor(() =>
+        evaluate('document.body.innerText.includes("Chat access saved.")'),
+      );
+      await evaluate(
+        '[...document.querySelectorAll("button")].find(el=>el.textContent.trim()==="All connections").click()',
+      );
+      await evaluate(
+        `document.querySelector('[data-tool="${database.id}"]').click()`,
+      );
+      await waitFor(() => evaluate(`!!${databaseCheckbox}`));
+      assert.equal(await evaluate(`${databaseCheckbox}.checked`), false);
+      assert.equal(await evaluate(`${databaseCheckbox}.indeterminate`), false);
       await evaluate(
         `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Remove').click()`,
       );

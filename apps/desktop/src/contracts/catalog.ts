@@ -62,7 +62,11 @@ export type CatalogConnection = ConnectionDefinition & {
   // The current Supahelp session cannot use or manage this saved setup.
   accountRestricted?: boolean;
   canRemove?: boolean;
-  postgres?: { columns: PostgresColumn[]; selected: string[] };
+  postgres?: {
+    columns: PostgresColumn[];
+    selected: string[];
+    hasSavedScope: boolean;
+  };
   revision: number;
   state: 'disconnected' | 'connecting' | 'connected' | 'error';
   access: ConnectionAccess;
