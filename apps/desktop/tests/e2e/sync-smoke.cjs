@@ -927,7 +927,16 @@ app.whenReady().then(async () => {
       status: 'done',
     });
     const refreshStarted = performance.now();
-    await evaluate(`window.dispatchEvent(new Event('focus'))`);
+    await evaluate(`{
+      const section = document.querySelector('section[aria-label="My Work"]');
+      window.workBlank = false;
+      window.workObserver = new MutationObserver(() => {
+        if (!section.textContent.includes('Nothing in Needs me.') &&
+            !section.textContent.includes('New customer reply')) window.workBlank = true;
+      });
+      window.workObserver.observe(section, { childList: true, subtree: true });
+      window.dispatchEvent(new Event('focus'));
+    }`);
     await waitFor(`!!${replyButton}`);
     console.log(
       `Zendesk fixture reply visible ${Math.round(performance.now() - refreshStarted)} ms after focus refresh.`,
@@ -942,6 +951,11 @@ app.whenReady().then(async () => {
     );
     assert.deepEqual((await command(observed)).case, {
       request_key: 'zd:example:47',
+    assert.equal(
+      await evaluate('window.workObserver.disconnect(); window.workBlank'),
+      false,
+      'My Work went blank while refreshing',
+    );
       status: 'done',
     });
     const observedPage = await evaluate(

@@ -1444,7 +1444,7 @@ export function App() {
                 workspaceNames={workspaceNames}
                 personName={(row, id) =>
                   id === me
-                    ? 'You'
+                    ? account.view?.account.name || account.view?.account.email
                     : row.workspaceId === workspaceId
                       ? stored.collaboration.value?.members.find(
                           (m) => m.id === id,

@@ -40,7 +40,7 @@ const reasonLabels = {
   'follow-up': 'Follow-up due',
   'owner-review': 'Ready for your review',
   approval: 'Needs approval',
-  owned: 'Assigned to you',
+  owned: 'Assigned to:',
   'waiting-question': 'Waiting for an answer',
   'waiting-customer': 'Waiting for the customer',
   'waiting-engineering': 'Waiting for engineering',
@@ -51,83 +51,6 @@ const reasonLabels = {
 
 const actionClass =
   'rounded-item px-2 py-1 text-meta text-ink-2 hover:bg-hover disabled:opacity-60';
-
-function dateInputValue(value: string | undefined) {
-  if (!value) return '';
-  const date = new Date(value);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 16);
-}
-
-function FollowUp({
-  row,
-  disabled,
-  save,
-}: {
-  row: WorkRow;
-  disabled: boolean;
-  save: (dueAt: string | null) => Promise<boolean>;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [date, setDate] = useState('');
-  if (!editing)
-    return (
-      <button
-        type="button"
-        className={actionClass}
-        disabled={disabled}
-        onClick={() => {
-          setDate(dateInputValue(row.dueAt));
-          setEditing(true);
-        }}
-      >
-        {row.dueAt ? 'Change follow-up' : 'Set follow-up'}
-      </button>
-    );
-  return (
-    <form
-      className="flex flex-wrap items-center gap-1"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        if (!date || disabled) return;
-        if (await save(new Date(date).toISOString())) setEditing(false);
-      }}
-    >
-      <input
-        aria-label="Follow-up date and time"
-        type="datetime-local"
-        value={date}
-        required
-        disabled={disabled}
-        onChange={(event) => setDate(event.target.value)}
-        className="rounded-item border border-line bg-surface p-1 text-meta text-ink"
-      />
-      <button type="submit" disabled={disabled} className={actionClass}>
-        Save
-      </button>
-      {row.dueAt && (
-        <button
-          type="button"
-          disabled={disabled}
-          className={actionClass}
-          onClick={async () => {
-            if (await save(null)) setEditing(false);
-          }}
-        >
-          Clear
-        </button>
-      )}
-      <button
-        type="button"
-        className={actionClass}
-        onClick={() => setEditing(false)}
-      >
-        Cancel
-      </button>
-    </form>
-  );
-}
 
 function QueueMetrics({
   context,
@@ -409,20 +332,14 @@ export function MyWork({
             </button>
           </div>
         )}
-        {!page && busy && (
+        {!page && busy && !error && (
           <p role="status" className="text-meta text-ink-2">
             Loading work…
           </p>
         )}
-        {!!page &&
-          !page.rows.length &&
-          !requestRows.length &&
-          !busy &&
-          !error && (
-            <p className="text-meta text-ink-2">
-              Nothing in {workTabs[bucket]}.
-            </p>
-          )}
+        {!!page && !page.rows.length && !requestRows.length && !error && (
+          <p className="text-meta text-ink-2">Nothing in {workTabs[bucket]}.</p>
+        )}
         <ul className="m-0 list-none space-y-2 p-0">
           {requestRows.map((request) => (
             <li
@@ -495,7 +412,8 @@ export function MyWork({
                       ) : (
                         <>
                           {reasonLabels[reason.kind]}
-                          {name && ` · ${name}`}
+                          {name &&
+                            `${reason.kind === 'owned' ? ' ' : ' · '}${name}`}
                         </>
                       )}
                     </li>
@@ -506,15 +424,6 @@ export function MyWork({
                 <p className="m-0 px-3 pb-1 text-meta text-ink-2">
                   Check the source for new replies.
                 </p>
-              )}
-              {row.canSetFollowUp && bucket !== 'completed' && (
-                <div className="flex flex-wrap items-center gap-1 px-2 pb-1">
-                  <FollowUp
-                    row={row}
-                    disabled={!work.canWrite || busy}
-                    save={(dueAt) => work.followUp(row, dueAt)}
-                  />
-                </div>
               )}
             </li>
           ))}
