@@ -13,7 +13,7 @@ const {
 } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow, dialog, nativeTheme } = require('electron');
+const { app, BrowserWindow, nativeTheme } = require('electron');
 
 const root = path.resolve(__dirname, '../..');
 const profile = mkdtempSync(path.join(tmpdir(), 'supahelp-smoke-'));
@@ -24,15 +24,8 @@ const guard = require('../support/offline-guard.cjs')({
   codex: path.join(__dirname, '../support/case-codex.mjs'),
 });
 const development = process.env.SUPAHELP_SMOKE_MODE === 'development';
-const individual = process.env.SUPAHELP_SMOKE_INDIVIDUAL_BILLING === '1';
 const requireSignIn = process.env.SUPAHELP_SMOKE_REQUIRE_SIGN_IN === '1';
 if (requireSignIn) Object.defineProperty(app, 'isPackaged', { value: true });
-const personalExportPath = path.join(profile, 'personal-export.json');
-if (individual)
-  dialog.showSaveDialog = async () => ({
-    canceled: false,
-    filePath: personalExportPath,
-  });
 const entry = development
   ? path.join(root, '.vite/build/main.cjs')
   : path.resolve(
@@ -140,6 +133,8 @@ app.whenReady().then(async () => {
         '(async () => (await window.supahelp.getAccount()).value)()',
       );
       assert.equal(access.signInRequired, true);
+      assert.equal(access.individualBillingRequired, true);
+      assert.equal(access.personalReadOnly, true);
       assert.equal(access.context.accountId, null);
       const read = await evaluate(`window.supahelp.getCaseMarkdown({
         caseId: 'case-panel-smoke', context: ${JSON.stringify(access.context)}
@@ -148,43 +143,6 @@ app.whenReady().then(async () => {
       assert.match(read.error, /Sign in to continue/);
       assert.equal(failures, 0);
       console.log('Native packaged sign-in smoke passed.');
-      app.exit(0);
-      return;
-    }
-    if (individual) {
-      await waitFor(() =>
-        evaluate("document.body.textContent.includes('Personal · Read-only')"),
-      );
-      const access = await evaluate(
-        '(async () => (await window.supahelp.getAccount()).value)()',
-      );
-      assert.equal(access.individualBillingRequired, true);
-      assert.equal(access.personalReadOnly, true);
-      const markdown = await evaluate(`window.supahelp.getCaseMarkdown({
-        caseId: 'case-panel-smoke', context: ${JSON.stringify(access.context)}
-      })`);
-      assert.ok(markdown.ok);
-      assert.match(markdown.value, /Investigating database timeout/);
-      const write = await evaluate(`window.supahelp.createCase({
-        title: 'Must not be created', context: ${JSON.stringify(access.context)}
-      })`);
-      assert.equal(write.ok, false);
-      assert.match(write.error, /Plan & billing/);
-      await evaluate(`[...document.querySelectorAll('button')].find(
-        button => button.textContent.includes('Personal · Read-only')).click()`);
-      await waitFor(() =>
-        evaluate("document.body.textContent.includes('US$9 per month')"),
-      );
-      const result = await evaluate('window.supahelp.exportPersonalWork()');
-      assert.deepEqual(result, { ok: true, value: { saved: true } });
-      const backup = JSON.parse(readFileSync(personalExportPath, 'utf8'));
-      assert.ok(
-        backup.cases.some((record) => record.id === 'case-panel-smoke'),
-      );
-      assert.equal(failures, 0);
-      console.log(
-        'Native Individual smoke passed: read-only home, saved case reading and export, main-process write guard, and Plan & billing.',
-      );
       app.exit(0);
       return;
     }

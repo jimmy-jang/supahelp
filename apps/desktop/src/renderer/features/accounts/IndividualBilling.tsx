@@ -22,17 +22,19 @@ export function IndividualBilling() {
             <p className="mt-1 mb-0 text-ink-2">
               {!snapshot.context.accountId
                 ? 'Sign in to start your 30-day free trial. No card needed.'
-                : team
-                  ? plan?.hasSubscription
-                    ? 'Your Team seat covers Personal. Manage Individual to stop the separate renewal.'
-                    : 'Your Team seat includes Personal access.'
-                  : trial && plan.trialEndsAt
-                    ? `Your free trial runs through ${formatDate(plan.trialEndsAt)}.`
-                    : paid && plan.paidUntil
-                      ? `Your paid access runs through ${formatDate(plan.paidUntil)}.`
-                      : snapshot.personalReadOnly
-                        ? 'You can read and export saved work. Start a trial or subscribe to create, edit, or use AI.'
-                        : 'Personal cases, chats, and Playbooks stay on this computer.'}
+                : !plan
+                  ? 'Individual billing is unavailable. Refresh access to try again.'
+                  : team
+                    ? plan?.hasSubscription
+                      ? 'Your Team seat covers Personal. Manage Individual to stop the separate renewal.'
+                      : 'Your Team seat includes Personal access.'
+                    : trial && plan.trialEndsAt
+                      ? `Your free trial runs through ${formatDate(plan.trialEndsAt)}.`
+                      : paid && plan.paidUntil
+                        ? `Your paid access runs through ${formatDate(plan.paidUntil)}.`
+                        : snapshot.personalReadOnly
+                          ? 'You can read and export saved work. Start a trial or subscribe to create, edit, or use AI.'
+                          : 'Personal cases, chats, and Playbooks stay on this computer.'}
             </p>
             {plan?.cancelAtPeriodEnd && (
               <p className="mt-1 mb-0 text-ink-2">Individual renewal is off.</p>

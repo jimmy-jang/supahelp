@@ -169,9 +169,7 @@ export async function startApplication() {
   const accounts = new AccountService({
     deviceName: await deviceUserName(),
     signInRequired: app.isPackaged,
-    individualBillingRequired:
-      __SUPAHELP_INDIVIDUAL_BILLING__ ||
-      (!app.isPackaged && process.env.SUPAHELP_INDIVIDUAL_BILLING === '1'),
+    individualBillingRequired: app.isPackaged,
     auth,
     cache: new AccountCache(
       path.join(app.getPath('userData'), 'account-view.enc'),

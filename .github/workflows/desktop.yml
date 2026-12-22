@@ -52,7 +52,6 @@ jobs:
       # Public client IDs baked into the build (repo Variables, not secrets).
       SUPAHELP_UPDATE_FEED: ${{ github.repository == 'jimmy-jang/supahelp' && 'https://update.electronjs.org/jimmy-jang/supahelp' || vars.SUPAHELP_UPDATE_FEED }}
       SUPAHELP_API_BASE_URL: ${{ vars.SUPAHELP_API_BASE_URL }}
-      SUPAHELP_INDIVIDUAL_BILLING: ${{ vars.SUPAHELP_INDIVIDUAL_BILLING }}
       SUPAHELP_WORKOS_CLIENT_ID: ${{ vars.SUPAHELP_WORKOS_CLIENT_ID }}
       SUPAHELP_GOOGLE_CLIENT_ID: ${{ vars.SUPAHELP_GOOGLE_CLIENT_ID }}
       SUPAHELP_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.SUPAHELP_GOOGLE_DESKTOP_CLIENT_SECRET }}
@@ -143,7 +142,6 @@ jobs:
       # Public client IDs baked into the build (repo Variables, not secrets).
       SUPAHELP_UPDATE_FEED: ${{ github.repository == 'jimmy-jang/supahelp' && 'https://update.electronjs.org/jimmy-jang/supahelp' || vars.SUPAHELP_UPDATE_FEED }}
       SUPAHELP_API_BASE_URL: ${{ vars.SUPAHELP_API_BASE_URL }}
-      SUPAHELP_INDIVIDUAL_BILLING: ${{ vars.SUPAHELP_INDIVIDUAL_BILLING }}
       SUPAHELP_WORKOS_CLIENT_ID: ${{ vars.SUPAHELP_WORKOS_CLIENT_ID }}
       SUPAHELP_GOOGLE_CLIENT_ID: ${{ vars.SUPAHELP_GOOGLE_CLIENT_ID }}
       SUPAHELP_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.SUPAHELP_GOOGLE_DESKTOP_CLIENT_SECRET }}

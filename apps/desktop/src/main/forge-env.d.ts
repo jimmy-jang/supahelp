@@ -5,7 +5,6 @@ declare module '*?inline' {
   export default data;
 }
 
-declare const __SUPAHELP_INDIVIDUAL_BILLING__: boolean;
 declare const __SUPAHELP_ACCOUNT_CONFIG__: {
   clientId: string;
   apiBaseUrl: string;

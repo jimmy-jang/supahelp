@@ -15,9 +15,6 @@ export default defineConfig(({ mode }) => {
       __SUPAHELP_DEV_SLACK_SELF_INTAKE__: JSON.stringify(
         env.SUPAHELP_DEV_SLACK_SELF_INTAKE === '1',
       ),
-      __SUPAHELP_INDIVIDUAL_BILLING__: JSON.stringify(
-        env.SUPAHELP_INDIVIDUAL_BILLING === '1',
-      ),
       __SUPAHELP_ACCOUNT_CONFIG__: JSON.stringify({
         clientId: env.SUPAHELP_WORKOS_CLIENT_ID || '',
         apiBaseUrl: env.SUPAHELP_API_BASE_URL || '',
