@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { registerCollaborationIpc } from '../../../src/main/features/collaboration/ipc.ts';
 
 // A team workspace whose local notification file cannot be read.
-function team() {
+function team(refreshError) {
   const accountId = randomUUID();
   const context = {
     generation: 1,
@@ -36,7 +36,9 @@ function team() {
       operationSignal: () => new AbortController().signal,
     },
     {
-      activate: async () => {},
+      activate: async () => {
+        if (refreshError) throw refreshError;
+      },
       guard: () => ({ accountId, enrollment: 'e' }),
       cases: () => [
         {
@@ -105,4 +107,13 @@ test('a held answer carries nothing the server refuses as an email address', asy
   });
   assert.equal(f.held.length, 1);
   assert.equal(f.held[0].text, 'Ask svc@build_host.internal.io');
+});
+
+test('a throttled background refresh does not report a case conflict', async () => {
+  const f = team({ code: 'identity-limit' });
+  const result = await f.call('collaboration');
+  assert.equal(result.ok, false);
+  assert.match(result.error, /refresh automatically/);
+  const command = await f.call('read-notification', { id: randomUUID() });
+  assert.doesNotMatch(command.error, /automatically/);
 });

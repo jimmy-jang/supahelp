@@ -25,6 +25,7 @@ import { TeamDocuments } from '../../src/main/features/sync/documents';
 import { registerMyWorkIpc } from '../../src/main/features/my-work/ipc';
 import { MyWorkService } from '../../src/main/features/my-work/service';
 import { registerSyncIpc } from '../../src/main/features/sync/ipc';
+import { createAccountFetch } from '../../src/main/integrations/account-fetch';
 import { teamApi } from '../../src/main/integrations/team-api';
 import { ChatService } from '../../src/main/features/chat/service';
 import { ChatModels } from '../../src/main/features/chat/models';
@@ -61,6 +62,7 @@ export async function boot(
       console.error('renderer console:', event.message);
   });
 
+  const accountFetch = createAccountFetch();
   const auth = {
     begin: async () => {},
     cancel: () => {},
@@ -71,7 +73,7 @@ export async function boot(
   };
   const accounts = new AccountService({
     auth,
-    api: new AccountApi(origin, auth.token, fetch, true),
+    api: new AccountApi(origin, auth.token, accountFetch, true),
     access: new LocalAccess(join(profile, 'access.enc'), encryption),
     changed: (s) => {
       if (!window.isDestroyed()) window.webContents.send('accounts:changed', s);
@@ -103,7 +105,7 @@ export async function boot(
   const sync = new SyncService({
     directory: join(profile, 'team'),
     encryption,
-    transport: teamApi(origin, auth.token, fetch, true),
+    transport: teamApi(origin, auth.token, accountFetch, true),
     changed: () => {
       cases.emit();
       books.refreshTeam();
@@ -223,7 +225,7 @@ export async function boot(
     | { path: string; hold: () => Promise<void> }
     | undefined;
   const collaborationFetch: typeof fetch = async (input, init) => {
-    const response = await fetch(input, init);
+    const response = await accountFetch(input, init);
     const url = input instanceof Request ? input.url : String(input);
     if (delayedCaseLookup && new URL(url).pathname === delayedCaseLookup.path) {
       const { hold } = delayedCaseLookup;
@@ -242,7 +244,7 @@ export async function boot(
   );
   const myWork = new MyWorkService(
     accounts,
-    teamApi(origin, auth.token, fetch, true),
+    teamApi(origin, auth.token, accountFetch, true),
     () => cases.operationSignal(),
   );
   registerMyWorkIpc(scoped, myWork, chats);

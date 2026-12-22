@@ -273,7 +273,7 @@ export function registerCollaborationIpc(
             },
           );
         }
-        // Local Auto run events of this workspace stay on this computer.
+        // Local Autopilot events of this workspace stay on this computer.
         const scope = autoRunScope(context);
         // Unreadable local events are left out; the team command still counts.
         const localEvents = () =>
@@ -320,6 +320,14 @@ export function registerCollaborationIpc(
           },
         };
       } catch (error) {
+        if (
+          kind === 'collaboration' &&
+          (error as { code?: string })?.code === 'identity-limit'
+        )
+          return {
+            ok: false,
+            error: 'Too many requests. Shared work will refresh automatically.',
+          };
         // A refused assignment: say why, and pull what the server now holds.
         const refused =
           kind === 'collaborate'

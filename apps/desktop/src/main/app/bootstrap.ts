@@ -1,3 +1,4 @@
+import { createAccountFetch } from '../integrations/account-fetch.ts';
 import { AccountApiError } from '../integrations/account-api.ts';
 import {
   actionReceipt,
@@ -141,6 +142,7 @@ export async function startApplication() {
       : __SUPAHELP_ACCOUNT_CONFIG__;
   // Only `npm start` may use a local HTTP account API; packaged builds require HTTPS.
   const localApi = !app.isPackaged;
+  const accountFetch = createAccountFetch();
   try {
     if (accountConfig.clientId && accountConfig.apiBaseUrl) {
       auth = new AuthKit({
@@ -155,7 +157,7 @@ export async function startApplication() {
       accountApi = new AccountApi(
         accountConfig.apiBaseUrl,
         (signal) => auth!.token(signal),
-        fetch,
+        accountFetch,
         localApi,
       );
     }
@@ -526,7 +528,7 @@ export async function startApplication() {
       ? teamApi(
           accountConfig.apiBaseUrl,
           (s) => auth!.token(s),
-          fetch,
+          accountFetch,
           localApi,
         )
       : undefined;
