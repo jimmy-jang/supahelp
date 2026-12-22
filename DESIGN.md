@@ -150,7 +150,7 @@ components:
   - **Customers**: searchable customer records and their cases.
   - footer: global search on the right
 - Chats and cases are listed separately: a case is a document, and the chats that worked on it stay under Chats.
-- The Chats and Cases sidebars have a collapse button in their heading. When collapsed, a narrow strip holds the reopen button and New chat sits in the content header.
+- The Chats, Cases and Settings sidebars have a collapse button in their heading and share a narrow strip with a reopen button. New chat moves to the Cases content header when the sidebar is collapsed.
 - The chat reading column and the composer share one centred column, at most 680px wide.
 - The chat title lives in the content header. The case number and sync state live in the panel header.
 - Spacing scale: 4, 8, 12, 16, 24 and 32px. Dense lists (sidebar, panel rows) use 8px gaps; the chat uses 16px between messages.

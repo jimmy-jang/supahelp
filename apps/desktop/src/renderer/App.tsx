@@ -71,8 +71,11 @@ import { FileApprovalCard } from './features/chat/FileApprovalCard';
 import { PlaybookChatCard } from './features/playbooks/PlaybookChatCard';
 import { PlaybookDoc } from './features/playbooks/PlaybookDoc';
 import { usePlaybooks } from './features/playbooks/usePlaybooks';
-import { SettingsView } from './features/settings/SettingsView';
-import type { SettingsPage } from './features/settings/pages';
+import {
+  SettingsSidebar,
+  SettingsView,
+} from './features/settings/SettingsView';
+import type { OpenSettingsPage, SettingsPage } from './features/settings/pages';
 import { PrivacyReview } from './features/sync/PrivacyReview';
 import { SyncStatus } from './features/sync/SyncStatus';
 import {
@@ -210,7 +213,6 @@ export function App() {
       : undefined;
   const myWork = useMyWork(team && view.kind === 'my-work', workBucket);
   const [sidebar, setSidebar] = useState(true);
-  const [settingsSidebar, setSettingsSidebar] = useState(true);
   const [casesQuery, setCasesQuery] = useState('');
   const [casesOwner, setCasesOwner] = useState<OwnerFilter>('All cases');
   // The case a Cases row opened: its chat stays under Cases in the rail.
@@ -282,7 +284,8 @@ export function App() {
       return { kind: 'settings', page, billingFor };
     });
   };
-  const closeSettings = () => setView(beforeSettings);
+  const selectSettingsPage: OpenSettingsPage = (page, sourceSetup) =>
+    setView({ kind: 'settings', page, sourceSetup });
   useEffect(() => {
     if (account.billingReturnId) void openSettings('billing');
   }, [account.billingReturnId]);
@@ -335,8 +338,7 @@ export function App() {
       if (!hasCommandKey(e)) return;
       if (e.key === '\\') {
         e.preventDefault();
-        if (view.kind === 'settings') setSettingsSidebar((s) => !s);
-        else setSidebar((s) => !s);
+        setSidebar((s) => !s);
       } else if (e.key === 'n') {
         e.preventDefault();
         void (view.kind === 'my-work' ? startIntakeRef.current?.() : newChat());
@@ -1183,9 +1185,6 @@ export function App() {
         className="drag col-span-full flex h-[52px] items-center gap-2 border-b border-line bg-surface pr-[calc(14px+var(--bar-right))] pl-[var(--bar-left)] select-none"
       >
         <WorkspaceSwitcher onContextChange={leavePlaybook} />
-        {view.kind === 'settings' && (
-          <IconButton name="back" label="Back (Esc)" onClick={closeSettings} />
-        )}
         <span className="min-w-0 flex-1" />
         {account.personalReadOnly &&
           account.context.context.kind === 'personal' && (
@@ -1283,18 +1282,22 @@ export function App() {
         />
       )}
 
-      {(view.kind === 'settings' ? !settingsSidebar : !sidebar && hasSide) && (
+      {view.kind === 'settings' && (
+        <SettingsSidebar
+          page={view.page}
+          autoRun={!!autoRun?.available}
+          sidebar={sidebar}
+          onCollapse={() => setSidebar(false)}
+          onPage={selectSettingsPage}
+        />
+      )}
+
+      {!sidebar && (hasSide || view.kind === 'settings') && (
         <aside
           aria-label="Collapsed sidebar"
           className="flex flex-col items-center bg-sidebar px-1 pt-3"
         >
-          <SidebarToggle
-            expanded={false}
-            onClick={() => {
-              if (view.kind === 'settings') setSettingsSidebar(true);
-              else setSidebar(true);
-            }}
-          />
+          <SidebarToggle expanded={false} onClick={() => setSidebar(true)} />
         </aside>
       )}
 
@@ -1314,7 +1317,7 @@ export function App() {
               hidden={!showPaneHeader}
               className={`flex flex-none items-center gap-1.5 ${view.kind === 'cases' ? 'h-[52px] px-5' : 'h-10 px-3.5'}`}
             >
-              {!sidebar && hasSide && (
+              {!sidebar && hasSide && railItem !== 'home' && (
                 <IconButton
                   name="edit"
                   label={`${team ? 'New personal chat' : 'New chat'} (${shortcutLabel('N')})`}
@@ -1416,12 +1419,7 @@ export function App() {
                 page={view.page}
                 billingFor={view.billingFor}
                 sourceSetup={view.sourceSetup}
-                autoRun={!!autoRun?.available}
-                sidebar={settingsSidebar}
-                onCollapse={() => setSettingsSidebar(false)}
-                onPage={(page, sourceSetup) =>
-                  setView({ kind: 'settings', page, sourceSetup })
-                }
+                onPage={selectSettingsPage}
                 onOpenWorkspace={home}
               />
             )}

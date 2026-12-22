@@ -165,7 +165,13 @@ app.whenReady().then(async () => {
     const accountTrigger = 'button[title="Account"]';
     const hideChatSidebar =
       'section[aria-label="Chats"] button[aria-label^="Hide sidebar"]';
+    const hideCaseSidebar =
+      'aside[aria-label="Filter by status"] button[aria-label^="Hide sidebar"]';
     const showSidebar = 'button[aria-label^="Show sidebar"]';
+    const buttonBounds = (selector) =>
+      evaluate(
+        `document.querySelector('${selector}').getBoundingClientRect().toJSON()`,
+      );
     assert.ok(
       await evaluate(
         `!!document.querySelector('${hideChatSidebar}') &&
@@ -226,11 +232,20 @@ app.whenReady().then(async () => {
       homeBell.outsideCaption,
       'the bell leaves the native caption area clear',
     );
+    const collapseBounds = await buttonBounds(hideChatSidebar);
     await evaluate(`document.querySelector('${hideChatSidebar}').click()`);
     await waitFor(() =>
       evaluate(`!document.querySelector('section[aria-label="Chats"]')`),
     );
+    assert.equal(
+      await evaluate(
+        `!!document.querySelector('main header button[aria-label^="New chat"]')`,
+      ),
+      false,
+      'collapsed Home has no New chat pencil in its header',
+    );
     assert.deepEqual(await bellPosition(), homeBell);
+    const reopenBounds = await buttonBounds(showSidebar);
     await evaluate(`document.querySelector('${showSidebar}').click()`);
     for (const page of ['Cases', 'Insights', 'Settings', 'Home']) {
       await rail(page);
@@ -252,10 +267,10 @@ app.whenReady().then(async () => {
       );
       if (page === 'Cases') {
         const filters = 'aside[aria-label="Filter by status"]';
-        const hideCaseSidebar = `${filters} button[aria-label^="Hide sidebar"]`;
         await waitFor(() =>
           evaluate(`!!document.querySelector('${hideCaseSidebar}')`),
         );
+        assert.deepEqual(await buttonBounds(hideCaseSidebar), collapseBounds);
         await evaluate(`document.querySelector('${hideCaseSidebar}').click()`);
         await waitFor(() => evaluate(`!document.querySelector('${filters}')`));
         await evaluate(`document.querySelector('${showSidebar}').click()`);
@@ -264,6 +279,13 @@ app.whenReady().then(async () => {
         );
       }
       if (page === 'Settings') {
+        assert.equal(
+          await evaluate(
+            `!!document.querySelector('${toolbar} button[aria-label="Back (Esc)"]')`,
+          ),
+          false,
+          'the Settings toolbar has no Back button',
+        );
         const settingsNav = 'nav[aria-label="Settings"]';
         const hideSettingsSidebar = `${settingsNav} button[aria-label^="Hide sidebar"]`;
         assert.ok(
@@ -279,6 +301,11 @@ app.whenReady().then(async () => {
           await evaluate(`!!document.querySelector('${hideSettingsSidebar}')`),
           'the collapse button is inside the Settings navigation',
         );
+        assert.deepEqual(
+          await buttonBounds(hideSettingsSidebar),
+          collapseBounds,
+          'Settings aligns its collapse button with Home and Cases',
+        );
         await evaluate(
           `document.querySelector('${hideSettingsSidebar}').click()`,
         );
@@ -289,11 +316,29 @@ app.whenReady().then(async () => {
               document.querySelector('[data-settings-scroll]')?.checkVisibility()`,
           ),
         );
+        assert.deepEqual(await buttonBounds(showSidebar), reopenBounds);
+        await rail('Cases');
+        await waitFor(() =>
+          evaluate(
+            `!!document.querySelector('main button[aria-label^="New chat"]') &&
+              !document.querySelector('${hideCaseSidebar}')`,
+          ),
+        );
         await evaluate(`document.querySelector('${showSidebar}').click()`);
+        await waitFor(() =>
+          evaluate(`!!document.querySelector('${hideCaseSidebar}')`),
+        );
+        await rail('Settings');
         await waitFor(() =>
           evaluate(
             `document.querySelector('${hideSettingsSidebar}')?.checkVisibility()`,
           ),
+        );
+        await evaluate(
+          `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`,
+        );
+        await waitFor(() =>
+          evaluate(`!!document.querySelector('${hideCaseSidebar}')`),
         );
       }
     }
