@@ -1,6 +1,6 @@
 # Supahelp
 
-Supahelp helps people investigate support cases personally and with colleagues. These terms distinguish a person's identity, a company's access rules and the work they share.
+Supahelp helps a team work on the same support request without writing it up for each other: it checks their tools and writes what it finds into a shared case. The goal is that anyone on the team can open a request and carry on. These terms distinguish a person's identity, a company's access rules and the work they share.
 
 ## Language
 
