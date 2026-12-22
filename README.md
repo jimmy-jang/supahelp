@@ -5,10 +5,18 @@
   <p><a href="https://supahelp.app">Website</a> · <a href="https://supahelp.app/download">Download</a> · <a href="#run-from-source">Run from source</a></p>
 </div>
 
-Supahelp is an open-source desktop app. Its AI agents investigate a ticket across your helpdesk, billing, logs and code, then hand you the answer. It runs on the Claude or ChatGPT plan you already pay for.
+Supahelp is an open-source desktop app. Its AI agents check your helpdesk, billing, logs and code, then write what they find into one case your whole team can open. It runs on the Claude or ChatGPT plan you already pay for.
 
 ![Supahelp app with example case #412: a chat finds a duplicate $149 charge and drafts a refund that waits for approval](docs/images/app-case-412-full.png)
 <p align="center"><em>Example case: a customer charged twice traced to a Stripe webhook retry, with the refund waiting for approval.</em></p>
+
+## The problem
+
+Today, one hard ticket takes a support person, engineers and five tabs with three different contexts in three different places.
+
+## Our goal
+
+Anyone on the team can open a request and carry on, without anyone writing it up for them.
 
 ## What it does
 
