@@ -32,7 +32,7 @@ export const MODE_OPTIONS: Option<OnboardingAnswers['mode']>[] = [
   {
     id: 'team',
     label: 'With my team',
-    hint: 'Create a shared workspace and invite colleagues.',
+    hint: 'Set up a shared workspace now or later.',
   },
   {
     id: 'invited',

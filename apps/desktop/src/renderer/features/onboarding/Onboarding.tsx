@@ -38,7 +38,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const firstName = snapshot.view?.account.name.split(' ')[0] ?? '';
   const organization = snapshot.view?.organizations[0];
   const [draft, setDraft] = useState<Draft>({ tools: [], pains: [] });
-  const [company, setCompany] = useState('');
+  const [organizationName, setOrganizationName] = useState('');
   const [step, setStep] = useState(0);
   const [saved, setSaved] = useState<OnboardingAnswers | undefined>(
     snapshot.view?.onboarding ?? undefined,
@@ -60,7 +60,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       : id === 'mode'
         ? !!draft.mode
         : id === 'company'
-          ? !!organization || !!company.trim()
+          ? !!organization || !!organizationName.trim()
           : id === 'helpdesk'
             ? !!draft.helpdesk
             : true;
@@ -69,11 +69,12 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const finish = async () => {
     const answers = { ...draft } as OnboardingAnswers;
     if (answers.mode !== 'team') delete answers.teamSize;
-    if (answers.mode === 'team' && !organization) {
+    const name = organizationName.trim();
+    if (answers.mode === 'team' && !organization && name) {
       const org = await mutate('onboarding-organization', (requestId) =>
         window.supahelp.createOrganization({
           context: snapshot.context,
-          name: company.trim(),
+          name,
           requestId,
         }),
       );
@@ -131,7 +132,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               setSaved(undefined);
             }}
           >
-            ‹ Back
+            Back
           </Button>
         }
       >
@@ -139,7 +140,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           answers={saved}
           workspace={
             saved.mode === 'team'
-              ? organization?.name || company.trim()
+              ? organization?.name || organizationName.trim()
               : undefined
           }
           onDone={() => void complete()}
@@ -157,11 +158,6 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     <Shell
       top={
         <>
-          {step > 0 && (
-            <Button kind="ghost" onClick={back} disabled={busy}>
-              ‹ Back
-            </Button>
-          )}
           <div className="flex flex-1 justify-center gap-1" aria-hidden="true">
             {steps.map((s, i) => (
               <i
@@ -183,6 +179,23 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           {OPTIONAL.includes(id) && !last && (
             <Button kind="ghost" onClick={next} disabled={busy}>
               Skip
+            </Button>
+          )}
+          {id === 'company' && !organization && (
+            <Button
+              kind="ghost"
+              onClick={() => {
+                setOrganizationName('');
+                setStep((s) => s + 1);
+              }}
+              disabled={busy}
+            >
+              Set up later
+            </Button>
+          )}
+          {step > 0 && (
+            <Button kind="ghost" onClick={back} disabled={busy}>
+              Back
             </Button>
           )}
           <Button onClick={next} disabled={!valid || busy}>
@@ -251,10 +264,11 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         >
           {!organization && (
             <TextField
-              label="Company name"
-              value={company}
-              onChange={setCompany}
-              hint="Becomes your organization. You can rename it later."
+              label="Organization name"
+              value={organizationName}
+              onChange={setOrganizationName}
+              hint="You can rename it later."
+              maxLength={100}
               visibleLabel
             />
           )}
@@ -424,6 +438,7 @@ function TextField({
   hint,
   placeholder,
   visibleLabel,
+  maxLength = 200,
 }: {
   label: string;
   value: string;
@@ -431,6 +446,7 @@ function TextField({
   hint?: string;
   placeholder?: string;
   visibleLabel?: boolean;
+  maxLength?: number;
 }) {
   return (
     <label className="mt-3 flex flex-col gap-1">
@@ -438,7 +454,7 @@ function TextField({
       <input
         autoFocus
         value={value}
-        maxLength={label === 'Company name' ? 100 : 200}
+        maxLength={maxLength}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
         className="no-drag min-h-9 rounded-item bg-surface px-3 text-body text-ink shadow-1 outline-none placeholder:text-ink-3 focus:ring-[1.5px] focus:ring-ink"

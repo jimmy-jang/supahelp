@@ -98,7 +98,7 @@ app.whenReady().then(async () => {
     await text('Tell us about your team');
     assert.equal(
       await evaluate(
-        `!!document.querySelector('input[aria-label="Company name"]')`,
+        `[...document.querySelectorAll('label')].some(label => label.textContent.includes('Organization name'))`,
       ),
       false,
     );
@@ -124,9 +124,9 @@ app.whenReady().then(async () => {
     await text('Existing Team is ready');
     state = (await evaluate('window.supahelp.getAccount()')).value;
     assert.deepEqual(state.view.onboarding, answers);
-    await click('‹ Back');
+    await click('Back');
     await text('How did you hear about Supahelp?');
-    await click('‹ Back');
+    await click('Back');
     await text('What slows your support work down most?');
     await click('Continue');
     await click('Finish');
@@ -171,6 +171,53 @@ app.whenReady().then(async () => {
     );
     console.log(
       'Onboarding smoke: completion survives restart and home has no stale account error',
+    );
+
+    const signedOut = await evaluate('window.supahelp.signOutAccount()');
+    assert.equal(signedOut.ok, true, signedOut.error);
+    await new Promise((resolve, reject) => {
+      cloud.once('message', ({ error }) =>
+        error ? reject(Error(error)) : resolve(),
+      );
+      cloud.send({ id: 1, command: 'user', name: 'deferred' });
+    });
+    await evaluate('window.supahelp.signInAccount()');
+    await text('What do you do?');
+    await pick('Support specialist');
+    await click('Continue');
+    await pick('With my team');
+    await click('Continue');
+    await text('Set up your team workspace');
+    await text('Organization name');
+    await click('Set up later');
+    await text('Which helpdesk do you use?');
+    await click('Back');
+    await evaluate(`(() => {
+      const label = [...document.querySelectorAll('label')].find(
+        (label) => label.textContent.includes('Organization name')
+      );
+      const input = label.querySelector('input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+        .set.call(input, 'Unfinished Team');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await click('Set up later');
+    await pick('Zendesk');
+    await click('Continue');
+    await click('Skip');
+    await click('Skip');
+    await click('Finish');
+    await text('Your workspace is ready');
+    await click('Skip for now');
+    await text('Good ');
+    state = (await evaluate('window.supahelp.getAccount()')).value;
+    assert.equal(state.view.account.email, 'deferred@example.test');
+    assert.equal(state.view.onboardingCompleted, true);
+    assert.equal(state.view.onboarding.mode, 'team');
+    assert.deepEqual(state.view.organizations, []);
+    assert.equal(state.context.context.kind, 'personal');
+    console.log(
+      'Onboarding smoke: team setup can be deferred from a new account',
     );
   } catch (error) {
     failed = true;
