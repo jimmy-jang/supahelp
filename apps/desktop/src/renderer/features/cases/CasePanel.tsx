@@ -79,7 +79,7 @@ export function CasePanel({
   actions?: ReturnType<typeof useCases>;
   resolveControls?: ReactNode;
   readOnly?: boolean;
-  // Whether Auto run is on; undefined until main answers.
+  // Whether Autopilot is on; undefined until main answers.
   autoRun?: boolean;
 }) {
   const d = kase.doc;
@@ -437,7 +437,7 @@ export function CasePanel({
   const metaOwner = (
     <>
       {/* Nobody owns a New source request until someone runs it, or,
-              while Auto run is off, assigns it (T14). */}
+              while Autopilot is off, assigns it (T14). */}
       {unclaimed ? (
         claim && claim.assignNew && canAssign && assignable ? (
           <CaseLookup
@@ -460,7 +460,7 @@ export function CasePanel({
             personItem(
               owner,
               canStop
-                ? 'Current owner · Select to stop Auto run and keep ownership'
+                ? 'Current owner · Select to stop Autopilot and keep ownership'
                 : 'Current owner',
               canStop ? () => handOff!(owner.id) : undefined,
             ),

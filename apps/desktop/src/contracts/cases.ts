@@ -65,7 +65,7 @@ const LOCKS: Partial<Record<CaseRecord['status'], string>> = {
   resume: 'Resume the case, or wait for the limit to reset.',
 };
 
-// A team New source case that already has an owner: assigned while Auto run was
+// A team New source case that already has an owner: assigned while Autopilot was
 // off (T14), so it is a case like any other and cannot be Run. Personal owns
 // its New cases ('local') from the start.
 export const assignedNew = (
@@ -74,7 +74,7 @@ export const assignedNew = (
 ) =>
   c.status === 'new' && !!c.fromSource && !!c.ownerId && c.ownerId !== 'local';
 
-// Only a source case is ever locked (D1). Without Auto run it is a case like
+// Only a source case is ever locked (D1). Without Autopilot it is a case like
 // any other, except while a run still holds it, or once a team dismissed it:
 // the server takes no more changes to that. Main and the renderer share the
 // rule.
@@ -103,7 +103,7 @@ export function composerState(
   return reason ? { locked: true, reason } : { locked: false };
 }
 
-// The newest Auto run chat among those linked to the case (`chatIds` is in
+// The newest Autopilot chat among those linked to the case (`chatIds` is in
 // link order).
 export function latestRunChat(
   c: Pick<CaseRecord, 'chatIds'>,

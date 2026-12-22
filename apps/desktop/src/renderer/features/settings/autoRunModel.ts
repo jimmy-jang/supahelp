@@ -6,7 +6,7 @@ import {
   type SourceOption,
 } from '../../../contracts/auto-run.ts';
 
-// Pure helpers for Settings → Auto run and its Add source pages.
+// Pure helpers for Settings → Autopilot and its Add source pages.
 
 // checkedAutoRunSettings refuses more.
 export const MAX_SOURCES = 20;
@@ -189,7 +189,7 @@ const SAVE_ERRORS: Record<string, string> = {
   'settings-changed':
     'These settings changed before this was saved. They have been reloaded; make the change again.',
   'duplicate-source': 'That source is already added.',
-  'invalid-input': 'Auto run could not save these settings.',
+  'invalid-input': 'Autopilot could not save these settings.',
 };
 
 // Sends the whole settings at the version they were loaded at.

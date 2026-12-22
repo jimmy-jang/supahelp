@@ -112,7 +112,7 @@ test('T21: a writer who does not own a case is locked only where everyone is', (
   // Only the owner can resume, so others are told whose case it is.
   assert.equal(
     as(record('resume')),
-    'Sam Lee owns this case and can resume Auto run.',
+    'Sam Lee owns this case and can resume Autopilot.',
   );
   assert.equal(
     as(record('resume'), { me: 'sam' }),
@@ -120,7 +120,7 @@ test('T21: a writer who does not own a case is locked only where everyone is', (
   );
   assert.equal(
     as(record('resume'), { canWrite: false }),
-    'Only the case owner can resume Auto run.',
+    'Only the case owner can resume Autopilot.',
   );
   // A viewer stays read-only on someone else's case.
   assert.equal(
@@ -220,7 +220,7 @@ test('claim controls per role, owner and flag', () => {
     });
   const none = { run: false, resume: false, assignNew: false, stopRun: false };
   assert.deepEqual(on(record('new')), { ...none, run: true });
-  // A viewer, Auto run off, or an answer not in yet.
+  // A viewer, Autopilot off, or an answer not in yet.
   assert.deepEqual(on(record('new'), { canWrite: false }), none);
   assert.deepEqual(on(record('new'), { available: undefined }), none);
   // T14: while off, an unowned New case can be assigned.

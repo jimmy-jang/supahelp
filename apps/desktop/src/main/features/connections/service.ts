@@ -884,7 +884,7 @@ export class Connections {
     const part = result.content.find((part) => part.type === 'text');
     return { preview: part?.type === 'text' ? part.text.slice(0, 2000) : '' };
   }
-  // Auto run intake: one plain read with no chat, approval or receipt.
+  // Autopilot intake: one plain read with no chat, approval or receipt.
   async readForIntake(
     id: string,
     name: string,

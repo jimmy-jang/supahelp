@@ -163,7 +163,7 @@ test('Zendesk setup reads identity and grants, then sends and independently veri
     /disconnected/,
   );
 });
-test('Zendesk sign-in asks for ticket_views:read only when Auto run is available', async (t) => {
+test('Zendesk sign-in asks for ticket_views:read only when Autopilot is available', async (t) => {
   const fixture = await zendeskFixture();
   const opened = [];
   let autoRun = () => false;
@@ -187,7 +187,7 @@ test('Zendesk sign-in asks for ticket_views:read only when Auto run is available
       (await connector.connect({ site: 'acme', access })).state,
       'connected',
     );
-  // Without Auto run: exactly the scopes from before views were needed.
+  // Without Autopilot: exactly the scopes from before views were needed.
   await connect('read');
   await connect('write');
   autoRun = () => true;
@@ -220,7 +220,7 @@ test('Zendesk sign-in asks for ticket_views:read only when Auto run is available
     5,
   );
 });
-test('Auto run asks the shared Zendesk client for views', async (t) => {
+test('Autopilot asks the shared Zendesk client for views', async (t) => {
   const fixture = await zendeskFixture();
   const opened = [];
   const connector = new ZendeskConnector(

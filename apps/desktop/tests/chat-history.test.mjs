@@ -326,10 +326,10 @@ test('a decision stays on the reply that proposed it after later replies and a r
   await chats.close();
 });
 
-test('a saved decision without a position goes back to its Auto run reply', () => {
+test('a saved decision without a position goes back to its Autopilot reply', () => {
   const messages = [
     { role: 'user', text: 'Run prompt' },
-    { role: 'assistant', text: 'Auto run result' },
+    { role: 'assistant', text: 'Autopilot result' },
     { role: 'user', text: 'Go with: verify' },
     { role: 'assistant', text: 'Recorded' },
   ];
@@ -408,7 +408,7 @@ test('legacy evidence gets a fixed position when newer messages are added', asyn
   await chats.close();
 });
 
-test('an existing Auto run plan goes back to the run and a new plan gets its own reply', async () => {
+test('an existing Autopilot plan goes back to the run and a new plan gets its own reply', async () => {
   const investigation = {
     requestType: 'billing',
     goal: 'Check charges',
@@ -420,13 +420,13 @@ test('an existing Auto run plan goes back to the run and a new plan gets its own
         version: 1,
         chat: {
           id: 'run',
-          title: 'Saved Auto run',
+          title: 'Saved Autopilot',
           status: 'idle',
           autoRun: true,
           investigation,
           messages: [
             { role: 'user', text: 'Run prompt' },
-            { role: 'assistant', text: 'Auto run result' },
+            { role: 'assistant', text: 'Autopilot result' },
             { role: 'user', text: 'What is the issue at a high level?' },
             { role: 'assistant', text: 'A short summary of the issue.' },
           ],

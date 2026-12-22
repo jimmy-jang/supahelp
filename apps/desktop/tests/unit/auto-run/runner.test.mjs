@@ -423,7 +423,7 @@ test('a usage limit hands off active runs and pauses waiting cases', async (t) =
   assert.deepEqual(s.notes, [
     {
       caseId: ids[1],
-      text: "Auto run paused at the provider's usage limit",
+      text: "Autopilot paused at the provider's usage limit",
       accountId: null,
     },
   ]);
@@ -551,7 +551,7 @@ test('an account switch recovers the next unprepared database', async (t) => {
   assert.equal(s.status(running), 'handoff');
 });
 
-test('without Auto run, recovery starts nothing and leaves the cases to a person', async (t) => {
+test('without Autopilot, recovery starts nothing and leaves the cases to a person', async (t) => {
   const { fixture: s, running, queued } = await crashed(t);
   s.available = false;
   await s.queue.recover();
@@ -567,7 +567,7 @@ test('without Auto run, recovery starts nothing and leaves the cases to a person
     });
 });
 
-test('recovery does not migrate a database from before Auto run', async (t) => {
+test('recovery does not migrate a database from before Autopilot', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'auto-run-restart-'));
   const file = join(dir, 'cases.db');
   const s = setup(t, new CaseStore(file));
@@ -849,7 +849,7 @@ test('run prompt asks for a decision', async (t) => {
   assert.ok(prompt.length <= 12000);
   assert.match(
     prompt,
-    /\n\nThis is an Auto run: nobody will answer questions\. /,
+    /\n\nThis is an Autopilot: nobody will answer questions\. /,
   );
 });
 

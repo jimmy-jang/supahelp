@@ -5,7 +5,7 @@ import { Modal } from '../../components/Modal';
 import { trialNoticePhase } from './trial-notice';
 
 const readOnly =
-  'You can view shared cases and Playbooks. Editing and Auto run pause.';
+  'You can view shared cases and Playbooks. Editing and Autopilot pause.';
 const endDate = new Intl.DateTimeFormat(undefined, {
   day: 'numeric',
   month: 'short',

@@ -224,7 +224,7 @@ export function Thread({
   card,
   locked,
 }: {
-  // An Auto run card, shown before message `before` (or after the last one).
+  // An Autopilot card, shown before message `before` (or after the last one).
   card?: { before: number; node: ReactNode };
   // Why the composer is closed to typing.
   locked?: string;

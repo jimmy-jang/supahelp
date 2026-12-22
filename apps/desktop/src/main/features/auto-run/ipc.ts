@@ -80,14 +80,14 @@ const CODES = new Set([
 ]);
 const messages: Record<string, string> = {
   context: 'The account or workspace changed. Try again.',
-  unavailable: 'Auto run is not available in this workspace.',
+  unavailable: 'Autopilot is not available in this workspace.',
   'model-not-connected':
-    'Connect the AI model for Auto run in Settings → Models.',
+    'Connect the AI model for Autopilot in Settings → Models.',
   'zendesk-disconnected': 'Connect Zendesk to list views.',
   'slack-disconnected': 'Connect Slack to list channels.',
   'insights-unavailable':
     'Supahelp couldn’t load Team Insights for this date range. Select Try again to reload the results.',
-  forbidden: 'Only workspace owners and admins change Auto run settings.',
+  forbidden: 'Only workspace owners and admins change Autopilot settings.',
   'device-unavailable':
     "Supahelp could not save this computer's id. Check that its data folder is writable, then restart Supahelp.",
   'gmail-disconnected': 'Connect the Gmail mailbox in Settings → Connections.',
@@ -104,9 +104,9 @@ const caseMessage = (error: unknown) => {
   return text === publicCaseError(undefined) ? undefined : text;
 };
 const unconfirmedActions: Record<string, string> = {
-  run: 'this case was queued for Auto run',
+  run: 'this case was queued for Autopilot',
   dismiss: 'this case was dismissed',
-  resume: 'Auto run was requeued',
+  resume: 'Autopilot was requeued',
 };
 const failure = (error: unknown, name: string) => {
   const code = error instanceof Error ? error.message : '';
@@ -119,7 +119,7 @@ const failure = (error: unknown, name: string) => {
         ? code
         : (messages[code] ??
           caseMessage(error) ??
-          'Auto run could not complete this request.'),
+          'Autopilot could not complete this request.'),
   };
 };
 // A year, with the leap day.
@@ -306,7 +306,7 @@ function handlersFor(deps: Deps) {
       op.signal.throwIfAborted();
       await deps.openExternal(url);
     },
-    // Ships to everyone, with or without Auto run (T13).
+    // Ships to everyone, with or without Autopilot (T13).
     insights: async (input, _guard, context) => {
       const { from, to } = plain(input, ['from', 'to']);
       if (!timestamp(from) || !timestamp(to)) throw Error('invalid-input');
@@ -407,7 +407,7 @@ export function registerAutoRunIpc(
   ])
     ipc.handle(`auto-run:${name}`, async (event, request: unknown) => {
       if (!isTrustedSender(event, getWindow()?.webContents, location))
-        return { ok: false, error: 'This window cannot access Auto run.' };
+        return { ok: false, error: 'This window cannot access Autopilot.' };
       try {
         const envelope = plain(request, ['context', 'input']);
         const guard = () => {

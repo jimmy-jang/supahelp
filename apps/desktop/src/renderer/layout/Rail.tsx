@@ -14,7 +14,7 @@ export function Rail({
   active: RailItem;
   showMyWork?: boolean;
   needsMe?: number;
-  // New source cases; undefined when Auto run is not available.
+  // New source cases; undefined when Autopilot is not available.
   newCases?: number;
   onSelect: (item: Exclude<RailItem, 'settings'>) => void;
   onSettings: () => void;

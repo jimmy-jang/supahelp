@@ -12,7 +12,7 @@ const labels = {
   'handed-off': 'A case was handed to you',
   'playbook-published': 'A new Playbook was published',
   'playbook-updated': 'Your Playbook was updated',
-  'auto-run': 'Auto run update',
+  'auto-run': 'Autopilot update',
 };
 type Collaboration = ReturnType<typeof useCollaboration>;
 type Props = {

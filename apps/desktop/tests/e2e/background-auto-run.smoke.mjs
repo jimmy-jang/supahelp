@@ -130,7 +130,7 @@ app
     assert.equal((await current()).context.workspaceId, alpha.workspace.id);
     await waitFor(
       async () => (await call('getAutoRun')).available,
-      'Auto run eligibility',
+      'Autopilot eligibility',
     );
     await call(
       'setProviderApiKey',
@@ -350,7 +350,7 @@ app
     );
     await zendesk.close();
     console.log(
-      `Background Auto run packaged smoke passed on ${process.platform}/${process.arch}.`,
+      `Background Autopilot packaged smoke passed on ${process.platform}/${process.arch}.`,
     );
     app.quit();
   })

@@ -27,7 +27,7 @@ export function sameContext(
   );
 }
 
-// D16: the person's name for work in Auto run, never "You".
+// D16: the person's name for work in Autopilot, never "You".
 export const localName = (snapshot: AccountSnapshot) =>
   snapshot.view?.account.name || snapshot.deviceName || 'This Mac';
 

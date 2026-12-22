@@ -476,7 +476,7 @@ export class ZendeskConnector {
       },
     };
   }
-  // Auto run intake reads: not model tools, so no chat, approval or receipt.
+  // Autopilot intake reads: not model tools, so no chat, approval or receipt.
   listViews(signal?: AbortSignal) {
     return this.intake((remote) => remote.listViews(signal));
   }

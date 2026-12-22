@@ -140,7 +140,7 @@ export function App() {
     what: (p.draft ?? p.published)?.markdown ?? '',
     steps: [],
   }));
-  // Auto run chats open from their case, never from Chats.
+  // Autopilot chats open from their case, never from Chats.
   const chats = live.chats
     .filter((chat) => !chat.autoRun)
     .map((chat) => ({
@@ -217,7 +217,7 @@ export function App() {
   const [casesOwner, setCasesOwner] = useState<OwnerFilter>('All cases');
   // The case a Cases row opened: its chat stays under Cases in the rail.
   const [fromCases, setFromCases] = useState<string>();
-  // Read on navigation so model connections and Auto run edits show up.
+  // Read on navigation so model connections and Autopilot edits show up.
   const autoRun = useAutoRun(
     view.kind,
     view.kind === 'cases' || view.kind === 'case' || view.kind === 'chat',
@@ -226,7 +226,7 @@ export function App() {
     autoRun?.available && !autoRun.modelReady
       ? () => void openSettings('models')
       : undefined;
-  // Source cases lock only while Auto run is on; locked until main answers.
+  // Source cases lock only while Autopilot is on; locked until main answers.
   const runsOn = autoRun?.available !== false;
   const me = team ? (account.context.accountId ?? '') : 'local';
   const canWrite = !team || stored.collaboration.canEdit;
@@ -1045,7 +1045,7 @@ export function App() {
 
   const count = (keys: (keyof typeof STATUS)[]) =>
     openCases.filter((c) => keys.includes(c.status)).length;
-  // A case opened from Cases (or an Auto run chat, hidden from Chats) stays
+  // A case opened from Cases (or an Autopilot chat, hidden from Chats) stays
   // under Cases; every other chat, case-linked or not, stays under Home.
   const shownCaseId = realCase?.id ?? caseRecord?.id;
   const railItem: RailItem =

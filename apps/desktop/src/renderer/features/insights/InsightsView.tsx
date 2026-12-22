@@ -157,7 +157,7 @@ function Summary({ value }: { value?: InsightsResult }) {
       <h2 className={heading}>Median time to resolve, by how it was worked</h2>
       <dl className="m-0 grid grid-cols-2 gap-3">
         <Stat
-          label="Auto run"
+          label="Autopilot"
           value={value && formatDuration(value.medianToResolveAutoRun)}
           note="Cases where Run was clicked"
         />

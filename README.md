@@ -20,7 +20,7 @@ Anyone on the team can open a request and carry on, without anyone writing it up
 
 ## What it does
 
-- **Auto run.** Click Run on a case and come back to what it found: the cause, what's left to do, and a draft reply. It only reads.
+- **Autopilot.** Click Run on a case and come back to what it found: the cause, what's left to do, and a draft reply. It only reads.
 - **Ask.** Paste a ticket and get the answer. Supahelp opens only the tools the question needs.
 - **Investigate as a team.** Support, engineering and leads add what they know to one shared case.
 - **Approve every change.** A refund or any other write waits for your yes, then Supahelp checks the result.

@@ -24,7 +24,7 @@ import {
 } from './casesModel';
 import { StatusPill } from './StatusPill';
 
-// The Auto run cards in a source case's chat (docs/mockups/auto-run.html).
+// The Autopilot cards in a source case's chat (docs/mockups/auto-run.html).
 // Hand-off text is model output: it is only ever rendered as React text.
 export function RunCards({
   record,
@@ -40,7 +40,7 @@ export function RunCards({
   onDismissed,
 }: {
   record: CaseRecord;
-  // Run, Dismiss and Resume depend on Auto run availability.
+  // Run, Dismiss and Resume depend on Autopilot availability.
   autoRun: boolean;
   team: boolean;
   // This person: 'local', or the account id in a team.
@@ -111,7 +111,7 @@ export function RunCards({
         <Card record={record} title="Resume investigation" error={error}>
           <p className="m-0 text-ink-2">
             {claim.resume && onConnectModel
-              ? 'Connect the AI model for Auto run before resuming.'
+              ? 'Connect the AI model for Autopilot before resuming.'
               : limitTitle(
                   undefined,
                   team ? record.ownerName : account.view?.account.name,

@@ -10,7 +10,7 @@ export async function zendeskFixture() {
   const comments = [];
   const audits = new Map();
   const failures = new Map();
-  // Auto run: one view. A test adds tickets to `queued`; it starts empty.
+  // Autopilot: one view. A test adds tickets to `queued`; it starts empty.
   const queued = [];
   const ticket = {
     id: 123,

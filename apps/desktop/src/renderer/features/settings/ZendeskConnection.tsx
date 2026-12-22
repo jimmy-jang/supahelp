@@ -9,7 +9,7 @@ import { reconnectZendesk, useZendesk } from './useZendesk';
 // Zendesk's detail page body: workspace sign-in or account, then what it can read and change.
 export function ZendeskConnection({ tool }: { tool: CatalogTool }) {
   const { snapshot, error, setError } = useZendesk();
-  // Reconnect adds the scope Auto run reads views with; nothing else needs it.
+  // Reconnect adds the scope Autopilot reads views with; nothing else needs it.
   const autoRun = useAutoRun(0)?.available;
   const [site, setSite] = useState<string>();
   // Reconnects keep the access chosen during setup.

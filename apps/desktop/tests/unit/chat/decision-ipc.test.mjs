@@ -133,7 +133,7 @@ function setup(t, { store, cases } = {}) {
     decision: structuredClone(DECISION),
     connectorDraft: structuredClone(DRAFT),
   });
-  // An Auto run that ends with a decision and draft v1.
+  // An Autopilot that ends with a decision and draft v1.
   s.run = async () => {
     s.work = s.prepared();
     const run = s.chats.startBackground({

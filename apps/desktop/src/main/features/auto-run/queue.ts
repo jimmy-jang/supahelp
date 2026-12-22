@@ -176,7 +176,7 @@ export class RunQueue {
         stoppedHandoff(
           c,
           'stopped',
-          'Auto run ended before Supahelp could finish the investigation.',
+          'Autopilot ended before Supahelp could finish the investigation.',
         ),
       false,
       context,
@@ -258,7 +258,7 @@ export class RunQueue {
             stoppedHandoff(
               c,
               'stopped',
-              'Auto run ended before Supahelp could finish the investigation.',
+              'Autopilot ended before Supahelp could finish the investigation.',
             ),
           false,
           context,
@@ -345,7 +345,7 @@ export class RunQueue {
    * queued. True when a team run was handed off (into its outbox).
    */
   async close(
-    detail = 'Supahelp closed before Auto run finished.',
+    detail = 'Supahelp closed before Autopilot finished.',
     handoff = true,
   ): Promise<boolean> {
     const context = this.context;
@@ -481,7 +481,7 @@ export class RunQueue {
           this.deps.notify(
             id,
             result.kind === 'limit'
-              ? "Auto run paused at the provider's usage limit"
+              ? "Autopilot paused at the provider's usage limit"
               : `${this.deps.cases.read(id, this.op(context)).title} is handed off`,
             context,
           );

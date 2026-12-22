@@ -199,7 +199,7 @@ export type Conversation = {
   };
   /** Set on the one chat that belongs to this Playbook. */
   playbookId?: string;
-  /** Started by Auto run; Home → Chats hides it. Stays set after a person writes. */
+  /** Started by Autopilot; Home → Chats hides it. Stays set after a person writes. */
   autoRun?: true;
   id: string;
   title: string;

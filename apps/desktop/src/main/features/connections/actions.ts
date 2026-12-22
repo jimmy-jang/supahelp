@@ -81,7 +81,7 @@ export const requiresApproval = (tool: Tool) =>
   tool.annotations?.readOnlyHint !== true ||
   (MONEY.test(tool.name) && !READ_VERB.test(tool.name));
 
-// Chats an Auto run controls: no tool that needs approval runs there.
+// Chats an Autopilot controls: no tool that needs approval runs there.
 // ponytail: a module set for the 3 construction sites (zendesk, linear,
 // connections); move it to a constructor option if a 4th appears.
 export const readOnlyChats = new Set<string>();
@@ -250,7 +250,7 @@ export class ConnectionActions {
         content: [
           {
             type: 'text' as const,
-            text: 'Auto run can only read. Note this for the person in the hand-off.',
+            text: 'Autopilot can only read. Note this for the person in the hand-off.',
           },
         ],
       };

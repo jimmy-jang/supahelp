@@ -22,7 +22,7 @@ import {
 } from './autoRunModel';
 import { PageHeader, Pill, Tag, ToolTile } from './parts';
 
-// Settings › Auto run › Add source and a tool's page
+// Settings › Autopilot › Add source and a tool's page
 // (docs/mockups/auto-run-sources-v2.html), shaped like Settings › Connections.
 
 export type LinkStatus = 'connected' | 'reconnect' | 'connecting' | 'off';
@@ -103,7 +103,7 @@ export function SourceBrowser({
 
   return (
     <>
-      <BackLink label="Auto run" onClick={onBack} />
+      <BackLink label="Autopilot" onClick={onBack} />
       <PageHeader
         title="Add source"
         description="Pick a tool, then choose what to watch. Sources use the connections in Settings → Connections."

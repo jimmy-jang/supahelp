@@ -230,7 +230,7 @@ export function controlledProvider(script) {
           if (
             !script &&
             !verifying &&
-            !prompt.includes('This is an Auto run')
+            !prompt.includes('This is an Autopilot')
           ) {
             yield { type: 'text', text: 'Noted.' };
             return;
@@ -281,7 +281,7 @@ const offline = {
 };
 
 /**
- * The main-process pieces a personal Auto run uses, as bootstrap wires them,
+ * The main-process pieces a personal Autopilot uses, as bootstrap wires them,
  * with Stripe connected to `stripeApi`. `claude` and `codex` are the model
  * adapters. Call `close()` when done.
  */

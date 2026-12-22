@@ -101,7 +101,7 @@ export function chatWorkAgent(input: {
     // Its approval re-reads this draft version before sending.
     approvalAgent?: (version: number) => Promise<AgentTools | undefined>;
   };
-  // An Auto run: plan and prepare only, never ask or reply.
+  // An Autopilot: plan and prepare only, never ask or reply.
   run?: boolean;
   // A read's evidence label (`readLabel` with the connector's display name).
   labelOf(read: EvidenceRead): string;
@@ -280,7 +280,10 @@ export function chatWorkAgent(input: {
         signal?.throwIfAborted();
         // connectorAgent forwards any name, so a run refuses unlisted tools here.
         if (input.run && !tools.some((item) => item.name === name))
-          return result({ error: 'Auto run can only plan and prepare.' }, true);
+          return result(
+            { error: 'Autopilot can only plan and prepare.' },
+            true,
+          );
         const work = input.current();
         const draft = work.customerReply;
         if (name === 'get_chat_work')

@@ -17,7 +17,7 @@ type State = {
   events?: Record<string, CaseNotification[]>;
   preferences?: Record<string, NotificationPreferences>;
 };
-/** Where local Auto run events of a context are kept: one feed per team workspace. */
+/** Where local Autopilot events of a context are kept: one feed per team workspace. */
 export function autoRunScope(context: ContextStamp) {
   return context.context.kind === 'team'
     ? `${context.accountId}/team/${context.context.workspaceId}`

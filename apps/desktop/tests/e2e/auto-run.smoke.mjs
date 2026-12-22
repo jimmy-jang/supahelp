@@ -1,6 +1,6 @@
-// Packaged Auto run smoke (macOS). The whole packaged app runs with a temporary
+// Packaged Autopilot smoke (macOS). The whole packaged app runs with a temporary
 // profile, a stubbed Zendesk and a controlled model. Package first with the
-// Auto run switch and the stub's public client ID, then run it:
+// Autopilot switch and the stub's public client ID, then run it:
 //   SUPAHELP_AUTO_RUN=1 SUPAHELP_ZENDESK_CLIENT_ID=public-client \
 //     SUPAHELP_OUTLOOK_CLIENT_ID=fixture-outlook-desktop npm run package
 //   npm run test:auto-run:e2e
@@ -115,7 +115,7 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('render-process-gone', () => failures++);
 });
 const deadline = timeout(() => {
-  console.error('Auto run smoke timed out');
+  console.error('Autopilot smoke timed out');
   app.exit(1);
 }, 150_000);
 app.on('quit', () => {
@@ -256,10 +256,10 @@ app
       `document.body.textContent.includes('Controlled project result: edited')`,
     );
     assert.equal(readFileSync(projectFile, 'utf8'), 'approved project edit\n');
-    // Connect from Auto run, then choose a view in the resumed source setup.
+    // Connect from Autopilot, then choose a view in the resumed source setup.
     const sourceTool = (name) =>
       `[...document.querySelectorAll('${settings} button')].find((b) => [...b.querySelectorAll('span')].some((s) => s.textContent === ${JSON.stringify(name)}))`;
-    await openSettings('Auto run');
+    await openSettings('Autopilot');
     await press(button('Add source'));
     await heading('Add source');
     await press(sourceTool('Zendesk'));
@@ -292,7 +292,7 @@ app
     await press(sourceTool('Zendesk'));
     await press(viewOption);
     await press(button('Add 1 view'));
-    await heading('Auto run');
+    await heading('Autopilot');
     assert.deepEqual((await autoRun()).settings.sources, [
       { kind: 'zendesk-view', site: 'acme', id: 11, name: 'Escalations' },
     ]);
@@ -304,7 +304,7 @@ app
       ['gmail', 'Gmail'],
       ['outlook', 'Outlook'],
     ]) {
-      await openSettings('Auto run');
+      await openSettings('Autopilot');
       await press(button('Add source'));
       await heading('Add source');
       await press(sourceTool(name));
@@ -316,7 +316,7 @@ app
       await press(button('Back to Add source'));
       await heading('Add source');
       await press(button('Done'));
-      await heading('Auto run');
+      await heading('Autopilot');
     }
 
     await openSettings('Connections');
@@ -326,7 +326,7 @@ app
     await heading('Connections');
 
     // Catalog connections also resume setup, including after canceled sign-in.
-    await openSettings('Auto run');
+    await openSettings('Autopilot');
     await press(button('Add source'));
     await press(sourceTool('Outlook'));
     await heading('Add connection');
@@ -459,8 +459,8 @@ app
     await see(
       `!!document.querySelector('select[aria-label="Default ChatGPT model"]')`,
     );
-    await openSettings('Auto run');
-    const autoRunPicker = `document.querySelector('select[aria-label="Model for auto run"]')`;
+    await openSettings('Autopilot');
+    const autoRunPicker = `document.querySelector('select[aria-label="Model for Autopilot"]')`;
     await see(`!!(${autoRunPicker})`);
     assert.equal(await evaluate(`(${autoRunPicker}).value`), 'sonnet');
     assert.equal(
@@ -572,7 +572,7 @@ app
     // The controlled model tried add_internal_note first: refused by the gate,
     // with no approval card (no pending action or receipt).
     assert.deepEqual(handoff.notDone, [
-      'Auto run can only read. Note this for the person in the hand-off.',
+      'Autopilot can only read. Note this for the person in the hand-off.',
     ]);
     assert.deepEqual((await call('window.supahelp.getZendesk()')).actions, []);
     assert.equal(
@@ -902,11 +902,11 @@ app
 
     await openSettings('General');
     await see(
-      `document.body.textContent.includes('Auto run keeps going until Supahelp quits.')`,
+      `document.body.textContent.includes('Autopilot keeps going until Supahelp quits.')`,
     );
 
     // Remove the source from its tool page.
-    await openSettings('Auto run');
+    await openSettings('Autopilot');
     await press(
       `[...document.querySelectorAll('${settings} button')].find((b) => b.textContent.includes('Escalations'))`,
     );
@@ -918,8 +918,8 @@ app
         ),
       'the view to be removed',
     );
-    await press(button('Auto run', `document.querySelector('${settings}')`));
-    await heading('Auto run');
+    await press(button('Autopilot', `document.querySelector('${settings}')`));
+    await heading('Autopilot');
     await see(
       `!document.querySelector('${settings}').textContent.includes('Escalations')`,
     );
@@ -954,7 +954,7 @@ app
     assert.equal(failures, 0);
     app.once('quit', () => {
       console.log(
-        `Auto run packaged smoke passed on darwin/${process.arch}: intake, normal and early handoffs, plan and decision, human review, Dismiss, Cases, Insights, add and remove source.`,
+        `Autopilot packaged smoke passed on darwin/${process.arch}: intake, normal and early handoffs, plan and decision, human review, Dismiss, Cases, Insights, add and remove source.`,
       );
     });
     app.quit();

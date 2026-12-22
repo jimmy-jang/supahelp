@@ -59,7 +59,7 @@ export function registerPlaybooksIpc(
     openLink(url: string): Promise<void>;
     copyMarkdown?(markdown: string): void;
   },
-  // Same rule as the auto-run IPC's `available`. Harnesses without Auto run
+  // Same rule as the auto-run IPC's `available`. Harnesses without Autopilot
   // leave it out.
   autoRun: () => boolean = () => false,
 ) {

@@ -48,7 +48,7 @@ const handoffSchema = {
   required: ['found', 'notDone', 'next'],
   additionalProperties: false,
 };
-// An Auto run may only read and edit its own case document.
+// An Autopilot may only read and edit its own case document.
 const RUN_REMOVED = [
   'create_case',
   'set_case_status',
@@ -446,7 +446,7 @@ export function caseAgent(
       {
         name: 'hand_off',
         description:
-          'Finish this Auto run with what you found, what you could not do (including changes you were not allowed to make), the next step and an optional draft reply. Provide caseTitle as a short, factual case heading that describes the reported issue without greetings, customer details or guesses. Omit it if the existing title already works or the issue is unclear. Call once, at the end.',
+          'Finish this Autopilot with what you found, what you could not do (including changes you were not allowed to make), the next step and an optional draft reply. Provide caseTitle as a short, factual case heading that describes the reported issue without greetings, customer details or guesses. Omit it if the existing title already works or the issue is unclear. Call once, at the end.',
         inputSchema: handoffSchema,
       },
     ];

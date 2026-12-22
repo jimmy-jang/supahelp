@@ -42,7 +42,7 @@ export function sourceKey(source: AutoRunSource) {
 
 export type AutoRunSnapshot = {
   available: boolean;
-  // Whether this device has a usable model for Auto run.
+  // Whether this device has a usable model for Autopilot.
   modelReady: boolean;
   // From a team's server: false for members, who see the settings read-only.
   // Always true in Personal.
@@ -81,7 +81,7 @@ export type AutoRunApi = {
   openAutoRunSource(caseId: string): Promise<Reply<void>>;
   // Availability or a team's settings changed: call getAutoRun again.
   onAutoRunChanged(listener: () => void): () => void;
-  // ISO timestamps. With or without Auto run: Personal counts this Mac's
+  // ISO timestamps. With or without Autopilot: Personal counts this Mac's
   // events; a team answers with its server's numbers, per person too.
   getInsights(range: {
     from: string;

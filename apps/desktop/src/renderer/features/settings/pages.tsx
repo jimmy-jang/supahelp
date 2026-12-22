@@ -63,8 +63,8 @@ export const SETTINGS_NAV: {
     group: 'AI',
     items: [
       { page: 'models', title: 'Models', icon: 'spark' },
-      // Listed only while Auto run is available (SettingsView).
-      { page: 'auto-run', title: 'Auto run', icon: 'bolt' },
+      // Listed only while Autopilot is available (SettingsView).
+      { page: 'auto-run', title: 'Autopilot', icon: 'bolt' },
     ],
   },
   {
@@ -160,7 +160,7 @@ function General() {
           />
           <Row
             title="When the window closes"
-            description={`Active chats stop.${keepsRunning ? ' Auto run keeps going until Supahelp quits.' : ''} Saved personal documents remain on this computer.`}
+            description={`Active chats stop.${keepsRunning ? ' Autopilot keeps going until Supahelp quits.' : ''} Saved personal documents remain on this computer.`}
           />
         </Card>
       </Group>

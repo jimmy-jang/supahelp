@@ -39,7 +39,7 @@ export const CHECK_EVERY = 5_000;
 export const USAGE_LIMIT_DETAIL = 'Stopped at the provider’s usage limit';
 const SOURCE_READ_LIMIT = 15_000;
 const TAIL =
-  '\n\nThis is an Auto run: nobody will answer questions. Follow the investigation method: call start_investigation first, read with the available tools, prepare any write with save_connector_draft, call propose_decision, then hand_off once. If the case needs a clearer title, include it in caseTitle.';
+  '\n\nThis is an Autopilot: nobody will answer questions. Follow the investigation method: call start_investigation first, read with the available tools, prepare any write with save_connector_draft, call propose_decision, then hand_off once. If the case needs a clearer title, include it in caseTitle.';
 const MAX_PROMPT = 12000;
 const MAX_LOG = 100;
 
@@ -123,7 +123,7 @@ type Deps = {
   >;
   settings: Pick<AutoRunSettingsStore, 'get'>;
   available: () => boolean;
-  // The Auto run model (settings, or the chat default before the first save).
+  // The Autopilot model (settings, or the chat default before the first save).
   model: () => Promise<ModelSelection>;
   // The efforts the selected model offers.
   efforts: (selection: ModelSelection) => Promise<Effort[] | undefined>;
@@ -156,7 +156,7 @@ export class Runner {
     running = !!selection,
   ): Promise<string | undefined> {
     const { deps } = this;
-    if (!deps.available()) return 'Auto run is not available';
+    if (!deps.available()) return 'Autopilot is not available';
     const ref = parseRequestKey(deps.cases.requestKey(caseId, op));
     const sources = deps.settings.get().sources;
     if (ref?.kind === 'zendesk') {
@@ -166,7 +166,7 @@ export class Runner {
           (s) => s.kind === 'zendesk-view' && s.site === ref.subdomain,
         )
       )
-        return 'Zendesk view removed from Auto run';
+        return 'Zendesk view removed from Autopilot';
       const { state, site } = deps.zendesk.snapshot();
       const same = !!site && zendeskSubdomain(site) === ref.subdomain;
       if (
@@ -184,7 +184,7 @@ export class Runner {
             s.id === ref.channel,
         )
       )
-        return 'Slack channel removed from Auto run';
+        return 'Slack channel removed from Autopilot';
       const state = deps.connections
         .snapshot()
         .connections.find((c) => c.id === 'slack')?.state;
@@ -209,7 +209,7 @@ export class Runner {
             source.mailbox === ref.mailbox,
         )
       )
-        return `${name} source removed from Auto run`;
+        return `${name} source removed from Autopilot`;
       if (
         op.context.context.kind === 'personal' &&
         !deps.connections

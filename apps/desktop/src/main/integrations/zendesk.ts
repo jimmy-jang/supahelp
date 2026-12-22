@@ -302,7 +302,7 @@ export class ZendeskRemote {
       if (!address || typeof address === 'string')
         throw Error('Zendesk callback unavailable.');
       const redirect = `http://127.0.0.1:${address.port}/oauth/zendesk/callback`;
-      // Views (Auto run only) need ticket_views:read. The OAuth client does
+      // Views (Autopilot only) need ticket_views:read. The OAuth client does
       // not allow `read`. An unreadable flag never blocks the sign-in.
       let views = false;
       try {

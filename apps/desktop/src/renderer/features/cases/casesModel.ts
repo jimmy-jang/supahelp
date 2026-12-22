@@ -198,7 +198,7 @@ export const sourceName = (c: Pick<CaseRecord, 'ticket' | 'requestSource'>) =>
     c.requestSource ?? (c.ticket.startsWith('ZD ') ? 'zendesk' : 'slack')
   ];
 
-// Title of the Resume required card. `provider` is the Auto run model's.
+// Title of the Resume required card. `provider` is the Autopilot model's.
 export function limitTitle(provider?: string, name?: string): string {
   const limit =
     provider === 'claude'
@@ -267,7 +267,7 @@ export function claimControls(
   return {
     run: canWrite && !!available && unclaimed,
     resume: canWrite && !!available && c.status === 'resume' && (!team || mine),
-    // T14: only while Auto run is off.
+    // T14: only while Autopilot is off.
     assignNew: team && canWrite && available === false && unclaimed,
     // T15: the owner picking themselves stops the run.
     stopRun:
@@ -282,7 +282,7 @@ export function claimControls(
 // main's composerState locks (T21), so a teammate's chat on a handed-off case
 // never locks mid-conversation. In a team, a source case someone else owns says
 // whose it is where only the owner could act, and stays read-only for viewers
-// while Auto run is on.
+// while Autopilot is on.
 export function lockReason(
   c: Shown & Pick<CaseRecord, 'ownerName'>,
   who: { team: boolean; me: string; runsOn: boolean; canWrite: boolean },
@@ -302,8 +302,8 @@ export function lockReason(
     return reason;
   if (c.status === 'resume') {
     if (!who.canWrite || !c.ownerName)
-      return 'Only the case owner can resume Auto run.';
-    return `${c.ownerName} owns this case and can resume Auto run.`;
+      return 'Only the case owner can resume Autopilot.';
+    return `${c.ownerName} owns this case and can resume Autopilot.`;
   }
   return 'Viewers can read this case. A team member with edit access can continue the investigation.';
 }

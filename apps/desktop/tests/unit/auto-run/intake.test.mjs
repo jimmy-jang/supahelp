@@ -742,7 +742,7 @@ test('a connection that has not restored is restored first', async (t) => {
   assert.equal(s.cursor(SL), ts(NOW));
 });
 
-test('nothing is read or written when auto run is unavailable', async (t) => {
+test('nothing is read or written when Autopilot is unavailable', async (t) => {
   const s = setup(t);
   s.available = false;
   await s.fire();
@@ -762,7 +762,7 @@ for (const [name, change] of [
   ['a context change', (s) => s.switchContext()],
   ['a removed source', (s) => (s.sources = [])],
   ['a removed connection', (s) => (s.zendeskState = 'disconnected')],
-  ['turning auto run off', (s) => (s.available = false)],
+  ['turning Autopilot off', (s) => (s.available = false)],
 ]) {
   test(`${name} during a read stores nothing`, async (t) => {
     const s = setup(t, { sources: [VIEW] });

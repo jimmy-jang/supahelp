@@ -11,7 +11,7 @@ export function WhereItStands({
 }: {
   summary?: ReactNode;
   next?: ReactNode;
-  // From the latest Auto run hand-off.
+  // From the latest Autopilot hand-off.
   notDone?: string[];
   notDoneAt?: string;
 }) {
@@ -42,7 +42,7 @@ export function WhereItStands({
           </ul>
           <span className="mt-1 inline-flex items-center gap-1 text-label text-ink-3">
             <Icon name="bolt" size={11} />
-            From Auto run{notDoneAt ? ` · ${notDoneAt}` : ''}
+            From Autopilot{notDoneAt ? ` · ${notDoneAt}` : ''}
           </span>
         </Row>
       )}

@@ -226,7 +226,7 @@ test('cursors are kept per source', async (t) => {
   assert.equal(s.store.cursor('slack-channel:T1:C1'), undefined);
 });
 
-test('auto run methods refuse a store that is still opening', () => {
+test('Autopilot methods refuse a store that is still opening', () => {
   const store = new CaseStore(':memory:');
   for (const run of [
     () => store.insertRequestCase(request('a')),

@@ -342,7 +342,7 @@ test('a manual case stores no key without a Zendesk site or a safe ticket', asyn
   );
 });
 
-test('live status keeps every Auto run status', () => {
+test('live status keeps every Autopilot status', () => {
   const live = {
     actions: [{ chatId: 'chat-1', status: 'pending' }],
     chats: [{ id: 'chat-1', status: 'running', error: 'boom' }],

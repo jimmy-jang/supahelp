@@ -539,7 +539,7 @@ export async function startApplication() {
       if (!Notification.isSupported()) return;
       const label =
         event.category === 'auto-run'
-          ? (event.text ?? 'Auto run update')
+          ? (event.text ?? 'Autopilot update')
           : event.category === 'question'
             ? 'An open question is for you'
             : event.category === 'handed-off'
@@ -1284,7 +1284,7 @@ export async function startApplication() {
     });
     window.on('closed', () => {
       window = undefined;
-      // Auto runs and the queue keep going until Quit.
+      // Autopilots and the queue keep going until Quit.
       cases.cancelPending();
       screenshots.clear();
       void chats.close({ keepBackground: true });
@@ -1335,7 +1335,7 @@ export async function startApplication() {
         // Hand off active runs before closing the database. A team hand-off
         // stays queued if this bounded send does not get it out.
         void coordinator
-          .close('Supahelp closed before Auto run finished.', true)
+          .close('Supahelp closed before Autopilot finished.', true)
           .then(() => {
             // Connections still close if this throws.
             try {

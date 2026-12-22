@@ -60,7 +60,7 @@ const sameContext = (a: ContextStamp, b: ContextStamp) =>
   JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * Whether Auto run is on here, and a team's settings. Personal applies the
+ * Whether Autopilot is on here, and a team's settings. Personal applies the
  * account flag; a team keeps its server's last answer to GET /auto-run (200
  * on, 404 off) for the context that asked. Nothing here decides access.
  */
@@ -105,7 +105,7 @@ export class AutoRunState {
       value = checkedTeamAutoRun(await this.deps.read(context));
     } catch (error) {
       const status = (error as { status?: unknown }).status;
-      // 404: Auto run is off. 401/403: not a member here any more.
+      // 404: Autopilot is off. 401/403: not a member here any more.
       if (status !== 404 && status !== 401 && status !== 403) return;
       value = null;
     }

@@ -118,7 +118,7 @@ export function useRunActions(
 const item =
   'flex min-h-[30px] w-full items-center gap-2 rounded-item px-2 py-[5px] text-left';
 
-// The Cases view's sidebar: status filters, then the Auto run sources.
+// The Cases view's sidebar: status filters, then the Autopilot sources.
 export function CasesSidebar({
   records,
   onCollapse,
@@ -131,7 +131,7 @@ export function CasesSidebar({
   // Undefined while a case is open.
   filter?: CaseFilter;
   onFilter: (filter: CaseFilter) => void;
-  // Undefined when Auto run is not available.
+  // Undefined when Autopilot is not available.
   sources?: AutoRunSnapshot['settings']['sources'];
 }) {
   const { snapshot } = useAccount();
@@ -427,7 +427,7 @@ export function CasesView({
                   <span>
                     ·{' '}
                     {g.status === 'new' && canWrite && onConnectModel
-                      ? 'Connect an AI model for Auto run to investigate a case.'
+                      ? 'Connect an AI model for Autopilot to investigate a case.'
                       : !personal && g.status === 'new'
                         ? 'Whoever clicks Run owns the case, and it runs on their Mac.'
                         : HINTS[g.status]}

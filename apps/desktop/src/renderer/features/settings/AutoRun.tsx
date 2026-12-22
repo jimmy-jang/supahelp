@@ -52,7 +52,7 @@ const lockClass = 'm-0 flex items-center gap-2 text-meta text-ink-2';
 
 function AutoRunSkeleton({ team }: { team: boolean }) {
   return (
-    <PageSkeleton label="Loading Auto run settings…">
+    <PageSkeleton label="Loading Autopilot settings…">
       <div className="flex flex-col gap-[22px]">
         <Group label="Default model">
           <Card>
@@ -84,7 +84,7 @@ function AutoRunSkeleton({ team }: { team: boolean }) {
   );
 }
 
-// Settings › Auto run (docs/mockups/auto-run-sources-v2.html). In a team only
+// Settings › Autopilot (docs/mockups/auto-run-sources-v2.html). In a team only
 // owners and admins change it; the server enforces that and members read it.
 // Add source and a tool's page are views of this page, like a Connections
 // detail.
@@ -119,7 +119,7 @@ export function AutoRun({
       if (reply.ok) setState(reply.value);
       else setError(reply.error);
     } catch {
-      setError('Auto run settings could not load. Try again.');
+      setError('Autopilot settings could not load. Try again.');
     }
   }, [account.context.generation, isCurrent, personalFlag]);
 
@@ -160,7 +160,7 @@ export function AutoRun({
       // Whatever failed, the stored version may have moved.
       await load();
     } catch {
-      setError('Auto run settings could not be saved. Try again.');
+      setError('Autopilot settings could not be saved. Try again.');
       await load();
     } finally {
       pending.current = false;
@@ -215,7 +215,7 @@ export function AutoRun({
         link={linkOf(view.kind)}
         busy={busy}
         notice={notice}
-        backLabel={view.from === 'home' ? 'Auto run' : 'Add source'}
+        backLabel={view.from === 'home' ? 'Autopilot' : 'Add source'}
         onBack={() =>
           setView(view.from === 'home' ? { page: 'home' } : { page: 'browse' })
         }
@@ -238,7 +238,7 @@ export function AutoRun({
   return (
     <>
       <PageHeader
-        title="Auto run"
+        title="Autopilot"
         description="New requests from the sources below appear in Cases. When someone clicks Run, Supahelp investigates in the background on their Mac and hands the case back with what it found. It doesn't reply to customers or change anything in other tools."
       />
       {notice}
@@ -248,7 +248,7 @@ export function AutoRun({
           <Group label="Default model">
             <Card>
               <Row
-                title="Model for auto run"
+                title="Model for Autopilot"
                 description={
                   team
                     ? "Each run uses the sign-in of the person who clicked Run, on their Mac. A Claude or ChatGPT subscription works; runs count against that plan's limits and its provider's terms."
@@ -256,7 +256,7 @@ export function AutoRun({
                 }
               >
                 <ModelPicker
-                  label="Model for auto run"
+                  label="Model for Autopilot"
                   catalog={models}
                   value={state.settings.model}
                   disabled={readOnly || busy || !models}

@@ -128,9 +128,9 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     );
     return;
   }
-  // An Auto run turn tries one Zendesk write, then ends in one hand-off
+  // An Autopilot turn tries one Zendesk write, then ends in one hand-off
   // through the case tools, noting what the write returned.
-  if (prompt.includes('This is an Auto run: nobody will answer questions.')) {
+  if (prompt.includes('This is an Autopilot: nobody will answer questions.')) {
     if (prompt.includes('WAIT_FOR_WORKSPACE_SWITCH')) {
       const marker = join(process.env.CODEX_HOME, 'workspace-switch-waiting');
       writeFileSync(marker, 'waiting');
@@ -205,7 +205,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
           name: 'add_internal_note',
           arguments: {
             ticket_id: 124,
-            body: 'Checked by Auto run.',
+            body: 'Checked by Autopilot.',
             updated_stamp: '2026-11-29T00:00:00Z',
           },
         });

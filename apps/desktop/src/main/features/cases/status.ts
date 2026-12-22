@@ -13,7 +13,7 @@ export function liveStatus(
   c: Pick<CaseRecord, 'id' | 'status' | 'chatIds'>,
   live: LiveInputs,
 ): CaseStatus {
-  // Resolved was chosen by a person; the rest belong to Auto run.
+  // Resolved was chosen by a person; the rest belong to Autopilot.
   if (
     ['done', 'queued', 'running', 'resume', 'handoff', 'dismissed'].includes(
       c.status,

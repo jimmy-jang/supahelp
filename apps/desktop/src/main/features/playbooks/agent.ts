@@ -16,7 +16,7 @@ export function playbookAgent(
   ids: string[],
   op: CaseOperation,
   chat?: Parameters<typeof playbookChatTools>[2],
-  // An Auto run keeps going when the window closes (cancelPending).
+  // An Autopilot keeps going when the window closes (cancelPending).
   background = false,
   offerRecords?: (
     kind: string,

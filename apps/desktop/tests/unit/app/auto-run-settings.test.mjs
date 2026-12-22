@@ -102,9 +102,9 @@ test('save sends the version', async () => {
   assert.equal(sent[1].version, 4);
   assert.match(stale.error, /changed.*reloaded/i);
   const other = await saveSettings(
-    api({ ok: false, error: 'Auto run is not available in this workspace.' }),
+    api({ ok: false, error: 'Autopilot is not available in this workspace.' }),
     settings,
     {},
   );
-  assert.equal(other.error, 'Auto run is not available in this workspace.');
+  assert.equal(other.error, 'Autopilot is not available in this workspace.');
 });

@@ -326,7 +326,7 @@ test('document IPC rejects hostile senders/fields and resumes a retained case wi
   await assert.rejects(readFile(join(dir, 'stale.md')), { code: 'ENOENT' });
 });
 
-test('without Auto run a source case is a person’s like any other', async (t) => {
+test('without Autopilot a source case is a person’s like any other', async (t) => {
   const state = caseEnvironment(),
     cases = new CaseService(
       new CaseStore(':memory:'),

@@ -57,7 +57,7 @@ export type CaseOperation = {
   guard?: () => void;
   committed?: (update: CaseUpdate) => void;
   undone?: (caseId: string, changeId: string) => void;
-  // A team Auto run's writes: the owner revision the run started with (T20).
+  // A team Autopilot's writes: the owner revision the run started with (T20).
   runOwnerRevision?: number;
 };
 type RequesterDetails = {
@@ -104,7 +104,7 @@ export type CaseEnvironment = {
 // A claim the server refused or never answered, as a code IPC can word.
 function claimError(error: unknown) {
   const code = (error as { code?: unknown }).code;
-  // The server's Auto run gate: off for this workspace.
+  // The server's Autopilot gate: off for this workspace.
   if (code === 'forbidden') return Error('unavailable');
   // No answer (fetch failed or timed out, or the server was unavailable): the claim may
   // or may not have landed.
@@ -465,7 +465,7 @@ export class CaseService {
     );
   }
 
-  // Auto run is Personal only until R2.
+  // Autopilot is Personal only until R2.
   private personalOnly(op: CaseOperation) {
     if (op.context.context.kind !== 'personal')
       throw Error('sync-unavailable-operation');

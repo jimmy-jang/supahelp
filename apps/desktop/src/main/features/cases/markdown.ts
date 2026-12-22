@@ -112,7 +112,7 @@ export function storedCaseMarkdown(
     summary.forEach(write);
     if (summary.length && (next.length || notDone.length)) out.push('');
     next.forEach(write);
-    for (const item of notDone) field('Not done (Auto run)', item);
+    for (const item of notDone) field('Not done (Autopilot)', item);
   }
 
   for (const [title, keys] of blocks) {

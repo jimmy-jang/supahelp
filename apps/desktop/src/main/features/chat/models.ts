@@ -533,7 +533,7 @@ export class ChatModels {
     return this.documents.draftDocument(data, selection, signal);
   }
   /**
-   * `run` marks an Auto run session: read tools only, no resolution offer, no
+   * `run` marks an Autopilot session: read tools only, no resolution offer, no
    * Playbook management, no file approvals and no project folder.
    */
   open(

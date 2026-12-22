@@ -108,7 +108,7 @@ export type SyncTransport = import('../my-work/service.ts').WorkTransport & {
     version: number;
     generation: number;
   }>;
-  // Auto run (Team). GET /auto-run answers 404 while Auto run is off.
+  // Autopilot (Team). GET /auto-run answers 404 while Autopilot is off.
   autoRun?(workspace: string, signal: AbortSignal): Promise<TeamAutoRun>;
   saveAutoRun?(
     workspace: string,

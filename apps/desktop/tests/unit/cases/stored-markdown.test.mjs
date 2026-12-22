@@ -65,9 +65,9 @@ test('stored Markdown follows the brief order', () => {
   assert.ok(at('Confirmed') < at('Guess') && at('Guess') < at('Ruled out'));
 });
 
-test('stored Markdown lists Auto run Not done under Where it stands', () => {
+test('stored Markdown lists Autopilot Not done under Where it stands', () => {
   const md = storedCaseMarkdown(record());
-  assert.ok(md.includes('- **Not done (Auto run):** Couldn’t read New Relic'));
+  assert.ok(md.includes('- **Not done (Autopilot):** Couldn’t read New Relic'));
   assert.ok(md.indexOf('Not done') < md.indexOf('## Request'));
 });
 

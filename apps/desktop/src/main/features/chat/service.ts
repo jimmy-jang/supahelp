@@ -229,7 +229,7 @@ export class ChatService {
       delete chat.step;
       delete chat.toolServers;
       delete chat.fileApproval;
-      // Older Auto run plans belong to the run at the start of the chat.
+      // Older Autopilot plans belong to the run at the start of the chat.
       // For other legacy plans, the last saved reply is the only known position.
       if (chat.investigation && chat.investigation.replyIndex === undefined) {
         chat.investigation.replyIndex = chat.autoRun
@@ -563,7 +563,7 @@ ${prompt}`;
   }
 
   /**
-   * Starts an Auto run turn in a new read-only chat linked to the case. Only
+   * Starts an Autopilot turn in a new read-only chat linked to the case. Only
    * the model choice is used from `options`: never a project folder or the
    * confirmation setting. `done` rejects with the provider's own Error (such
    * as 'claude-limit'), or Error('reply-stopped') when the turn was stopped.
@@ -645,7 +645,7 @@ ${prompt}`;
     prompt: string,
     files: ChatFile[],
     text: string,
-    // Set for an Auto run turn.
+    // Set for an Autopilot turn.
     step?: (server: string, tool: string) => void,
     question?: string,
     auto: boolean | 'decision' | 'verify' = false,
@@ -805,7 +805,7 @@ ${prompt}`;
         prompt =
           'Continue the same investigation. Inspect get_chat_work, start_investigation if missing, pursue the most useful unresolved lead with a different read, update_plan and call finish_investigation. If exhausted, report inconclusive with the checks and limits. Never repeat a write or request another approval. Give a concise final answer.' +
           (step
-            ? ' This is an Auto run. Prepare the decision and hand_off once.'
+            ? ' This is an Autopilot. Prepare the decision and hand_off once.'
             : '');
       }
     } catch (error) {
@@ -858,7 +858,7 @@ ${prompt}`;
   }
 
   /**
-   * A person takes the chat back from Auto run: its next session gets the
+   * A person takes the chat back from Autopilot: its next session gets the
    * normal tools and approvals.
    */
   takeBack(chatId: string) {
@@ -927,7 +927,7 @@ ${prompt}`;
   }
 
   private limitInvestigation(id: string, turn: Turn) {
-    // Auto Run owns its own clock, including source checks before chat starts.
+    // Autopilot owns its own clock, including source checks before chat starts.
     if (turn.background || turn.deadline) return;
     turn.deadline = setTimeout(() => {
       if (this.turns.get(id) !== turn || turn.controller.signal.aborted) return;
@@ -1134,7 +1134,7 @@ ${prompt}`;
       !chat ||
       !turn ||
       turn.controller.signal.aborted ||
-      // An Auto run may read, and store its plan, evidence and prepared action.
+      // An Autopilot may read, and store its plan, evidence and prepared action.
       (readOnlyChats.has(chatId) &&
         update &&
         Object.keys(update).some((key) => !RUN_WORK.includes(key)))
@@ -1381,7 +1381,7 @@ ${prompt}`;
     }
   }
 
-  /** Without an id, a running Auto run turn keeps its session. */
+  /** Without an id, a running Autopilot turn keeps its session. */
   refreshTools(chatId?: string) {
     for (const [id, session] of this.sessions) {
       if (chatId ? chatId !== id : this.turns.get(id)?.background) continue;
@@ -1391,7 +1391,7 @@ ${prompt}`;
     }
   }
 
-  /** Stops every turn; `keepBackground` (window close) keeps running Auto run turns. */
+  /** Stops every turn; `keepBackground` (window close) keeps running Autopilot turns. */
   async close({ keepBackground = false } = {}) {
     const kept = (id: string) =>
       keepBackground && !!this.turns.get(id)?.background;

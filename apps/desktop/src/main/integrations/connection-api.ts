@@ -155,7 +155,7 @@ export class ApiConnection {
               this.provider.name);
         this.account = `${target}${actor ? ` · ${actor}` : ''}`.slice(0, 500);
       }
-      // Auto run keys Slack requests by team and skips the connected user's posts.
+      // Autopilot keys Slack requests by team and skips the connected user's posts.
       if (this.provider.id === 'slack')
         for (const [key, value] of [
           ['slackTeam', v.team_id],
@@ -261,7 +261,7 @@ export class ApiConnection {
         !('ok' in value) ||
         value.ok !== true)
     )
-      // Auto run reads a deleted request as closed.
+      // Autopilot reads a deleted request as closed.
       throw Error(
         (value as { error?: unknown } | null)?.error === 'thread_not_found'
           ? 'Slack message not found.'

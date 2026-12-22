@@ -20,7 +20,7 @@ import { TeamDocuments } from '../../../src/main/features/sync/documents.ts';
 import { SyncService } from '../../../src/main/features/sync/service.ts';
 import { encryption } from '../../support/case-environment.mjs';
 
-// Team Auto run against a fake server that two simulated Macs share.
+// Team Autopilot against a fake server that two simulated Macs share.
 const day = 86_400_000;
 const ORG = '22222222-2222-2222-2222-222222222222';
 const WORKSPACE = '33333333-3333-3333-3333-333333333333';
@@ -418,7 +418,7 @@ const ticket = (id, over = {}) => ({
 });
 const createsOf = (api) => api.creates().map(([, , op]) => op);
 
-test('Auto run is on for a team only while its server answers GET /auto-run', async (t) => {
+test('Autopilot is on for a team only while its server answers GET /auto-run', async (t) => {
   const api = server();
   const m = mac(t, api, { role: 'admin' });
   assert.equal(m.state.available(), false);
@@ -908,7 +908,7 @@ test('a refused save is reloaded when it reports, even with a refresh overlappin
   assert.equal(o.settings.get().version, 2);
 });
 
-test('a 404 still turns Auto run off whatever the stored version', async () => {
+test('a 404 still turns Autopilot off whatever the stored version', async () => {
   const o = overlap();
   await o.start();
   const refreshing = o.state.refresh();
@@ -1036,7 +1036,7 @@ test('Run offline sends nothing and changes nothing here', async (t) => {
   assert.equal(record.ownerId, null);
 });
 
-test('Run with Auto run off on the server says it is unavailable', async (t) => {
+test('Run with Autopilot off on the server says it is unavailable', async (t) => {
   const api = server();
   api.add('c1');
   const a = mac(t, api, { id: '1' });

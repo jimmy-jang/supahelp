@@ -43,7 +43,7 @@ export function configureSlack(record: CatalogRecord) {
     token: 'https://slack.com/api/oauth.v2.access',
     scopes: '',
     extra: {
-      // Channel and user metadata scopes support name lookups in chat and Auto Run.
+      // Channel and user metadata scopes support name lookups in chat and Autopilot.
       user_scope: scope(
         record,
         'channels:history,groups:history,channels:read,groups:read,users:read',

@@ -35,7 +35,7 @@ export function CaseRow({
   runner?: string;
   draft?: boolean;
   actions: ReturnType<ReturnType<typeof useItemActions>>;
-  // Run and Resume show only while Auto run is available.
+  // Run and Resume show only while Autopilot is available.
   busy?: boolean;
   onOpen: () => void;
   onAct?: (action: 'run' | 'resume') => void;

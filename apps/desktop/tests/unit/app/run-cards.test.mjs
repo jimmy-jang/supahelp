@@ -41,7 +41,7 @@ test('a manual case is never locked', () => {
     });
 });
 
-test('without Auto run a source case is locked only while a run holds it', () => {
+test('without Autopilot a source case is locked only while a run holds it', () => {
   for (const status of ['new', 'queued', 'resume', 'handoff'])
     assert.deepEqual(composerState(source(status), false), { locked: false });
   assert.equal(composerState(source('running'), false).locked, true);

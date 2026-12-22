@@ -384,7 +384,7 @@ export class Intake {
     }
     const provider = mailProvider(source.kind);
     // Recheck the edge for mail the provider indexed after the previous poll.
-    // Never cross the initial baseline or the normal Auto Run catch-up window.
+    // Never cross the initial baseline or the normal Autopilot catch-up window.
     const after = Math.max(
       saved.since,
       saved.checked - MAIL_OVERLAP,

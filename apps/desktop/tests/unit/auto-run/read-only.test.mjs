@@ -34,7 +34,7 @@ const refused = {
   content: [
     {
       type: 'text',
-      text: 'Auto run can only read. Note this for the person in the hand-off.',
+      text: 'Autopilot can only read. Note this for the person in the hand-off.',
     },
   ],
 };

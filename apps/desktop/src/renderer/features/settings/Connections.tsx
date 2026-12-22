@@ -201,7 +201,7 @@ function ConnectionBrowser({
         title={adding ? 'Add connection' : 'Connections'}
         description={
           sourceToolName
-            ? `Connect ${sourceToolName} to continue adding your Auto run source.`
+            ? `Connect ${sourceToolName} to continue adding your Autopilot source.`
             : 'Manage your connections. Only you can use them, in any workspace.'
         }
         action={

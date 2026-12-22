@@ -437,7 +437,7 @@ function ipc(
     context,
     view: { featureFlags: { 'release.auto-run': flag } },
   });
-  // A team whose server has not said Auto run is on.
+  // A team whose server has not said Autopilot is on.
   const state = new AutoRunState({
     snapshot,
     read: async () => {
@@ -604,7 +604,7 @@ function ipc(
   };
 }
 
-test('auto run save forgets removed sources', async (t) => {
+test('Autopilot save forgets removed sources', async (t) => {
   const { call, forgotten } = ipc(t);
   const model = { provider: 'claude', model: 'opus' };
   const view = (id) => ({
@@ -621,7 +621,7 @@ test('auto run save forgets removed sources', async (t) => {
   assert.equal(forgotten.length, 1);
 });
 
-test('auto run IPC rejects other windows and frames', async (t) => {
+test('Autopilot IPC rejects other windows and frames', async (t) => {
   const { handlers, context } = ipc(t);
   assert.deepEqual([...handlers.keys()].sort(), [
     'auto-run:dismiss',
@@ -644,7 +644,7 @@ test('auto run IPC rejects other windows and frames', async (t) => {
       );
 });
 
-test('auto run get shows the chat default until settings are saved', async (t) => {
+test('Autopilot get shows the chat default until settings are saved', async (t) => {
   const { call } = ipc(t);
   assert.deepEqual(await call('get'), {
     ok: true,
@@ -672,7 +672,7 @@ test('auto run get shows the chat default until settings are saved', async (t) =
     assert.equal((await call('save', bad)).error, 'invalid-input');
 });
 
-test('Auto run uses the exact configured model when it is available again', () => {
+test('Autopilot uses the exact configured model when it is available again', () => {
   const sonnet = { provider: 'claude', model: 'sonnet' };
   const luna = { provider: 'chatgpt', model: 'gpt-luna' };
   const gptDefault = { provider: 'chatgpt', model: 'gpt-default' };
@@ -696,7 +696,7 @@ test('Auto run uses the exact configured model when it is available again', () =
   assert.deepEqual(resolveAutoRunModel(settings, catalog).effective, luna);
 });
 
-test('Personal Auto run uses a connected model when the saved provider is disconnected', async (t) => {
+test('Personal Autopilot uses a connected model when the saved provider is disconnected', async (t) => {
   const ready = new Set();
   const { call, calls } = ipc(t, {
     providerReady: async (provider) => ready.has(provider),
@@ -710,7 +710,7 @@ test('Personal Auto run uses a connected model when the saved provider is discon
   for (const action of ['run', 'resume'])
     assert.deepEqual(await call(action, { caseId: 'c1' }), {
       ok: false,
-      error: 'Connect the AI model for Auto run in Settings → Models.',
+      error: 'Connect the AI model for Autopilot in Settings → Models.',
     });
   assert.deepEqual(calls, []);
   assert.equal((await call('dismiss', { caseId: 'c2' })).ok, true);
@@ -735,7 +735,7 @@ test('Personal Auto run uses a connected model when the saved provider is discon
   assert.deepEqual((await call('get')).value.settings.model, model);
 });
 
-test('Team Auto run can run with a personal provider fallback without exposing it', async (t) => {
+test('Team Autopilot can run with a personal provider fallback without exposing it', async (t) => {
   const model = { provider: 'chatgpt', model: 'gpt-luna' };
   const { call, calls, state } = ipc(t, {
     kind: 'team',
@@ -761,7 +761,7 @@ test('Team Auto run can run with a personal provider fallback without exposing i
   );
 });
 
-test('a team whose server has not turned Auto run on sees available false and cannot save', async (t) => {
+test('a team whose server has not turned Autopilot on sees available false and cannot save', async (t) => {
   const { call, rows } = ipc(t, { kind: 'team' });
   const got = await call('get');
   assert.equal(got.ok, true);
@@ -818,7 +818,7 @@ test('an enabled team can list Gmail labels and Outlook folders', async (t) => {
   }
 });
 
-test('auto run handlers refuse when the flag is off', async (t) => {
+test('Autopilot handlers refuse when the flag is off', async (t) => {
   const { call, rows, listed } = ipc(t, { flag: false });
   assert.equal((await call('get')).value.available, false);
   assert.equal(
@@ -841,7 +841,7 @@ test('auto run handlers refuse when the flag is off', async (t) => {
     assert.equal((await call(name, { caseId: 'c1' })).ok, false);
 });
 
-test('auto run run, dismiss and resume take {caseId}', async (t) => {
+test('Autopilot run, dismiss and resume take {caseId}', async (t) => {
   const { call, calls, context, signal } = ipc(t);
   const op = { context, signal };
   assert.deepEqual(await call('run', { caseId: 'c1' }), {
@@ -887,9 +887,9 @@ const RANGE = {
 test('an unconfirmed case action names the action before asking for a status check', async (t) => {
   const { call } = ipc(t);
   for (const [name, outcome] of [
-    ['run', 'this case was queued for Auto run'],
+    ['run', 'this case was queued for Autopilot'],
     ['dismiss', 'this case was dismissed'],
-    ['resume', 'Auto run was requeued'],
+    ['resume', 'Autopilot was requeued'],
   ]) {
     assert.deepEqual(await call(name, { caseId: 'unconfirmed' }), {
       ok: false,
@@ -898,7 +898,7 @@ test('an unconfirmed case action names the action before asking for a status che
   }
 });
 
-test('insights work in the Personal workspace without auto run', async (t) => {
+test('insights work in the Personal workspace without Autopilot', async (t) => {
   const { call, calls, context, signal } = ipc(t, { flag: false });
   assert.deepEqual(await call('insights', RANGE), {
     ok: true,
@@ -927,7 +927,7 @@ test('insights work in the Personal workspace without auto run', async (t) => {
   ]);
 });
 
-test('insights in a team are the server numbers, with or without auto run', async (t) => {
+test('insights in a team are the server numbers, with or without Autopilot', async (t) => {
   const { call, calls, context } = ipc(t, { kind: 'team' });
   const reply = await call('insights', RANGE);
   assert.deepEqual(reply, { ok: true, value: { resolved: 7, perPerson: [] } });
@@ -1011,14 +1011,14 @@ test('open-source takes {caseId} and never a URL', async (t) => {
   assert.deepEqual(opened, ['https://acme.zendesk.com/agent/tickets/48213']);
 });
 
-test('a stored Zendesk ticket opens with Auto run off', async (t) => {
+test('a stored Zendesk ticket opens with Autopilot off', async (t) => {
   const { call, opened } = ipc(t, { flag: false });
   assert.equal((await call('get')).value.available, false);
   assert.equal((await call('open-source', { caseId: 'c1' })).ok, true);
   assert.deepEqual(opened, ['https://acme.zendesk.com/agent/tickets/48213']);
 });
 
-test('a stored Slack message opens with Auto run off', async (t) => {
+test('a stored Slack message opens with Autopilot off', async (t) => {
   const { call, opened } = ipc(t, { flag: false });
   assert.equal((await call('get')).value.available, false);
   assert.equal((await call('open-source', { caseId: 'slack' })).ok, true);
@@ -1027,13 +1027,13 @@ test('a stored Slack message opens with Auto run off', async (t) => {
   ]);
 });
 
-test('auto run run is Personal only', async (t) => {
+test('Autopilot run is Personal only', async (t) => {
   const { call, calls } = ipc(t, { kind: 'team' });
   assert.equal((await call('run', { caseId: 'c1' })).ok, false);
   assert.deepEqual(calls, []);
 });
 
-test('auto run rejects a stale context', async (t) => {
+test('Autopilot rejects a stale context', async (t) => {
   const { handlers, context } = ipc(t);
   const reply = await handlers.get('auto-run:get')(trusted, {
     context: { ...context, generation: 2 },

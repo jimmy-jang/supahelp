@@ -1,6 +1,6 @@
 import type { Case, StatusKey } from './types';
 
-// Needs-you first, then auto run, in progress, waiting, resolved. Stable within a group.
+// Needs-you first, then Autopilot, in progress, waiting, resolved. Stable within a group.
 const ORDER: StatusKey[] = [
   'appr',
   'unk',
