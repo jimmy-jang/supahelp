@@ -94,7 +94,7 @@ export type FeatureFlagKey =
   | 'release.playbook-templates'
   | 'release.auto-run'
   | 'release.auto-run-team'
-  | 'release.team-requests'
+  | 'release.zendesk-customer-replies'
   | 'release.published-playbooks'
   | 'release.request-routing'
   | 'release.ownership-transfer';

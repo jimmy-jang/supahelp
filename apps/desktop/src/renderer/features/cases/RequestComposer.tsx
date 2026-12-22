@@ -43,6 +43,7 @@ export function RequestComposer({
   context,
   record,
   destinations,
+  initialDestinationId,
   onClose,
   onSent,
   onRefresh,
@@ -50,6 +51,7 @@ export function RequestComposer({
   context: ContextStamp;
   record: CaseRecord;
   destinations: RequestDestination[];
+  initialDestinationId: string;
   onClose: () => void;
   onSent: () => void;
   onRefresh: () => Promise<void>;
@@ -69,7 +71,18 @@ export function RequestComposer({
     error?: boolean;
   }>();
   const [suggesting, setSuggesting] = useState(false);
-  const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? empty);
+  const [draft, setDraft] = useState(() => {
+    const saved = drafts.get(draftKey) ?? empty;
+    if (saved.attempted || saved.destinationId === initialDestinationId)
+      return saved;
+    return {
+      ...saved,
+      destinationId: initialDestinationId,
+      assigneeId: '',
+      preview: undefined,
+      appliedSuggestion: undefined,
+    };
+  });
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const inFlight = useRef(false);

@@ -125,7 +125,7 @@ export function CasePanel({
     context: typeof context;
     destinations: RequestDestination[];
   }>();
-  const [requestOpen, setRequestOpen] = useState(false);
+  const [requestDestination, setRequestDestination] = useState<string>();
   const [requestSent, setRequestSent] = useState(false);
   const loadDestinations = useCallback(async () => {
     try {
@@ -151,6 +151,21 @@ export function CasePanel({
     directory?.context.generation === context.generation
       ? directory.destinations
       : [];
+  const organizationId =
+    context.context.kind === 'team'
+      ? context.context.organizationId
+      : undefined;
+  const requestableIds = new Set(destinations.map(({ id }) => id));
+  const workspaceOptions = [
+    ...new Map(
+      [
+        ...(snapshot.view?.workspaces.filter(
+          (workspace) => workspace.organizationId === organizationId,
+        ) ?? []),
+        ...destinations,
+      ].map(({ id, name }) => [id, { id, name }]),
+    ).values(),
+  ].sort((a, b) => a.name.localeCompare(b.name));
   const refreshDestinations = async () =>
     setDirectory({ context, destinations: await loadDestinations() });
   const myName =
@@ -462,6 +477,44 @@ export function CasePanel({
           ]}
         />
       )}
+      {canRequest && (
+        <Popover
+          title="Workspace"
+          label="Workspace"
+          buttonClass="inline-flex min-h-6 items-center rounded-item px-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+          className="max-h-64 w-[240px] overflow-y-auto"
+          onToggle={(open) => {
+            if (open) void refreshDestinations();
+          }}
+        >
+          {workspaceOptions.map((workspace) => {
+            const unavailable =
+              workspace.id === record?.workspaceId
+                ? 'Current workspace'
+                : requestableIds.has(workspace.id)
+                  ? undefined
+                  : 'Requests unavailable';
+            return unavailable ? (
+              <div key={workspace.id} className="grid px-2 py-1 text-ink-2">
+                <span className="truncate">{workspace.name}</span>
+                <span className="text-meta text-ink-3">{unavailable}</span>
+              </div>
+            ) : (
+              <button
+                key={workspace.id}
+                type="button"
+                className={menuRow}
+                onClick={() => {
+                  setRequestSent(false);
+                  setRequestDestination(workspace.id);
+                }}
+              >
+                <span className="truncate">{workspace.name}</span>
+              </button>
+            );
+          })}
+        </Popover>
+      )}
     </>
   );
 
@@ -716,18 +769,6 @@ export function CasePanel({
             buttonClass="no-drag grid size-7 place-items-center rounded-[7px] text-ink-2 hover:bg-hover"
             label={<Icon name="more" />}
           >
-            {canRequest && destinations.length > 0 && (
-              <button
-                type="button"
-                className={menuRow}
-                onClick={() => {
-                  setRequestSent(false);
-                  setRequestOpen(true);
-                }}
-              >
-                Send to another team
-              </button>
-            )}
             <button
               type="button"
               className={menuRow}
@@ -754,16 +795,17 @@ export function CasePanel({
         </>
       }
     >
-      {requestOpen && canRequest && record && (
+      {requestDestination && canRequest && record && (
         <RequestComposer
           key={`${context.generation}/${record.ownerRevision ?? 0}`}
           context={context}
           record={record}
           destinations={destinations}
+          initialDestinationId={requestDestination}
           onRefresh={refreshDestinations}
-          onClose={() => setRequestOpen(false)}
+          onClose={() => setRequestDestination(undefined)}
           onSent={() => {
-            setRequestOpen(false);
+            setRequestDestination(undefined);
             setRequestSent(true);
           }}
         />

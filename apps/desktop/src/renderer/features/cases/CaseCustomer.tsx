@@ -25,7 +25,7 @@ export function CustomerValue({ customer }: { customer: Value }) {
         </span>
       )}
       {!customer.name && !customer.reference && (
-        <span className="text-ink-3">Not set</span>
+        <span className="text-ink-3">Customer</span>
       )}
     </>
   );

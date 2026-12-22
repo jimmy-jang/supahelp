@@ -482,10 +482,16 @@ app.whenReady().then(async () => {
     console.log(
       'PASS: the packaged desktop reverses and reapplies a synced Team addition.',
     );
-    const requestMenu = `[...document.querySelectorAll('button[title="More"]')].find(button => document.getElementById(button.getAttribute("popovertarget"))?.textContent.includes("Send to another team"))`;
+    const requestMenu = `document.querySelector('[aria-label="Case properties"] button[title="Workspace"]')`;
     await waitFor(`!!(${requestMenu})`);
     await evaluate(`(${requestMenu}).click()`);
-    await click('Send to another team');
+    const workspaceOptions = `document.getElementById((${requestMenu}).getAttribute('popovertarget'))`;
+    await waitFor(
+      `(${workspaceOptions}).textContent.includes('Current workspace')`,
+    );
+    const receivingTeam = `[...(${workspaceOptions}).querySelectorAll('button')].find(button => button.textContent.trim() === 'Investigations')`;
+    await waitFor(`!!(${receivingTeam})`);
+    await evaluate(`(${receivingTeam}).click()`);
     await waitFor(
       `document.querySelector('dialog[open] h2')?.textContent === 'Send to another team'`,
     );
@@ -495,6 +501,13 @@ app.whenReady().then(async () => {
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, ${JSON.stringify(value)});
       field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
     })()`);
+    assert.equal(
+      await evaluate(
+        `document.querySelector('dialog[open] select[required]').value`,
+      ),
+      config.secondWorkspaceId,
+    );
+    await setRequestField('select[required]', '');
     await setRequestField('input[required]', 'Check charge');
     await setRequestField('textarea', 'Check charge.');
     await click('Suggest a receiving team');
@@ -938,6 +951,11 @@ app.whenReady().then(async () => {
       window.dispatchEvent(new Event('focus'));
     }`);
     await waitFor(`!!${replyButton}`);
+    assert.equal(
+      await evaluate('window.workObserver.disconnect(); window.workBlank'),
+      false,
+      'My Work went blank while refreshing',
+    );
     console.log(
       `Zendesk fixture reply visible ${Math.round(performance.now() - refreshStarted)} ms after focus refresh.`,
     );
@@ -951,11 +969,6 @@ app.whenReady().then(async () => {
     );
     assert.deepEqual((await command(observed)).case, {
       request_key: 'zd:example:47',
-    assert.equal(
-      await evaluate('window.workObserver.disconnect(); window.workBlank'),
-      false,
-      'My Work went blank while refreshing',
-    );
       status: 'done',
     });
     const observedPage = await evaluate(
