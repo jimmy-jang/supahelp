@@ -8,6 +8,13 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 
+// Older Node builds silently stub out node:sqlite, and the app never opens a window.
+if (Number(process.versions.node.split('.')[0]) < 24) {
+  throw new Error(
+    `Supahelp needs Node 24 or newer (this is ${process.version}). Run: nvm use 24`,
+  );
+}
+
 const distribution = process.env.SUPAHELP_MAC_DISTRIBUTION === '1';
 const identity = process.env.SUPAHELP_MAC_SIGN_IDENTITY;
 const keychainProfile = process.env.SUPAHELP_MAC_NOTARY_PROFILE;
